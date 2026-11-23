@@ -14,11 +14,12 @@ import (
 const (
 	kindProbeLs     = "probe_restic_ls"
 	kindProbeConfig = "probe_restic_config"
+	kindProbeStats  = "probe_restic_stats"
 )
 
-// Prober runs the probe operations restic_snapshots, restic_ls, restic_init
-// and restic_config, and restic_measure, restic_find and restic_diff
-// (probe_scan.go), with the runners' engine: the same binaries,
+// Prober runs the probe operations restic_snapshots, restic_ls, restic_init,
+// restic_config, restic_stats, and restic_measure, restic_find and
+// restic_diff (probe_scan.go), with the runners' engine: the same binaries,
 // environment, quoting and scrubbing. Reads use --no-lock, so they never
 // conflict with a job on the repository. It is safe for concurrent use.
 type Prober struct{ e *engine }
@@ -101,6 +102,33 @@ func (p *Prober) Init(ctx context.Context, probeID string, remotes []*syncrv1.Re
 		return nil, err
 	}
 	return p.config(ctx, probeID, remotes, repo)
+}
+
+// Stats reads a repository's raw storage statistics (--no-lock stats
+// --mode=raw-data --json). restic has no partial answer: when ctx's
+// deadline passes (the executor's soft deadline of a heavy probe), restic
+// is stopped within scanGrace and Stats fails with TIMEOUT, so that the
+// answer still reaches the controller before the probe's own timeout. A
+// cancelled ctx fails with its error.
+func (p *Prober) Stats(ctx context.Context, probeID string, remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticStats) (*syncrv1.ResticStatsOutput, error) {
+	repo := op.GetRepository()
+	s, err := p.runWith(ctx, probeID, remotes, execution{
+		kind:  kindProbeStats,
+		cmd:   command{repo: repo, verb: "stats", global: []string{"--no-lock"}, args: []string{"--mode=raw-data"}, collect: true},
+		grace: scanGrace,
+	})
+	switch complete, err := scanEnd(ctx, err); {
+	case err != nil:
+		return nil, err
+	case !complete:
+		return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_TIMEOUT,
+			"restic stats did not finish in time, so the worker stopped it (it has no partial answer)")
+	}
+	out, err := s.statsOutput()
+	if err != nil {
+		return nil, scrubbed(repo, remotes, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "restic stats: %w", err))
+	}
+	return out, nil
 }
 
 // Config reads the repository's config (--no-lock cat config), which

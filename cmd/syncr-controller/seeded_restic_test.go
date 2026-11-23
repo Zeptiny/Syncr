@@ -40,7 +40,7 @@ func TestRunSeededRestic(t *testing.T) {
 	for _, r := range list.Msg.GetRepositories() {
 		repos[r.GetName()] = r
 	}
-	for name, snapshots := range map[string]int32{"Photos vault": 30, "NAS documents": 14, "Office laptop": 10, "Old laptop": 6, "Nextcloud photos": 12} {
+	for name, snapshots := range map[string]int32{"Photos vault": 30, "NAS documents": 13, "Office laptop": 10, "Old laptop": 6, "Nextcloud photos": 12} {
 		r := repos[name]
 		if r == nil || r.GetStats().GetSnapshotCount() != snapshots || r.GetRemote().GetName() == "" || r.GetStats().GetLastBackup() == nil {
 			t.Errorf("repository %q = %v", name, r)

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Archive, CircleCheck, CircleSlash, TriangleAlert } from "lucide-react";
+import { Archive, ArrowRight, CircleCheck, CircleSlash, TriangleAlert } from "lucide-react";
 
 import { KeyValueList } from "@/components/app/key-value-list";
 import { Panel } from "@/components/app/panel";
@@ -13,7 +13,10 @@ import {
   type ResticCheckOutput,
   type ResticDeleteDataOutput,
   type ResticForgetOutput,
+  type ResticRepairIndexOutput,
   type ResticRestoreOutput,
+  type ResticTagOutput,
+  type ResticUnlockOutput,
 } from "@/gen/syncr/v1/link_pb";
 import { durationSeconds, formatBytes, formatCount, formatDuration, toNumber } from "@/lib/format";
 import { methodLabel, phaseLabel, PHASE_MIRROR } from "@/lib/remote-sources";
@@ -186,19 +189,41 @@ export function BackupSummaryCard({ out, job }: { out: ResticBackupOutput; job: 
   );
 }
 
-/** RetentionCard shows what a retention job removed and kept. */
-export function RetentionCard({ out }: { out: ResticForgetOutput }) {
+/**
+ * RetentionCard shows what a retention job removed and kept, or, for a dry
+ * run, what it would remove. A forget of chosen snapshots uses it too
+ * (chosen): restic then reports the kept ones only when it groups them.
+ */
+export function RetentionCard({
+  out,
+  dryRun = false,
+  chosen = false,
+}: {
+  out: ResticForgetOutput;
+  dryRun?: boolean;
+  chosen?: boolean;
+}) {
   const removed = out.removedSnapshotIds;
+  const label = dryRun ? "Would remove" : "Removed";
   return (
-    <Panel title="Retention result">
+    <Panel title={chosen ? "Forget result" : "Retention result"}>
       <div className="flex flex-col gap-4">
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          <Figure label="Removed" value={formatCount(removed.length)} sub="snapshots" />
-          <Figure label="Kept" value={formatCount(out.keptCount)} sub="snapshots" />
+          <Figure label={label} value={formatCount(removed.length)} sub="snapshots" />
+          {(!chosen || out.keptCount > 0) && (
+            <Figure label="Kept" value={formatCount(out.keptCount)} sub="snapshots" />
+          )}
         </div>
+        {dryRun && (
+          <p className="text-[13px] text-muted-foreground">
+            A dry run: nothing was removed. These are the snapshots it would remove.
+          </p>
+        )}
         {removed.length > 0 ? (
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs text-muted-foreground">Removed snapshots</span>
+            <span className="text-xs text-muted-foreground">
+              {dryRun ? "Snapshots it would remove" : "Removed snapshots"}
+            </span>
             <ul className="flex flex-wrap gap-1.5">
               {removed.slice(0, 60).map((id) => (
                 <li key={id} className="rounded bg-muted px-1.5 py-0.5">
@@ -214,7 +239,9 @@ export function RetentionCard({ out }: { out: ResticForgetOutput }) {
           </div>
         ) : (
           <p className="text-[13px] text-muted-foreground">
-            Every snapshot matched a rule, so nothing was removed.
+            {chosen
+              ? "None of the chosen snapshots was there any more, so nothing was removed."
+              : "Every snapshot matched a rule, so nothing was removed."}
           </p>
         )}
       </div>
@@ -222,8 +249,122 @@ export function RetentionCard({ out }: { out: ResticForgetOutput }) {
   );
 }
 
-/** CheckCard shows what a check found. */
-export function CheckCard({ out }: { out: ResticCheckOutput }) {
+/** UnlockCard shows what removing a repository's locks did. */
+export function UnlockCard({ out, job }: { out: ResticUnlockOutput; job: Job }) {
+  const all =
+    job.definition?.operation.case === "resticUnlock" && job.definition.operation.value.removeAll;
+  return (
+    <Panel title="Unlock result">
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <Figure label="Removed" value={formatCount(out.removedLocks)} sub="locks" />
+          <Figure label="Remaining" value={formatCount(out.remainingLocks)} sub="locks" />
+        </div>
+        <p className="text-[13px] leading-5 text-muted-foreground">
+          {out.remainingLocks > 0
+            ? all
+              ? "Some locks remain: a restic run made them after the unlock had started."
+              : "The locks that remain are not stale: a restic run that may still be going holds them, on another worker or outside Syncr. Remove all locks only when you know nothing uses the repository."
+            : out.removedLocks > 0
+              ? "The repository has no locks left: jobs can change it again."
+              : "The repository had no stale locks."}
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
+/** RepairIndexCard shows how a repository's index was rebuilt. */
+export function RepairIndexCard({ out }: { out: ResticRepairIndexOutput }) {
+  return (
+    <Panel title="Index repair result">
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <Figure
+            label="Mode"
+            value={out.readAllPacks ? "Read all packs" : "Standard"}
+            sub={out.readAllPacks ? "every pack file read" : undefined}
+          />
+        </div>
+        <p className="text-[13px] leading-5 text-muted-foreground">
+          {out.readAllPacks
+            ? "The index was rebuilt from every pack file."
+            : "The index was rebuilt from the index files restic could read and the pack files they lacked or listed with another size."}{" "}
+          Run a check to find out whether data is missing (a pack file that could not be read is
+          left out), then prune again if a prune stopped.
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
+/**
+ * TagCard shows what tagging snapshots did: restic writes a changed
+ * snapshot anew under a new ID, so each change pairs the old ID with the
+ * new one, which opens in the snapshot browser.
+ */
+export function TagCard({ out, job }: { out: ResticTagOutput; job: Job }) {
+  const repo = job.repository;
+  const changes = out.changes;
+  return (
+    <Panel title="Tag result">
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <Figure label="Changed" value={formatCount(out.changedSnapshots)} sub="snapshots" />
+        </div>
+        <p className="text-[13px] leading-5 text-muted-foreground">
+          {out.changedSnapshots > 0
+            ? "restic wrote each changed snapshot anew, under a new ID, and removed the old one."
+            : "No snapshot changed: their tags were already like that."}
+        </p>
+        {changes.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs text-muted-foreground">New IDs</span>
+            <ul className="flex flex-col gap-1" aria-label="New snapshot IDs">
+              {changes.slice(0, 60).map((c) => (
+                <li
+                  key={c.oldSnapshotId + c.newSnapshotId}
+                  className="flex flex-wrap items-center gap-2 text-[13px]"
+                >
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground line-through">
+                    <ShortId id={c.oldSnapshotId} />
+                  </span>
+                  <ArrowRight className="size-3.5 text-muted-foreground" aria-label="now" />
+                  {repo && !repo.deleted ? (
+                    <Link
+                      to="/repositories/$repositoryId/snapshots/$snapshotId"
+                      params={{ repositoryId: repo.id, snapshotId: c.newSnapshotId }}
+                      className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12.5px] font-medium text-primary hover:underline"
+                      title={c.newSnapshotId}
+                      aria-label={`Browse snapshot ${c.newSnapshotId.slice(0, 8)}`}
+                    >
+                      {c.newSnapshotId.slice(0, 8)}
+                    </Link>
+                  ) : (
+                    <span className="rounded bg-muted px-1.5 py-0.5">
+                      <ShortId id={c.newSnapshotId} />
+                    </span>
+                  )}
+                </li>
+              ))}
+              {changes.length > 60 && (
+                <li className="text-[13px] text-muted-foreground">
+                  and {changes.length - 60} more
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+/**
+ * CheckCard shows what a check found. action is what to do about restic's
+ * suggestion to repair the index (the job page's Repair index).
+ */
+export function CheckCard({ out, action }: { out: ResticCheckOutput; action?: React.ReactNode }) {
   const errors = toNumber(out.numErrors);
   const read =
     out.readDataPercent <= 0
@@ -256,6 +397,7 @@ export function CheckCard({ out }: { out: ResticCheckOutput }) {
             {out.suggestPrune && <li>restic suggests running a prune.</li>}
           </ul>
         )}
+        {out.suggestRepairIndex && action && <div>{action}</div>}
         {out.brokenPacks.length > 0 && (
           <div className="flex flex-col gap-1.5">
             <span className="text-xs text-muted-foreground">Damaged pack files</span>
@@ -409,22 +551,44 @@ export function BisyncCard({ out, job }: { out: RcloneBisyncOutput; job: Job }) 
 }
 
 /**
- * JobOutputCards renders what a finished job reported: the card of its
- * kind, then the controller's summary lines for any kind. A two-way sync's
- * card already shows each of its summary lines (resync, conflicts, dry
- * run), so it has no Summary.
+ * covered are the outputs whose card already shows each of the
+ * controller's summary lines: a two-way sync's (resync, conflicts, dry
+ * run) and the maintenance kinds'. They have no Summary.
  */
-export function JobOutputCards({ job }: { job: Job }) {
+const covered = new Set<string | undefined>([
+  "rcloneBisync",
+  "resticUnlock",
+  "resticRepairIndex",
+  "resticForgetSnapshots",
+  "resticTag",
+]);
+
+/**
+ * JobOutputCards renders what a finished job reported: the card of its
+ * kind, then the controller's summary lines for any kind whose card does
+ * not show them (covered). checkAction is offered on a check's card when
+ * restic suggests repairing the index.
+ */
+export function JobOutputCards({ job, checkAction }: { job: Job; checkAction?: React.ReactNode }) {
   const out = job.output?.output;
-  const summary = job.details.length > 0 && out?.case !== "rcloneBisync";
+  const summary = job.details.length > 0 && !covered.has(out?.case);
+  const op = job.definition?.operation;
+  const dryRun =
+    (op?.case === "resticForget" || op?.case === "resticForgetSnapshots") && op.value.dryRun;
   return (
     <>
       {out?.case === "rcloneBisync" && <BisyncCard out={out.value} job={job} />}
       {out?.case === "resticBackup" && <BackupSummaryCard out={out.value} job={job} />}
-      {out?.case === "resticForget" && <RetentionCard out={out.value} />}
-      {out?.case === "resticCheck" && <CheckCard out={out.value} />}
+      {out?.case === "resticForget" && <RetentionCard out={out.value} dryRun={dryRun} />}
+      {out?.case === "resticForgetSnapshots" && (
+        <RetentionCard out={out.value} dryRun={dryRun} chosen />
+      )}
+      {out?.case === "resticCheck" && <CheckCard out={out.value} action={checkAction} />}
       {out?.case === "resticRestore" && <RestoreCard out={out.value} />}
       {out?.case === "resticDeleteData" && <DeleteDataCard out={out.value} />}
+      {out?.case === "resticUnlock" && <UnlockCard out={out.value} job={job} />}
+      {out?.case === "resticRepairIndex" && <RepairIndexCard out={out.value} />}
+      {out?.case === "resticTag" && <TagCard out={out.value} job={job} />}
       {summary && (
         <Panel title="Summary">
           <KeyValueList items={job.details.map((d) => ({ label: d.label, value: d.value }))} />

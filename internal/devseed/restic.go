@@ -76,21 +76,59 @@ func (s *Seed) markSnapshotCaches(ctx context.Context, _ time.Time) error {
 		if err != nil {
 			return fmt.Errorf("repository %q: snapshots: %w", d.name, err)
 		}
-		js, err := s.d.Store.ListJobs(ctx, jobs.ListFilter{RepositoryID: id, Limit: maxRepoJobs})
+		mark, err := s.markAt(ctx, id, list.RefreshedAt)
 		if err != nil {
-			return fmt.Errorf("repository %q: jobs: %w", d.name, err)
-		}
-		var mark restic.ChangeMark
-		for _, j := range js {
-			if restic.IsChange(j.Kind, j.Status, j.DispatchedAt, j.StartedAt) && !j.FinishedAt.After(list.RefreshedAt) {
-				mark = mark.With(j.FinishedAt)
-			}
+			return fmt.Errorf("repository %q: %w", d.name, err)
 		}
 		if err := s.d.Store.ReplaceSnapshots(ctx, id, list.Snapshots, list.Truncated, list.RefreshedAt, mark); err != nil {
 			return fmt.Errorf("repository %q: snapshots: %w", d.name, err)
 		}
 	}
 	return nil
+}
+
+// seedRepoStats stores the size of the demo repositories that were
+// measured (demoRepo.measuredAgo) as RefreshRepositoryStats would have:
+// the figures the canned probe answers (demoStats) with the change mark a
+// measurement at that time would have read, so a job that ended after it
+// makes the size out of date.
+func (s *Seed) seedRepoStats(ctx context.Context, now time.Time) error {
+	for _, d := range demoRepos() {
+		id, ok := s.Repositories[d.name]
+		if !ok || d.measuredAgo == 0 || d.gone {
+			continue
+		}
+		at := now.Add(-d.measuredAgo)
+		mark, err := s.markAt(ctx, id, at)
+		if err != nil {
+			return fmt.Errorf("repository %q: %w", d.name, err)
+		}
+		st := demoStats(d, now)
+		stats := restic.StatsSnapshot{
+			RawSizeBytes: st.GetTotalSizeBytes(), UncompressedSizeBytes: st.GetTotalUncompressedBytes(), BlobCount: st.GetTotalBlobCount(),
+		}
+		if err := s.d.Store.SetRepoStats(ctx, id, stats, at, mark); err != nil {
+			return fmt.Errorf("repository %q: size: %w", d.name, err)
+		}
+	}
+	return nil
+}
+
+// markAt is the change mark of repository id that a refresh at time at
+// would have read: the history's jobs on it that count (restic.IsChange)
+// and ended by then.
+func (s *Seed) markAt(ctx context.Context, id domain.ResticRepoID, at time.Time) (restic.ChangeMark, error) {
+	js, err := s.d.Store.ListJobs(ctx, jobs.ListFilter{RepositoryID: id, Limit: maxRepoJobs})
+	if err != nil {
+		return restic.ChangeMark{}, fmt.Errorf("jobs: %w", err)
+	}
+	var mark restic.ChangeMark
+	for _, j := range js {
+		if restic.IsChange(j.Kind, j.Status, j.DispatchedAt, j.StartedAt) && !j.FinishedAt.After(at) {
+			mark = mark.With(j.FinishedAt)
+		}
+	}
+	return mark, nil
 }
 
 // maxRepoJobs bounds the jobs of one demo repository that

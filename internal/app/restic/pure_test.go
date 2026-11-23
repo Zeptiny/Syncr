@@ -136,9 +136,16 @@ func TestStale(t *testing.T) {
 		if got := stale(tt.l); got != tt.want {
 			t.Errorf("%s: stale = %v, want %v", tt.name, got, tt.want)
 		}
-		st := RepoStats{SnapshotsRefreshedAt: tt.l.RefreshedAt, SnapshotsMark: tt.l.Mark, ChangeMark: tt.l.CurrentMark}
+		st := RepoStats{
+			SnapshotsRefreshedAt: tt.l.RefreshedAt, SnapshotsMark: tt.l.Mark,
+			StatsRefreshedAt: tt.l.RefreshedAt, StatsMark: tt.l.Mark,
+			ChangeMark: tt.l.CurrentMark,
+		}
 		if got := st.SnapshotsStale(); got != tt.want {
 			t.Errorf("%s: SnapshotsStale = %v, want %v", tt.name, got, tt.want)
+		}
+		if got := st.StatsStale(); got != tt.want {
+			t.Errorf("%s: StatsStale = %v, want %v", tt.name, got, tt.want)
 		}
 	}
 }
@@ -162,6 +169,11 @@ func TestIsChange(t *testing.T) {
 		{"a backup failed while queued", "restic_backup", domain.JobFailed, never, never, false},
 		{"a prune cancelled while queued", "restic_prune", domain.JobCancelled, never, never, false},
 		{"a running backup", "restic_backup", domain.JobRunning, at, at, false},
+		{"a succeeded forget_snapshots", "restic_forget_snapshots", domain.JobSucceeded, at, at, true},
+		{"a succeeded tag", "restic_tag", domain.JobSucceeded, at, at, true},
+		{"a succeeded repair_index", "restic_repair_index", domain.JobSucceeded, at, at, true},
+		{"a succeeded unlock", "restic_unlock", domain.JobSucceeded, at, at, false},
+		{"a failed repair_index", "restic_repair_index", domain.JobFailed, at, at, true},
 		{"a check", KindCheck, domain.JobSucceeded, at, at, false},
 		{"a restore", "restic_restore", domain.JobSucceeded, at, at, false},
 	}

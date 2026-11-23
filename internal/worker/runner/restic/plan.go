@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
+	"github.com/Zeptiny/Syncr/internal/link"
 	"github.com/Zeptiny/Syncr/internal/worker/localfs"
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
 	"github.com/Zeptiny/Syncr/internal/worker/sourcestate"
@@ -19,13 +20,18 @@ import (
 
 // Job kinds: the names of the JobSpec.operation fields.
 const (
-	kindInit      = "restic_init"
-	kindBackup    = "restic_backup"
-	kindForget    = "restic_forget"
-	kindPrune     = "restic_prune"
-	kindCheck     = "restic_check"
-	kindRestore   = "restic_restore"
-	kindSnapshots = "restic_snapshots"
+	kindInit            = "restic_init"
+	kindBackup          = "restic_backup"
+	kindForget          = "restic_forget"
+	kindPrune           = "restic_prune"
+	kindCheck           = "restic_check"
+	kindRestore         = "restic_restore"
+	kindSnapshots       = "restic_snapshots"
+	kindUnlock          = "restic_unlock"
+	kindRepairIndex     = "restic_repair_index"
+	kindForgetSnapshots = "restic_forget_snapshots"
+	kindTag             = "restic_tag"
+	maxSnapshotIDs      = 100
 )
 
 // command is a validated restic invocation derived from a JobSpec operation.
@@ -45,6 +51,9 @@ type command struct {
 	// collect keeps the command's standard output as text (cat config, list
 	// locks), which is not line-delimited JSON.
 	collect bool
+	// plain runs restic without --json: restic unlock reports the locks it
+	// removed only in its text output (with --json it prints nothing).
+	plain bool
 	// ls, if set, collects the nodes of a "restic ls" listing.
 	ls *lsFilter
 	// reads are the local paths a backup reads, and target the local
@@ -568,6 +577,126 @@ func planSnapshots(_ *engine, spec *syncrv1.JobSpec) (command, error) {
 		args = append(args, "--host="+h)
 	}
 	return command{repo: op.GetRepository(), verb: "snapshots", args: args}, nil
+}
+
+func planUnlock(_ *engine, spec *syncrv1.JobSpec) (command, error) {
+	op := spec.GetResticUnlock()
+	if op == nil {
+		return command{}, noOperation(kindUnlock)
+	}
+	var args []string
+	if op.GetRemoveAll() {
+		args = []string{"--remove-all"}
+	}
+	return command{repo: op.GetRepository(), verb: "unlock", args: args, noCache: true}, nil
+}
+
+func planRepairIndex(_ *engine, spec *syncrv1.JobSpec) (command, error) {
+	op := spec.GetResticRepairIndex()
+	if op == nil {
+		return command{}, noOperation(kindRepairIndex)
+	}
+	args := []string{"index"}
+	if op.GetReadAllPacks() {
+		args = append(args, "--read-all-packs")
+	}
+	return command{repo: op.GetRepository(), verb: "repair", args: args}, nil
+}
+
+func planForgetSnapshots(_ *engine, spec *syncrv1.JobSpec) (command, error) {
+	op := spec.GetResticForgetSnapshots()
+	if op == nil {
+		return command{}, noOperation(kindForgetSnapshots)
+	}
+	ids := op.GetSnapshotIds()
+	if err := checkSnapshotIDList(ids); err != nil {
+		return command{}, err
+	}
+	var args []string
+	if op.GetPrune() {
+		args = append(args, "--prune")
+	}
+	if op.GetDryRun() {
+		args = append(args, "--dry-run")
+	}
+	args = append(args, "--")
+	args = append(args, ids...)
+	return command{repo: op.GetRepository(), verb: "forget", args: args}, nil
+}
+
+func planTag(_ *engine, spec *syncrv1.JobSpec) (command, error) {
+	op := spec.GetResticTag()
+	if op == nil {
+		return command{}, noOperation(kindTag)
+	}
+	ids := op.GetSnapshotIds()
+	if err := checkSnapshotIDList(ids); err != nil {
+		return command{}, err
+	}
+	addTags, removeTags := op.GetAddTags(), op.GetRemoveTags()
+	if len(addTags) == 0 && len(removeTags) == 0 {
+		return command{}, invalid("tag needs at least one tag to add or remove")
+	}
+	if err := checkReservedTags("add_tags", addTags); err != nil {
+		return command{}, err
+	}
+	if err := checkReservedTags("remove_tags", removeTags); err != nil {
+		return command{}, err
+	}
+	removeSet := make(map[string]bool, len(removeTags))
+	for _, t := range removeTags {
+		removeSet[t] = true
+	}
+	for _, t := range addTags {
+		if removeSet[t] {
+			return command{}, invalid("tag %q cannot be both added and removed", t)
+		}
+	}
+	addFlags, err := tagFlags("--add=", addTags)
+	if err != nil {
+		return command{}, err
+	}
+	rmFlags, err := tagFlags("--remove=", removeTags)
+	if err != nil {
+		return command{}, err
+	}
+	args := make([]string, 0, len(addFlags)+len(rmFlags)+1+len(ids))
+	args = append(args, addFlags...)
+	args = append(args, rmFlags...)
+	args = append(args, "--")
+	args = append(args, ids...)
+	return command{repo: op.GetRepository(), verb: "tag", args: args}, nil
+}
+
+// checkSnapshotIDList checks the snapshot_ids of forget_snapshots and tag:
+// 1 to maxSnapshotIDs distinct full (64-character) snapshot IDs.
+func checkSnapshotIDList(ids []string) error {
+	if len(ids) == 0 {
+		return invalid("needs at least one snapshot_id")
+	}
+	if len(ids) > maxSnapshotIDs {
+		return invalid("names at most %d snapshot_ids", maxSnapshotIDs)
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !resticIDPattern.MatchString(id) {
+			return invalid("snapshot_ids must be 64-character hexadecimal snapshot IDs")
+		}
+		if seen[id] {
+			return invalid("duplicate snapshot_id %q", id)
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+func checkReservedTags(field string, tags []string) error {
+	for _, t := range tags {
+		if strings.HasPrefix(t, link.RemoteSourceTagPrefix) {
+			return invalid("%s must not use reserved prefix %q", field, link.RemoteSourceTagPrefix)
+		}
+	}
+	return nil
 }
 
 func noOperation(kind string) error {

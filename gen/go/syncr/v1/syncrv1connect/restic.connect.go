@@ -63,6 +63,9 @@ const (
 	// ResticServiceCompareSnapshotsProcedure is the fully-qualified name of the ResticService's
 	// CompareSnapshots RPC.
 	ResticServiceCompareSnapshotsProcedure = "/syncr.v1.ResticService/CompareSnapshots"
+	// ResticServiceRefreshRepositoryStatsProcedure is the fully-qualified name of the ResticService's
+	// RefreshRepositoryStats RPC.
+	ResticServiceRefreshRepositoryStatsProcedure = "/syncr.v1.ResticService/RefreshRepositoryStats"
 )
 
 // ResticServiceClient is a client for the syncr.v1.ResticService service.
@@ -107,6 +110,9 @@ type ResticServiceClient interface {
 	// or one folder. A snapshot compared with itself is INVALID_ARGUMENT.
 	// POST only.
 	CompareSnapshots(context.Context, *connect.Request[v1.CompareSnapshotsRequest]) (*connect.Response[v1.CompareSnapshotsResponse], error)
+	// RefreshRepositoryStats runs restic stats --mode=raw-data on a worker and
+	// caches the repository's deduplicated size and blob count. POST only.
+	RefreshRepositoryStats(context.Context, *connect.Request[v1.RefreshRepositoryStatsRequest]) (*connect.Response[v1.RefreshRepositoryStatsResponse], error)
 }
 
 // NewResticServiceClient constructs a client for the syncr.v1.ResticService service. By default, it
@@ -184,21 +190,28 @@ func NewResticServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(resticServiceMethods.ByName("CompareSnapshots")),
 			connect.WithClientOptions(opts...),
 		),
+		refreshRepositoryStats: connect.NewClient[v1.RefreshRepositoryStatsRequest, v1.RefreshRepositoryStatsResponse](
+			httpClient,
+			baseURL+ResticServiceRefreshRepositoryStatsProcedure,
+			connect.WithSchema(resticServiceMethods.ByName("RefreshRepositoryStats")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // resticServiceClient implements ResticServiceClient.
 type resticServiceClient struct {
-	listRepositories      *connect.Client[v1.ListRepositoriesRequest, v1.ListRepositoriesResponse]
-	getRepository         *connect.Client[v1.GetRepositoryRequest, v1.GetRepositoryResponse]
-	createRepository      *connect.Client[v1.CreateRepositoryRequest, v1.CreateRepositoryResponse]
-	updateRepository      *connect.Client[v1.UpdateRepositoryRequest, v1.UpdateRepositoryResponse]
-	deleteRepository      *connect.Client[v1.DeleteRepositoryRequest, v1.DeleteRepositoryResponse]
-	listSnapshots         *connect.Client[v1.ListSnapshotsRequest, v1.ListSnapshotsResponse]
-	browseSnapshot        *connect.Client[v1.BrowseSnapshotRequest, v1.BrowseSnapshotResponse]
-	measureSnapshotFolder *connect.Client[v1.MeasureSnapshotFolderRequest, v1.MeasureSnapshotFolderResponse]
-	findInRepository      *connect.Client[v1.FindInRepositoryRequest, v1.FindInRepositoryResponse]
-	compareSnapshots      *connect.Client[v1.CompareSnapshotsRequest, v1.CompareSnapshotsResponse]
+	listRepositories       *connect.Client[v1.ListRepositoriesRequest, v1.ListRepositoriesResponse]
+	getRepository          *connect.Client[v1.GetRepositoryRequest, v1.GetRepositoryResponse]
+	createRepository       *connect.Client[v1.CreateRepositoryRequest, v1.CreateRepositoryResponse]
+	updateRepository       *connect.Client[v1.UpdateRepositoryRequest, v1.UpdateRepositoryResponse]
+	deleteRepository       *connect.Client[v1.DeleteRepositoryRequest, v1.DeleteRepositoryResponse]
+	listSnapshots          *connect.Client[v1.ListSnapshotsRequest, v1.ListSnapshotsResponse]
+	browseSnapshot         *connect.Client[v1.BrowseSnapshotRequest, v1.BrowseSnapshotResponse]
+	measureSnapshotFolder  *connect.Client[v1.MeasureSnapshotFolderRequest, v1.MeasureSnapshotFolderResponse]
+	findInRepository       *connect.Client[v1.FindInRepositoryRequest, v1.FindInRepositoryResponse]
+	compareSnapshots       *connect.Client[v1.CompareSnapshotsRequest, v1.CompareSnapshotsResponse]
+	refreshRepositoryStats *connect.Client[v1.RefreshRepositoryStatsRequest, v1.RefreshRepositoryStatsResponse]
 }
 
 // ListRepositories calls syncr.v1.ResticService.ListRepositories.
@@ -251,6 +264,11 @@ func (c *resticServiceClient) CompareSnapshots(ctx context.Context, req *connect
 	return c.compareSnapshots.CallUnary(ctx, req)
 }
 
+// RefreshRepositoryStats calls syncr.v1.ResticService.RefreshRepositoryStats.
+func (c *resticServiceClient) RefreshRepositoryStats(ctx context.Context, req *connect.Request[v1.RefreshRepositoryStatsRequest]) (*connect.Response[v1.RefreshRepositoryStatsResponse], error) {
+	return c.refreshRepositoryStats.CallUnary(ctx, req)
+}
+
 // ResticServiceHandler is an implementation of the syncr.v1.ResticService service.
 type ResticServiceHandler interface {
 	// ListRepositories lists the caller's repositories, by name. Repositories
@@ -293,6 +311,9 @@ type ResticServiceHandler interface {
 	// or one folder. A snapshot compared with itself is INVALID_ARGUMENT.
 	// POST only.
 	CompareSnapshots(context.Context, *connect.Request[v1.CompareSnapshotsRequest]) (*connect.Response[v1.CompareSnapshotsResponse], error)
+	// RefreshRepositoryStats runs restic stats --mode=raw-data on a worker and
+	// caches the repository's deduplicated size and blob count. POST only.
+	RefreshRepositoryStats(context.Context, *connect.Request[v1.RefreshRepositoryStatsRequest]) (*connect.Response[v1.RefreshRepositoryStatsResponse], error)
 }
 
 // NewResticServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -366,6 +387,12 @@ func NewResticServiceHandler(svc ResticServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(resticServiceMethods.ByName("CompareSnapshots")),
 		connect.WithHandlerOptions(opts...),
 	)
+	resticServiceRefreshRepositoryStatsHandler := connect.NewUnaryHandler(
+		ResticServiceRefreshRepositoryStatsProcedure,
+		svc.RefreshRepositoryStats,
+		connect.WithSchema(resticServiceMethods.ByName("RefreshRepositoryStats")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/syncr.v1.ResticService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ResticServiceListRepositoriesProcedure:
@@ -388,6 +415,8 @@ func NewResticServiceHandler(svc ResticServiceHandler, opts ...connect.HandlerOp
 			resticServiceFindInRepositoryHandler.ServeHTTP(w, r)
 		case ResticServiceCompareSnapshotsProcedure:
 			resticServiceCompareSnapshotsHandler.ServeHTTP(w, r)
+		case ResticServiceRefreshRepositoryStatsProcedure:
+			resticServiceRefreshRepositoryStatsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -435,4 +464,8 @@ func (UnimplementedResticServiceHandler) FindInRepository(context.Context, *conn
 
 func (UnimplementedResticServiceHandler) CompareSnapshots(context.Context, *connect.Request[v1.CompareSnapshotsRequest]) (*connect.Response[v1.CompareSnapshotsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("syncr.v1.ResticService.CompareSnapshots is not implemented"))
+}
+
+func (UnimplementedResticServiceHandler) RefreshRepositoryStats(context.Context, *connect.Request[v1.RefreshRepositoryStatsRequest]) (*connect.Response[v1.RefreshRepositoryStatsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("syncr.v1.ResticService.RefreshRepositoryStats is not implemented"))
 }

@@ -28,14 +28,24 @@ const (
 func (m Mode) Valid() bool { return m == ModeInit || m == ModeConnect }
 
 // MutatingKinds returns the job kinds that can change a repository's
-// snapshots: backup, forget, prune and the deletion of its data. A job of
-// these kinds changes the snapshot cache's ChangeMark when it ends after a
-// worker accepted it, however it ended: a failed forget or prune may have
-// removed snapshots, a backup may have saved its snapshot before it failed,
-// and a failed or cancelled data deletion has usually removed snapshots/
-// first (IsChange).
+// snapshots or what its statistics count: backup, forget,
+// forget_snapshots, tag, prune, repair_index and the deletion of its data.
+// A job of these kinds changes the snapshot cache's and repo stats'
+// ChangeMark when it ends after a worker accepted it, however it ended: a
+// failed forget or prune may have removed snapshots, a backup may have
+// saved its snapshot before it failed, and a failed or cancelled data
+// deletion has usually removed snapshots/ first (IsChange). An unlock
+// removes lock files only, which neither counts.
 func MutatingKinds() []string {
-	return []string{"restic_backup", "restic_forget", "restic_prune", KindDeleteData}
+	return []string{
+		KindBackup,
+		"restic_forget",
+		"restic_forget_snapshots",
+		"restic_tag",
+		"restic_prune",
+		"restic_repair_index",
+		KindDeleteData,
+	}
 }
 
 // IsChange reports whether a job counts in its repository's ChangeMark: it
@@ -171,6 +181,17 @@ type RepoStats struct {
 	// ScheduleCount counts the schedules whose RepositoryID is the
 	// repository.
 	ScheduleCount int
+
+	// RawSizeBytes, UncompressedSizeBytes and BlobCount are the last
+	// cached repository-wide `restic stats --mode raw-data` figures
+	// (nil until refreshed). StatsRefreshedAt is when they were taken
+	// (zero: never), and StatsMark is the ChangeMark read before asking
+	// the worker.
+	RawSizeBytes          *int64
+	UncompressedSizeBytes *int64
+	BlobCount             *int64
+	StatsRefreshedAt      time.Time
+	StatsMark             ChangeMark
 }
 
 // SnapshotsStale reports whether the snapshot cache may be out of date: it
@@ -178,6 +199,14 @@ type RepoStats struct {
 // since it was taken (its ChangeMark differs).
 func (s RepoStats) SnapshotsStale() bool {
 	return s.SnapshotsRefreshedAt.IsZero() || !s.SnapshotsMark.Equal(s.ChangeMark)
+}
+
+// StatsStale reports whether the cached repository size and blob statistics
+// may be out of date: they were never refreshed, or a job that may have
+// changed the repository ended since they were taken (its ChangeMark
+// differs).
+func (s RepoStats) StatsStale() bool {
+	return s.StatsRefreshedAt.IsZero() || !s.StatsMark.Equal(s.ChangeMark)
 }
 
 // JobRef names a job for the repository statistics.

@@ -21,6 +21,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/app/workers"
 	"github.com/Zeptiny/Syncr/internal/domain"
 	"github.com/Zeptiny/Syncr/internal/jobkind"
+	"github.com/Zeptiny/Syncr/internal/link"
 )
 
 func TestRunJob(t *testing.T) {
@@ -851,10 +852,11 @@ func TestListJobsSearchFilters(t *testing.T) {
 	}
 }
 
-// setWorkerOS makes the env's worker report an operating system.
+// setWorkerOS makes the env's worker report an operating system, and every
+// link feature.
 func (e *testEnv) setWorkerOS(os string) {
 	e.t.Helper()
-	if err := e.store.SetWorkerInfo(e.t.Context(), e.worker, "", workers.Info{Version: "v2", OS: os, ReportedAt: e.clock.Now()}); err != nil {
+	if err := e.store.SetWorkerInfo(e.t.Context(), e.worker, "", workers.Info{Version: "v2", OS: os, Features: link.Features(), ReportedAt: e.clock.Now()}); err != nil {
 		e.t.Fatal(err)
 	}
 }

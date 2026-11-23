@@ -32,8 +32,8 @@ func probeCallTimeout(probe time.Duration) time.Duration {
 
 // probeProcedure reports whether a procedure waits for a worker's probe:
 // every ProbeService call, and the ResticService calls that initialize or
-// verify a repository, list its snapshots, or browse, measure, search or
-// compare them.
+// verify a repository, list its snapshots, browse, measure, search or
+// compare them, or measure the repository's storage.
 func probeProcedure(procedure string) bool {
 	switch procedure {
 	case syncrv1connect.ProbeServiceListWorkerFilesProcedure,
@@ -49,7 +49,8 @@ func probeProcedure(procedure string) bool {
 		syncrv1connect.ResticServiceBrowseSnapshotProcedure,
 		syncrv1connect.ResticServiceMeasureSnapshotFolderProcedure,
 		syncrv1connect.ResticServiceFindInRepositoryProcedure,
-		syncrv1connect.ResticServiceCompareSnapshotsProcedure:
+		syncrv1connect.ResticServiceCompareSnapshotsProcedure,
+		syncrv1connect.ResticServiceRefreshRepositoryStatsProcedure:
 		return true
 	}
 	return false

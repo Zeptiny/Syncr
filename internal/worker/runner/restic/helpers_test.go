@@ -186,6 +186,14 @@ func kindOf(spec *syncrv1.JobSpec) string {
 		return kindSnapshots
 	case *syncrv1.JobSpec_ResticDeleteData:
 		return kindDeleteData
+	case *syncrv1.JobSpec_ResticUnlock:
+		return kindUnlock
+	case *syncrv1.JobSpec_ResticRepairIndex:
+		return kindRepairIndex
+	case *syncrv1.JobSpec_ResticForgetSnapshots:
+		return kindForgetSnapshots
+	case *syncrv1.JobSpec_ResticTag:
+		return kindTag
 	}
 	return ""
 }

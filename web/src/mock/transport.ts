@@ -42,6 +42,7 @@ import { Enrollments } from "./enrollment";
 import * as hooksMock from "./hooks";
 import { registerM4 } from "./m4";
 import * as m5mock from "./m5";
+import * as maintenanceMock from "./maintenance";
 import * as m6 from "./m6";
 import { applyTransfer, applyWorkers as applyM7Workers, registerM7 } from "./m7";
 import * as remoteBackupMock from "./remote-backup";
@@ -88,6 +89,7 @@ export function createMockTransport(): Transport {
   bisyncMock.applyWorkers(workers);
   applyM7Workers(workers);
   remoteBackupMock.applyWorkers(workers);
+  maintenanceMock.applyWorkers(workers);
   workers.push(m6.atticWorker(now));
   const enrollments = new Enrollments(workers);
   let remotes = [...fx.remotes(now), m6.verifiedRemote(now), bisyncMock.r2Remote(now)].sort(
@@ -98,6 +100,9 @@ export function createMockTransport(): Transport {
   hist.schedules.push(...m5data.schedules);
   const remoteRepo = remoteBackupMock.repository(now);
   m5data.repositories.push(remoteRepo);
+  const nasDocs = m5data.repositories.find((r) => r.repo.id === m5mock.ids.nasDocs);
+  const maintenanceJobs = nasDocs ? maintenanceMock.history(now, nasDocs) : [];
+  maintenanceMock.applyStats(m5data.repositories, now);
   const fromRemote = remoteBackupMock.history(now, remoteRepo);
   hist.schedules.push(fromRemote.schedule);
   hist.runs.push(...fromRemote.runs);
@@ -117,6 +122,7 @@ export function createMockTransport(): Transport {
     ...twoWay.jobs,
     ...fromRemote.jobs,
     remoteBackupMock.runningJob(now),
+    ...maintenanceJobs,
   ].sort(
     (a, b) =>
       timestampMs(b.createdAt ?? timestampFromMs(0)) -
@@ -804,6 +810,14 @@ export function createMockTransport(): Transport {
       now,
       repositories: () => m5data.repositories,
       files: m5.files,
+    });
+    maintenanceMock.registerMaintenance(router, {
+      me,
+      workers,
+      remotes: () => remotes,
+      repositories: () => m5data.repositories,
+      invalid,
+      sleep: (ms) => sleep(ms),
     });
   });
 }

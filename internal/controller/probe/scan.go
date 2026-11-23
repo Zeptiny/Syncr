@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -10,6 +11,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/app/restic"
 	"github.com/Zeptiny/Syncr/internal/app/workers"
 	"github.com/Zeptiny/Syncr/internal/domain"
+	"github.com/Zeptiny/Syncr/internal/link"
 )
 
 // Milestone 7: the heavy probes (link.HeavyProbeOps). Measuring a
@@ -18,10 +20,13 @@ import (
 // comparing two (restic_diff) follow every rule of "Every probe" in the
 // package documentation and run with Config.ScanTimeout; the worker ends
 // them at a soft deadline before it and answers with what it found
-// (complete=false), which is a success here. A worker already running one
-// answers BUSY, which maps to domain.ErrUnavailable ("already measuring or
-// searching"). GetRemoteUsage (about) is an ordinary probe with
-// Config.Timeout.
+// (complete=false), which is a success here. Reading a repository's
+// statistics (restic_stats) is heavy too, but has no partial answer: at
+// the soft deadline the worker stops restic and answers TIMEOUT, which
+// Stats turns into a domain.ErrUnavailable that says so (statsTimeout). A
+// worker already running one answers BUSY, which maps to
+// domain.ErrUnavailable ("already measuring or searching").
+// GetRemoteUsage (about) is an ordinary probe with Config.Timeout.
 
 // The heavy probe operations.
 const (
@@ -30,6 +35,7 @@ const (
 	opResticMeasure = "restic_measure"
 	opResticFind    = "restic_find"
 	opResticDiff    = "restic_diff"
+	opResticStats   = "restic_stats"
 )
 
 // Bounds the controller asks the worker for (the worker caps them at
@@ -278,6 +284,56 @@ func (r *Runner) Diff(ctx context.Context, owner domain.UserID, t restic.Target,
 		}
 	}
 	return out, nil
+}
+
+// Stats implements restic.Prober: t's repository-wide raw-data statistics
+// (restic_stats: restic --no-lock stats --mode=raw-data), with
+// Config.ScanTimeout. A worker that answers negative figures is
+// domain.ErrUnavailable, like one that answers without them, and so is
+// one that stopped restic at its deadline (statsTimeout).
+func (r *Runner) Stats(ctx context.Context, owner domain.UserID, t restic.Target) (restic.StatsResult, error) {
+	const what = "measure the repository"
+	if err := r.allow(owner); err != nil {
+		return restic.StatsResult{}, fmt.Errorf("%s: %w", what, err)
+	}
+	rs, err := r.repository(ctx, owner, t)
+	if err != nil {
+		return restic.StatsResult{}, fmt.Errorf("%s: %w", what, err)
+	}
+	spec := &syncrv1.ProbeSpec{Remotes: rs.defs, Op: &syncrv1.ProbeSpec_ResticStats{ResticStats: &syncrv1.ProbeResticStats{Repository: rs.repo}}}
+	w, res, err := r.onRepository(ctx, owner, t, rs, opResticStats, spec, r.cfg.ScanTimeout)
+	if err != nil {
+		return restic.StatsResult{}, fmt.Errorf("%s: %w", what, r.statsTimeout(w, err))
+	}
+	st := res.GetResticStats()
+	if st == nil {
+		return restic.StatsResult{}, fmt.Errorf("%s: %w", what, noOutput(w, "repository statistics"))
+	}
+	if st.GetTotalSizeBytes() < 0 || st.GetTotalUncompressedBytes() < 0 || st.GetTotalBlobCount() < 0 {
+		return restic.StatsResult{}, fmt.Errorf("%s: %w: worker %q answered with negative repository statistics", what, domain.ErrUnavailable, w.Name)
+	}
+	return restic.StatsResult{
+		Stats: restic.StatsSnapshot{
+			RawSizeBytes: st.GetTotalSizeBytes(), UncompressedSizeBytes: st.GetTotalUncompressedBytes(), BlobCount: st.GetTotalBlobCount(),
+		},
+		WorkerID: w.ID, WorkerName: w.Name,
+	}, nil
+}
+
+// statsTimeout says why a worker's restic_stats failed with TIMEOUT: restic
+// has no partial answer, so the worker stopped it at the scan's deadline,
+// typically because it had to read the repository's index through a cold
+// cache. Other errors pass.
+func (r *Runner) statsTimeout(w workers.Worker, err error) error {
+	pe, ok := errors.AsType[*restic.ProbeError](err)
+	if !ok || pe.Code != link.ErrorCodeName(syncrv1.JobErrorCode_JOB_ERROR_CODE_TIMEOUT) {
+		return err
+	}
+	return &workerError{
+		mapped: fmt.Errorf("%w: restic stats did not finish within %s on worker %q; the repository's cache on that worker may be cold: "+
+			"try again on the worker that runs the repository's backups", domain.ErrUnavailable, r.cfg.ScanTimeout, w.Name),
+		probe: pe,
+	}
 }
 
 // diffModifierFromProto converts a change's kind; an unknown one is

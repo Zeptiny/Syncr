@@ -542,6 +542,10 @@ func testRepoStatsAndChangeMark(t *testing.T, s Store) {
 		ended(repoJob(t, 6, w.ID, alice, r.ID, restic.KindCheck), domain.JobSucceeded, at.Add(55*time.Minute), true),
 		ended(repoJob(t, 7, w.ID, alice, r.ID, "restic_restore"), domain.JobSucceeded, at.Add(56*time.Minute), true),
 		ended(repoJob(t, 8, w.ID, alice, r.ID, restic.KindCheck), domain.JobFailed, at.Add(57*time.Minute), true),
+		// An unlock removes lock files only; a repair of the index may
+		// change what the statistics count.
+		ended(repoJob(t, 13, w.ID, alice, r.ID, "restic_unlock"), domain.JobSucceeded, at.Add(58*time.Minute), true),
+		ended(repoJob(t, 14, w.ID, alice, r.ID, "restic_repair_index"), domain.JobSucceeded, at.Add(45*time.Minute), true),
 		repoJob(t, 9, w.ID, alice, r.ID, restic.KindBackup), // queued: the newest backup, not ended
 		ended(repoJob(t, 10, w.ID, alice, other.ID, restic.KindBackup), domain.JobSucceeded, at.Add(5*time.Hour), true),
 		ended(newJob(t, 11, w.ID), domain.JobSucceeded, at.Add(6*time.Hour), true),
@@ -563,9 +567,9 @@ func testRepoStatsAndChangeMark(t *testing.T, s Store) {
 	}
 	mustCreateSchedule(t, s, newSchedule(t, 3, alice, "Unrelated", w.ID))
 
-	// The backup, the failed forget, the cancelled prune and the lost
-	// deletion: whatever their status, they may have changed snapshots.
-	current := restic.ChangeMark{Jobs: 4, LastFinishedAt: at.Add(50 * time.Minute)}
+	// The backup, the failed forget, the cancelled prune, the repair and the
+	// lost deletion: whatever their status, they may have changed snapshots.
+	current := restic.ChangeMark{Jobs: 5, LastFinishedAt: at.Add(50 * time.Minute)}
 	want := restic.RepoStats{
 		SnapshotCount: 3, LatestSnapshotAt: at, LatestSnapshotBytes: 2000,
 		SnapshotsRefreshedAt: at.Add(time.Minute), SnapshotsTruncated: true,
@@ -579,7 +583,7 @@ func testRepoStatsAndChangeMark(t *testing.T, s Store) {
 		t.Errorf("GetRepo stats =\n%+v\nwant\n%+v", got.Stats, want)
 	}
 	if !got.Stats.SnapshotsStale() {
-		t.Error("the cache is not stale after four changes it does not include")
+		t.Error("the cache is not stale after five changes it does not include")
 	}
 	list, err := s.ListRepos(ctx, restic.ListFilter{OwnerID: alice})
 	if err != nil || len(list) != 2 || list[1].ID != r.ID || !statsEqual(list[1].Stats, want) {
@@ -609,7 +613,7 @@ func testRepoStatsAndChangeMark(t *testing.T, s Store) {
 	if _, err := s.UpdateJob(ctx, running); err != nil {
 		t.Fatal(err)
 	}
-	if sl, _ := s.ListSnapshots(ctx, r.ID); !sl.CurrentMark.Equal(restic.ChangeMark{Jobs: 5, LastFinishedAt: at.Add(50 * time.Minute)}) {
+	if sl, _ := s.ListSnapshots(ctx, r.ID); !sl.CurrentMark.Equal(restic.ChangeMark{Jobs: 6, LastFinishedAt: at.Add(50 * time.Minute)}) {
 		t.Errorf("current mark after the backup ended = %+v", sl.CurrentMark)
 	}
 
@@ -627,7 +631,16 @@ func statsEqual(a, b restic.RepoStats) bool {
 	return a.SnapshotsMark.Equal(b.SnapshotsMark) && a.ChangeMark.Equal(b.ChangeMark) && a.LatestSnapshotAt.Equal(b.LatestSnapshotAt) &&
 		a.SnapshotsRefreshedAt.Equal(b.SnapshotsRefreshedAt) && reflect.DeepEqual(a.LastBackup, b.LastBackup) && reflect.DeepEqual(a.LastCheck, b.LastCheck) &&
 		a.SnapshotCount == b.SnapshotCount && a.LatestSnapshotBytes == b.LatestSnapshotBytes && a.SnapshotsTruncated == b.SnapshotsTruncated &&
-		a.ScheduleCount == b.ScheduleCount
+		a.ScheduleCount == b.ScheduleCount && equalInt64Ptr(a.RawSizeBytes, b.RawSizeBytes) &&
+		equalInt64Ptr(a.UncompressedSizeBytes, b.UncompressedSizeBytes) && equalInt64Ptr(a.BlobCount, b.BlobCount) &&
+		a.StatsRefreshedAt.Equal(b.StatsRefreshedAt) && a.StatsMark.Equal(b.StatsMark)
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func testRemoteDeleteBlockedByRepo(t *testing.T, s Store) {
@@ -1130,4 +1143,89 @@ func testJobAndScheduleRepository(t *testing.T, s Store) {
 	if stored, err := s.UpdateSchedule(ctx, upd, false); err != nil || !stored.RepositoryID.IsZero() {
 		t.Errorf("UpdateSchedule(no repository) = %s, %v", stored.RepositoryID, err)
 	}
+}
+
+func testRepoSetStats(t *testing.T, s Store) {
+	alice := userID(t, 1)
+	remote := requireRepos(t, s, alice)
+	ctx := context.Background()
+
+	r := newRepo(t, 1, alice, "Photos", remote, "restic/photos")
+	mustCreateRepo(t, s, r)
+
+	initial := mustGetRepo(t, s, r.ID)
+	if initial.Stats.RawSizeBytes != nil || initial.Stats.UncompressedSizeBytes != nil || initial.Stats.BlobCount != nil ||
+		!initial.Stats.StatsRefreshedAt.IsZero() || initial.Stats.StatsMark != (restic.ChangeMark{}) {
+		t.Fatalf("initial repo stats = %+v, want nil/zero", initial.Stats)
+	}
+
+	at := t0().Add(30 * time.Minute)
+	mark := restic.ChangeMark{Jobs: 3, LastFinishedAt: t0().Add(25 * time.Minute)}
+	for name, snap := range map[string]restic.StatsSnapshot{
+		"negative raw":          {RawSizeBytes: -1},
+		"negative uncompressed": {UncompressedSizeBytes: -1},
+		"negative blobs":        {BlobCount: -1},
+	} {
+		wantErr(t, "SetRepoStats("+name+")", s.SetRepoStats(ctx, r.ID, snap, at, mark), domain.ErrInvalidArgument)
+	}
+	wantErr(t, "SetRepoStats(missing)", s.SetRepoStats(ctx, repoID(t, 99), restic.StatsSnapshot{}, at, mark), domain.ErrNotFound)
+
+	snap := restic.StatsSnapshot{RawSizeBytes: 1024, UncompressedSizeBytes: 4096, BlobCount: 42}
+	if err := s.SetRepoStats(ctx, r.ID, snap, at, mark); err != nil {
+		t.Fatalf("SetRepoStats: %v", err)
+	}
+
+	checkStats := func(where string, got restic.RepoStats, raw, unc, blobs int64) {
+		t.Helper()
+		if got.RawSizeBytes == nil || *got.RawSizeBytes != raw ||
+			got.UncompressedSizeBytes == nil || *got.UncompressedSizeBytes != unc ||
+			got.BlobCount == nil || *got.BlobCount != blobs ||
+			!got.StatsRefreshedAt.Equal(at) || !got.StatsMark.Equal(mark) {
+			t.Errorf("%s stats = %+v, want (%d, %d, %d, %v, %+v)", where, got, raw, unc, blobs, at, mark)
+		}
+	}
+
+	got := mustGetRepo(t, s, r.ID)
+	checkStats("GetRepo", got.Stats, 1024, 4096, 42)
+	list, err := s.ListRepos(ctx, restic.ListFilter{OwnerID: alice})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListRepos = (%v, %v)", list, err)
+	}
+	checkStats("ListRepos", list[0].Stats, 1024, 4096, 42)
+
+	// Plain row reads keep zero Stats; no pointer aliasing on reads.
+	if row, err := s.GetRepoRow(ctx, r.ID); err != nil || row.Stats != (restic.RepoStats{}) {
+		t.Errorf("GetRepoRow stats = %+v, %v", row.Stats, err)
+	}
+	if rows, err := s.ListRepoRows(ctx, restic.ListFilter{OwnerID: alice}); err != nil || len(rows) != 1 || rows[0].Stats != (restic.RepoStats{}) {
+		t.Errorf("ListRepoRows = %+v, %v", rows, err)
+	}
+	*got.Stats.RawSizeBytes, *got.Stats.UncompressedSizeBytes, *got.Stats.BlobCount = 9, 9, 9
+	*list[0].Stats.RawSizeBytes = 8
+	checkStats("after caller pointer mutation", mustGetRepo(t, s, r.ID).Stats, 1024, 4096, 42)
+
+	// UpdateRepo and ReplaceSnapshots preserve SetRepoStats columns.
+	got = mustGetRepo(t, s, r.ID)
+	got.Description = "updated"
+	got.UpdatedAt = at.Add(time.Minute)
+	if _, err := s.UpdateRepo(ctx, got); err != nil {
+		t.Fatalf("UpdateRepo: %v", err)
+	}
+	if err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, at)}, false, at.Add(2*time.Minute), restic.ChangeMark{}); err != nil {
+		t.Fatalf("ReplaceSnapshots: %v", err)
+	}
+	checkStats("after UpdateRepo + ReplaceSnapshots", mustGetRepo(t, s, r.ID).Stats, 1024, 4096, 42)
+
+	// Zero values remain non-nil after SetRepoStats.
+	at = at.Add(5 * time.Minute)
+	if err := s.SetRepoStats(ctx, r.ID, restic.StatsSnapshot{}, at, mark); err != nil {
+		t.Fatalf("SetRepoStats(zero): %v", err)
+	}
+	checkStats("SetRepoStats(zero)", mustGetRepo(t, s, r.ID).Stats, 0, 0, 0)
+
+	// Deleted repo rejects SetRepoStats with ErrNotFound.
+	if err := s.DeleteRepo(ctx, r.ID, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, "SetRepoStats(deleted)", s.SetRepoStats(ctx, r.ID, snap, at, mark), domain.ErrNotFound)
 }

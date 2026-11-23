@@ -21,12 +21,14 @@ import (
 
 // Restic runs the restic probe operations (*restic.Prober).
 //
-// Measure, Find and Diff are heavy (link.HeavyProbeOps): their ctx carries
-// a soft deadline, earlier than the probe's own. When that deadline passes
-// they return what they found so far with complete=false and no error; when
-// ctx is cancelled they return its error. Measure returns at most
-// maxChildren child folders (children_truncated beyond) and counts the
-// entries it could not read (unreadable) instead of failing.
+// Measure, Find, Diff and Stats are heavy (link.HeavyProbeOps): their ctx
+// carries a soft deadline, earlier than the probe's own. When that deadline
+// passes, Measure, Find and Diff return what they found so far with
+// complete=false and no error; Stats, which has no partial answer, stops
+// restic and fails with TIMEOUT, in time for the answer to reach the
+// controller. When ctx is cancelled they return its error. Measure returns
+// at most maxChildren child folders (children_truncated beyond) and counts
+// the entries it could not read (unreadable) instead of failing.
 type Restic interface {
 	Snapshots(ctx context.Context, probeID string, remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticSnapshots) (*syncrv1.ResticSnapshotsOutput, error)
 	Ls(ctx context.Context, probeID string, remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticLs) (*syncrv1.ProbeListing, error)
@@ -35,6 +37,7 @@ type Restic interface {
 	Measure(ctx context.Context, probeID string, remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticMeasure, maxChildren int) (*syncrv1.ProbeMeasurement, error)
 	Find(ctx context.Context, probeID string, remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticFind) (*syncrv1.ResticFindOutput, error)
 	Diff(ctx context.Context, probeID string, remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticDiff) (*syncrv1.ResticDiffOutput, error)
+	Stats(ctx context.Context, probeID string, remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticStats) (*syncrv1.ResticStatsOutput, error)
 }
 
 // Rclone runs the rclone probe operations (*rclone.Prober). Measure is
@@ -203,7 +206,7 @@ func (e *Executor) supported(op string) bool {
 	case "list_remote", "about", "measure_remote":
 		return e.cfg.Rclone != nil
 	case "restic_snapshots", "restic_ls", "restic_init", "restic_config",
-		"restic_measure", "restic_find", "restic_diff":
+		"restic_measure", "restic_find", "restic_diff", "restic_stats":
 		return e.cfg.Restic != nil
 	case "sftp_host_keys":
 		return true
@@ -233,7 +236,9 @@ func (e *Executor) MaxTimeout() time.Duration { return e.cfg.MaxTimeout }
 //
 // A heavy operation gets a soft deadline: its context ends SoftMargin
 // before the probe's timeout, and the operation then returns what it found
-// so far (complete=false), which Probe answers as OK. Only that inner
+// so far (complete=false), which Probe answers as OK; reading a
+// repository's statistics, which has no partial answer, fails with TIMEOUT
+// then, in time to say so. Only that inner
 // deadline yields a partial result: a cancelled probe is CANCELLED and one
 // still running at its own timeout fails with TIMEOUT, whatever the
 // operation returned.
@@ -472,6 +477,14 @@ func (e *Executor) run(ctx, wait context.Context, op string, p *syncrv1.RunProbe
 			d.Changes, d.Truncated = d.GetChanges()[:n], true
 		}
 		res.Output = &syncrv1.ProbeResult_Diff{Diff: d}
+	case "restic_stats":
+		// No partial answer: at the soft deadline Stats stops restic and
+		// fails with TIMEOUT, which is answered as it is.
+		st, err := e.cfg.Restic.Stats(ctx, id, remotes, spec.GetResticStats())
+		if err != nil {
+			return err
+		}
+		res.Output = &syncrv1.ProbeResult_ResticStats{ResticStats: st}
 	}
 	return nil
 }

@@ -179,6 +179,8 @@ func newPolicy() map[string]access {
 		syncrv1connect.ResticServiceMeasureSnapshotFolderProcedure: user,
 		syncrv1connect.ResticServiceFindInRepositoryProcedure:      user,
 		syncrv1connect.ResticServiceCompareSnapshotsProcedure:      user,
+		// Measuring a repository's storage, owner only like the rest.
+		syncrv1connect.ResticServiceRefreshRepositoryStatsProcedure: user,
 
 		// Any user may browse a worker's local roots; remotes are the
 		// caller's own. The probe use cases scope and rate limit the calls.

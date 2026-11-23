@@ -1,10 +1,11 @@
 // Package restic implements the worker runners for the restic job kinds:
 // restic_init, restic_backup, restic_forget, restic_prune, restic_check,
-// restic_restore, restic_snapshots and restic_delete_data, and the Prober
-// that answers the restic probe operations (snapshot listings, browsing a
-// snapshot, creating a repository and reading its config; measuring a
-// snapshot's folder, searching and comparing snapshots) with the same
-// engine.
+// restic_restore, restic_snapshots, restic_delete_data, restic_unlock,
+// restic_repair_index, restic_forget_snapshots and restic_tag, and the
+// Prober that answers the restic probe operations (snapshot listings,
+// browsing a snapshot, creating a repository, reading its config and raw
+// statistics, measuring a snapshot's folder, searching and comparing
+// snapshots) with the same engine.
 //
 // Every job runs one child process of the pinned restic binary through the
 // supervisor in internal/worker/proc (see docs/adr/0003). The runners map the
@@ -108,8 +109,19 @@
 // the output pipes open past the supervisor's grace period
 // (exec.ErrWaitDelay) is judged by its own output, like any other exit 0.
 //
-// Per-repository serialization is the controller's job; a lock conflict
-// (exit 11) is reported as ErrRepositoryLocked.
+// Per-repository serialization is the controller's job. A job whose restic
+// cannot lock the repository (exit 11) runs a plain "restic unlock" with
+// the job's environment, and runs restic once more, with a warning, when
+// that removed a stale lock (stalelock.go); it does not unlock when another
+// user made the lock on the worker's own host, whose process restic cannot
+// check (unverifiable). Otherwise, or when the second run cannot lock it
+// either, it fails with ErrRepositoryLocked and a message that names the
+// lock's holder in one line (lockHolder). A prune (prune, or forget with
+// --prune) that stops at a pack whose size differs from its index entry,
+// where restic names "restic repair index" as the fix, fails with
+// INDEX_REPAIR_NEEDED (packSizeMismatch). A forget whose prune stops in its
+// plan's checks keeps the forget's output on the failed job
+// (runner.Result.Kept, session.prunePlanFailed).
 //
 // Allowed dependencies: the standard library, internal/link (the remote
 // sources' phases and key format), internal/worker packages and the

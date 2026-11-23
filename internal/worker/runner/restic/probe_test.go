@@ -42,7 +42,7 @@ type scriptSupervisor struct {
 	handle func(c call) reply
 }
 
-var resticVerbs = []string{"init", "cat", "snapshots", "ls", "unlock", "list", "backup", "restore", "forget", "prune", "check"}
+var resticVerbs = []string{"init", "cat", "snapshots", "ls", "unlock", "list", "backup", "restore", "forget", "prune", "check", "stats", "repair", "tag"}
 
 func (s *scriptSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, error) {
 	c := call{args: spec.Args, env: spec.Env, dir: spec.Dir}
@@ -338,4 +338,79 @@ func TestProberPassesCancellationThrough(t *testing.T) {
 	if !runner.Canceled(err) {
 		t.Errorf("err = %v, want a cancellation", err)
 	}
+}
+
+func TestProberStats(t *testing.T) {
+	t.Parallel()
+	t.Run("populated", func(t *testing.T) {
+		t.Parallel()
+		p, sup, _ := newTestProber(t, func(call) reply { return reply{stdout: fixture(t, "stats_raw.out")} })
+		out, err := p.Stats(t.Context(), testProbeID, remotesBk(), &syncrv1.ProbeResticStats{Repository: remoteRepo()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.GetTotalSizeBytes() != 2774 || out.GetTotalUncompressedBytes() != 4190 ||
+			out.GetTotalBlobCount() != 10 || out.GetSnapshotsCount() != 2 ||
+			out.GetCompressionRatio() < 1.5 || out.GetCompressionSpaceSaving() < 33.7 {
+			t.Errorf("stats = %v", out)
+		}
+		want := append(remoteGlobals(true), "--no-lock", "stats", "--mode=raw-data")
+		if !slices.Equal(sup.calls[0].args, want) {
+			t.Errorf("args = %q\nwant %q", sup.calls[0].args, want)
+		}
+	})
+
+	t.Run("empty", func(t *testing.T) {
+		t.Parallel()
+		p, _, _ := newTestProber(t, func(call) reply { return reply{stdout: fixture(t, "stats_raw_empty.out")} })
+		out, err := p.Stats(t.Context(), testProbeID, remotesBk(), &syncrv1.ProbeResticStats{Repository: remoteRepo()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.GetTotalSizeBytes() != 0 || out.GetTotalUncompressedBytes() != 0 ||
+			out.GetTotalBlobCount() != 0 || out.GetSnapshotsCount() != 0 {
+			t.Errorf("empty stats = %v", out)
+		}
+	})
+
+	// restic stats has no partial answer: at ctx's deadline (the
+	// executor's soft deadline) restic is stopped quickly, and the probe
+	// fails with TIMEOUT; a cancellation stays one.
+	t.Run("deadline", func(t *testing.T) {
+		t.Parallel()
+		p, sup := newScanProber(t, map[string]scanReply{"": {stdout: fixture(t, "stats_raw.out")}})
+		ctx, cancel := context.WithTimeout(t.Context(), 0)
+		defer cancel()
+		_, err := p.Stats(ctx, testProbeID, remotesBk(), &syncrv1.ProbeResticStats{Repository: remoteRepo()})
+		mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_TIMEOUT)
+		if !strings.Contains(err.Error(), "restic stats did not finish in time, so the worker stopped it") {
+			t.Errorf("err = %v", err)
+		}
+		if len(sup.calls) != 1 || sup.calls[0].grace != scanGrace {
+			t.Errorf("calls = %+v, want one with the scans' grace period %v", sup.calls, scanGrace)
+		}
+
+		ctx, cancel = context.WithCancel(t.Context())
+		cancel()
+		if _, err := p.Stats(ctx, testProbeID, remotesBk(), &syncrv1.ProbeResticStats{Repository: remoteRepo()}); !runner.Canceled(err) || runner.CodeOf(err) == syncrv1.JobErrorCode_JOB_ERROR_CODE_TIMEOUT {
+			t.Errorf("a cancelled read = %v, want the cancellation", err)
+		}
+	})
+
+	t.Run("bad output", func(t *testing.T) {
+		t.Parallel()
+		for name, stdout := range map[string][]string{
+			"empty":    nil,
+			"not json": {"not json " + testPassword},
+			"no total": {`{"snapshots_count":1}`},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				p, _, _ := newTestProber(t, func(call) reply { return reply{stdout: stdout} })
+				_, err := p.Stats(t.Context(), testProbeID, remotesBk(), &syncrv1.ProbeResticStats{Repository: remoteRepo()})
+				mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL)
+				mustNotLeak(t, err.Error())
+			})
+		}
+	})
 }

@@ -54,6 +54,7 @@ import { invalidateService } from "@/lib/invalidate";
 import { isResticKind, isTerminal, kindLabel, transferModeLabel } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
+import { recoveryOf, suggestsRepairIndex } from "../repositories/maintenance";
 import {
   bisyncOf,
   bisyncOptionSummary,
@@ -69,6 +70,7 @@ import { ScheduleChip, WaitingChip } from "./jobs-table";
 import {
   errorHint,
   errorTitle,
+  hasCounters,
   jobElapsed,
   jobProgress,
   jobRoute,
@@ -77,6 +79,8 @@ import {
   type EndpointLabel,
 } from "./model";
 import { remoteSourceOf } from "./remote-source";
+import { ResticRecovery } from "./restic-recovery";
+import { useResticRefreshOnEnd } from "./restic-refresh";
 
 /** currentRate smooths the throughput over the last few samples. */
 export function currentRate(samples: JobSample[], window = 3): number {
@@ -269,6 +273,7 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
   const [cancelling, setCancelling] = useState(false);
   // Only an unfinished job's clock moves: a finished page stays still.
   const now = useNow(1000, !!job && !isTerminal(job.status)).getTime();
+  useResticRefreshOnEnd(job);
 
   if (q.error && !job) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   if (!job) {
@@ -343,6 +348,9 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
   const timedOut = job.error?.code === JobErrorCode.TIME_LIMIT;
   const hookFailed = job.error?.code === JobErrorCode.HOOK_FAILED;
   const hooks = hookSummary(hooksState(job.definition));
+  // What the job's repository needs now: its locks removed, its index repaired.
+  const recovery = recoveryOf(job);
+  const counters = hasCounters(job.kind);
 
   const runAgain = async () => {
     // A two-way sync's resync or force was for its one run: run the pair normally.
@@ -432,67 +440,96 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
         <RouteBand job={job} worker={worker?.name} p={p} />
         <ResticBand job={job} worker={worker?.name} phase={phase} />
 
-        <StatGrid>
-          <StatCard
-            label={
-              transfer || bisync ? "Transferred" : phase === PHASE_MIRROR ? "Mirrored" : "Processed"
+        {counters ? (
+          <StatGrid>
+            <StatCard
+              label={
+                transfer || bisync
+                  ? "Transferred"
+                  : phase === PHASE_MIRROR
+                    ? "Mirrored"
+                    : "Processed"
+              }
+              value={formatBytes(p.bytes)}
+              sub={
+                p.total > 0
+                  ? `of ${formatBytes(p.total)}`
+                  : terminal
+                    ? undefined
+                    : "Total not known yet"
+              }
+            />
+            <StatCard
+              label="Files"
+              value={formatCount(p.files)}
+              sub={
+                p.totalFiles > 0
+                  ? `of ${formatCount(p.totalFiles)}`
+                  : `${formatCount(job.stats?.checks)} checked`
+              }
+            />
+            <StatCard
+              label={
+                terminal ? (backupTime !== undefined ? "Backup average" : "Average speed") : "Speed"
+              }
+              value={formatRate(rate)}
+              tone={!terminal && rate > 0 ? "live" : "default"}
+              sub={
+                terminal
+                  ? backupTime !== undefined
+                    ? `Over ${formatDuration(backupTime)}, mirroring left out`
+                    : undefined
+                  : "Last 15 seconds"
+              }
+            />
+            <StatCard
+              label={terminal ? "Duration" : "Time left"}
+              value={
+                terminal
+                  ? elapsed === undefined
+                    ? "–"
+                    : formatDuration(elapsed)
+                  : formatEta(p.total - p.bytes, rate)
+              }
+              sub={
+                !terminal && elapsed !== undefined
+                  ? `${formatDuration(elapsed)} elapsed${limit > 0 ? `, limit ${formatLimit(limit)}` : ""}`
+                  : timedOut && limit > 0
+                    ? `Time limit ${formatLimit(limit)}`
+                    : undefined
+              }
+            />
+            <StatCard
+              label="Errors"
+              value={formatCount(errors)}
+              tone={errors > 0 ? "danger" : "default"}
+              sub={job.requeues > 0 ? `Requeued ${job.requeues}×` : undefined}
+            />
+          </StatGrid>
+        ) : (
+          // A maintenance job moves no data: how long it ran is its figure,
+          // in a band as wide as its cards.
+          <StatGrid
+            className={
+              job.requeues > 0
+                ? "sm:max-w-md md:grid-cols-2"
+                : "grid-cols-1 sm:max-w-xs md:grid-cols-1 [&>*:last-child:nth-child(odd)]:col-span-1"
             }
-            value={formatBytes(p.bytes)}
-            sub={
-              p.total > 0
-                ? `of ${formatBytes(p.total)}`
-                : terminal
-                  ? undefined
-                  : "Total not known yet"
-            }
-          />
-          <StatCard
-            label="Files"
-            value={formatCount(p.files)}
-            sub={
-              p.totalFiles > 0
-                ? `of ${formatCount(p.totalFiles)}`
-                : `${formatCount(job.stats?.checks)} checked`
-            }
-          />
-          <StatCard
-            label={
-              terminal ? (backupTime !== undefined ? "Backup average" : "Average speed") : "Speed"
-            }
-            value={formatRate(rate)}
-            tone={!terminal && rate > 0 ? "live" : "default"}
-            sub={
-              terminal
-                ? backupTime !== undefined
-                  ? `Over ${formatDuration(backupTime)}, mirroring left out`
-                  : undefined
-                : "Last 15 seconds"
-            }
-          />
-          <StatCard
-            label={terminal ? "Duration" : "Time left"}
-            value={
-              terminal
-                ? elapsed === undefined
-                  ? "–"
-                  : formatDuration(elapsed)
-                : formatEta(p.total - p.bytes, rate)
-            }
-            sub={
-              !terminal && elapsed !== undefined
-                ? `${formatDuration(elapsed)} elapsed${limit > 0 ? `, limit ${formatLimit(limit)}` : ""}`
-                : timedOut && limit > 0
+          >
+            <StatCard
+              label={terminal ? "Duration" : "Elapsed"}
+              value={elapsed === undefined ? "–" : formatDuration(elapsed)}
+              sub={
+                limit > 0 && (!terminal || timedOut)
                   ? `Time limit ${formatLimit(limit)}`
                   : undefined
-            }
-          />
-          <StatCard
-            label="Errors"
-            value={formatCount(errors)}
-            tone={errors > 0 ? "danger" : "default"}
-            sub={job.requeues > 0 ? `Requeued ${job.requeues}×` : undefined}
-          />
-        </StatGrid>
+              }
+            />
+            {job.requeues > 0 && (
+              <StatCard label="Requeued" value={`${job.requeues}×`} sub="sent to a worker again" />
+            )}
+          </StatGrid>
+        )}
 
         {job.error && (
           <div
@@ -527,6 +564,14 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
                 {job.error.message}
               </p>
               <BisyncRecovery job={job} canRun={!foreign} workers={workers.data?.workers} />
+              {recovery && (
+                <ResticRecovery
+                  job={job}
+                  action={recovery}
+                  canRun={!foreign}
+                  workers={workers.data?.workers}
+                />
+              )}
             </div>
           </div>
         )}
@@ -546,33 +591,50 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
           </div>
         )}
 
-        <JobOutputCards job={job} />
+        <JobOutputCards
+          job={job}
+          checkAction={
+            suggestsRepairIndex(job) ? (
+              <ResticRecovery
+                job={job}
+                action="repair"
+                canRun={!foreign}
+                workers={workers.data?.workers}
+              />
+            ) : undefined
+          }
+        />
         <HookRunsPanel job={job} />
 
-        <Panel title="Throughput" actions={<Connection watch={watch} terminal={terminal} />}>
-          <ProgressChart
-            samples={watch.samples}
-            live={!terminal}
-            startedAt={startedAt}
-            phases={phases}
-            phaseChangedAt={phaseChangedAt}
-            empty={
-              terminal && watch.history !== "loading"
-                ? "No progress history (it is kept for a limited time)"
-                : undefined
-            }
-            note={
-              watch.thinned
-                ? watch.total > watch.samples.length
-                  ? `Thinned: ${formatCount(watch.samples.length)} of ${formatCount(watch.total)} progress samples shown, evenly spread.`
-                  : "Thinned: older progress samples are left out, evenly spread."
-                : undefined
-            }
-          />
-        </Panel>
+        {counters && (
+          <Panel title="Throughput" actions={<Connection watch={watch} terminal={terminal} />}>
+            <ProgressChart
+              samples={watch.samples}
+              live={!terminal}
+              startedAt={startedAt}
+              phases={phases}
+              phaseChangedAt={phaseChangedAt}
+              empty={
+                terminal && watch.history !== "loading"
+                  ? "No progress history (it is kept for a limited time)"
+                  : undefined
+              }
+              note={
+                watch.thinned
+                  ? watch.total > watch.samples.length
+                    ? `Thinned: ${formatCount(watch.samples.length)} of ${formatCount(watch.total)} progress samples shown, evenly spread.`
+                    : "Thinned: older progress samples are left out, evenly spread."
+                  : undefined
+              }
+            />
+          </Panel>
+        )}
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-          <Panel title="Timeline">
+          <Panel
+            title="Timeline"
+            actions={counters ? undefined : <Connection watch={watch} terminal={terminal} />}
+          >
             <Timeline job={job} />
           </Panel>
           <Panel title="Details">
@@ -650,8 +712,9 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
                           : []),
                       ]),
                 // A backup of a remote reports the mirror's deletes under
-                // Mirrored; restic's own counters here are always zero.
-                ...(job.stats && !remoteSource
+                // Mirrored, and a maintenance job moves no files: restic's
+                // own counters here are always zero.
+                ...(job.stats && !remoteSource && counters
                   ? [
                       {
                         label: "Checks and deletes",

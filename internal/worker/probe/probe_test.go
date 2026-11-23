@@ -145,6 +145,13 @@ func (f *fakeTools) Diff(ctx context.Context, _ string, _ []*syncrv1.RemoteDefin
 	return &syncrv1.ResticDiffOutput{Complete: true, Stats: &syncrv1.ResticDiffStats{}}, nil
 }
 
+func (f *fakeTools) Stats(ctx context.Context, _ string, _ []*syncrv1.RemoteDefinition, _ *syncrv1.ProbeResticStats) (*syncrv1.ResticStatsOutput, error) {
+	if err := f.wait(ctx, "restic_stats", 0); err != nil {
+		return nil, err
+	}
+	return &syncrv1.ResticStatsOutput{TotalSizeBytes: 2774, TotalUncompressedBytes: 4190, TotalBlobCount: 10, SnapshotsCount: 2}, nil
+}
+
 // fakeRclone is fakeTools as the Rclone tool: its Measure is rclone's
 // (fakeTools' own is restic's).
 type fakeRclone struct{ *fakeTools }
@@ -225,6 +232,8 @@ func specOf(op string, limit int32) *syncrv1.ProbeSpec {
 		s.Op = &syncrv1.ProbeSpec_ResticDiff{ResticDiff: &syncrv1.ProbeResticDiff{
 			Repository: repo, FromSnapshotId: "1a2b3c4d", ToSnapshotId: "5e6f7a8b", MaxChanges: limit,
 		}}
+	case "restic_stats":
+		s.Op = &syncrv1.ProbeSpec_ResticStats{ResticStats: &syncrv1.ProbeResticStats{Repository: repo}}
 	}
 	return s
 }
@@ -283,6 +292,8 @@ func TestEveryOpIsDispatched(t *testing.T) {
 			ok = res.GetFind().GetComplete() && tools.bound == DefaultMatches
 		case "restic_diff":
 			ok = res.GetDiff().GetComplete() && res.GetDiff().GetStats() != nil && tools.bound == DefaultChanges
+		case "restic_stats":
+			ok = res.GetResticStats().GetTotalSizeBytes() == 2774 && res.GetResticStats().GetSnapshotsCount() == 2
 		}
 		if !ok {
 			t.Errorf("%s: output = %v", op, res.GetOutput())
@@ -308,7 +319,7 @@ func TestOpsFollowTheAvailableTools(t *testing.T) {
 		{"rclone only", Config{Rclone: fakeRclone{tools}}, []string{"list_remote", "about", "sftp_host_keys", "measure_remote"}},
 		{"restic only", Config{Restic: tools}, []string{
 			"restic_snapshots", "restic_ls", "restic_init", "restic_config", "sftp_host_keys",
-			"restic_measure", "restic_find", "restic_diff",
+			"restic_measure", "restic_find", "restic_diff", "restic_stats",
 		}},
 	}
 	for _, tc := range tests {

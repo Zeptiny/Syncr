@@ -181,7 +181,7 @@ func (q *Queries) FinishRepositoryDeletionSucceeded(ctx context.Context, arg Fin
 }
 
 const getRepositories = `-- name: GetRepositories :many
-SELECT id, owner_id, name, description, remote_id, path, password_enc, restic_id, format_version, snapshots_refreshed_at, snapshots_truncated, snapshots_mark_jobs, snapshots_mark_finished_at, created_at, updated_at, deleted_at, version, deleting, deletion_job_id, deletion_requested_at, deletion_error, deletion_cancelled, data_deleted_at FROM restic_repositories WHERE id = ANY ($1::uuid[]) ORDER BY id
+SELECT id, owner_id, name, description, remote_id, path, password_enc, restic_id, format_version, snapshots_refreshed_at, snapshots_truncated, snapshots_mark_jobs, snapshots_mark_finished_at, created_at, updated_at, deleted_at, version, deleting, deletion_job_id, deletion_requested_at, deletion_error, deletion_cancelled, data_deleted_at, stats_raw_bytes, stats_uncompressed_bytes, stats_blob_count, stats_refreshed_at, stats_mark_jobs, stats_mark_finished_at FROM restic_repositories WHERE id = ANY ($1::uuid[]) ORDER BY id
 `
 
 // The repositories of ids that exist (deleted ones included), by ID,
@@ -219,6 +219,12 @@ func (q *Queries) GetRepositories(ctx context.Context, ids []pgtype.UUID) ([]Res
 			&i.DeletionError,
 			&i.DeletionCancelled,
 			&i.DataDeletedAt,
+			&i.StatsRawBytes,
+			&i.StatsUncompressedBytes,
+			&i.StatsBlobCount,
+			&i.StatsRefreshedAt,
+			&i.StatsMarkJobs,
+			&i.StatsMarkFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -231,7 +237,7 @@ func (q *Queries) GetRepositories(ctx context.Context, ids []pgtype.UUID) ([]Res
 }
 
 const getRepository = `-- name: GetRepository :one
-SELECT r.id, r.owner_id, r.name, r.description, r.remote_id, r.path, r.password_enc, r.restic_id, r.format_version, r.snapshots_refreshed_at, r.snapshots_truncated, r.snapshots_mark_jobs, r.snapshots_mark_finished_at, r.created_at, r.updated_at, r.deleted_at, r.version, r.deleting, r.deletion_job_id, r.deletion_requested_at, r.deletion_error, r.deletion_cancelled, r.data_deleted_at,
+SELECT r.id, r.owner_id, r.name, r.description, r.remote_id, r.path, r.password_enc, r.restic_id, r.format_version, r.snapshots_refreshed_at, r.snapshots_truncated, r.snapshots_mark_jobs, r.snapshots_mark_finished_at, r.created_at, r.updated_at, r.deleted_at, r.version, r.deleting, r.deletion_job_id, r.deletion_requested_at, r.deletion_error, r.deletion_cancelled, r.data_deleted_at, r.stats_raw_bytes, r.stats_uncompressed_bytes, r.stats_blob_count, r.stats_refreshed_at, r.stats_mark_jobs, r.stats_mark_finished_at,
        coalesce(sn.snapshot_count, 0)::int AS snapshot_count, sn.latest_at,
        coalesce(lt.latest_bytes, 0)::bigint AS latest_bytes,
        lb.id AS last_backup_id, coalesce(lb.status, '')::text AS last_backup_status,
@@ -325,6 +331,12 @@ func (q *Queries) GetRepository(ctx context.Context, arg GetRepositoryParams) (G
 		&i.ResticRepository.DeletionError,
 		&i.ResticRepository.DeletionCancelled,
 		&i.ResticRepository.DataDeletedAt,
+		&i.ResticRepository.StatsRawBytes,
+		&i.ResticRepository.StatsUncompressedBytes,
+		&i.ResticRepository.StatsBlobCount,
+		&i.ResticRepository.StatsRefreshedAt,
+		&i.ResticRepository.StatsMarkJobs,
+		&i.ResticRepository.StatsMarkFinishedAt,
 		&i.SnapshotCount,
 		&i.LatestAt,
 		&i.LatestBytes,
@@ -344,7 +356,7 @@ func (q *Queries) GetRepository(ctx context.Context, arg GetRepositoryParams) (G
 }
 
 const getRepositoryRow = `-- name: GetRepositoryRow :one
-SELECT id, owner_id, name, description, remote_id, path, password_enc, restic_id, format_version, snapshots_refreshed_at, snapshots_truncated, snapshots_mark_jobs, snapshots_mark_finished_at, created_at, updated_at, deleted_at, version, deleting, deletion_job_id, deletion_requested_at, deletion_error, deletion_cancelled, data_deleted_at FROM restic_repositories WHERE id = $1::uuid
+SELECT id, owner_id, name, description, remote_id, path, password_enc, restic_id, format_version, snapshots_refreshed_at, snapshots_truncated, snapshots_mark_jobs, snapshots_mark_finished_at, created_at, updated_at, deleted_at, version, deleting, deletion_job_id, deletion_requested_at, deletion_error, deletion_cancelled, data_deleted_at, stats_raw_bytes, stats_uncompressed_bytes, stats_blob_count, stats_refreshed_at, stats_mark_jobs, stats_mark_finished_at FROM restic_repositories WHERE id = $1::uuid
 `
 
 // A repository (deleted ones included) without statistics: ownership
@@ -376,6 +388,12 @@ func (q *Queries) GetRepositoryRow(ctx context.Context, id pgtype.UUID) (ResticR
 		&i.DeletionError,
 		&i.DeletionCancelled,
 		&i.DataDeletedAt,
+		&i.StatsRawBytes,
+		&i.StatsUncompressedBytes,
+		&i.StatsBlobCount,
+		&i.StatsRefreshedAt,
+		&i.StatsMarkJobs,
+		&i.StatsMarkFinishedAt,
 	)
 	return i, err
 }
@@ -496,7 +514,7 @@ func (q *Queries) ListPendingDeletions(ctx context.Context, arg ListPendingDelet
 }
 
 const listRepositories = `-- name: ListRepositories :many
-SELECT r.id, r.owner_id, r.name, r.description, r.remote_id, r.path, r.password_enc, r.restic_id, r.format_version, r.snapshots_refreshed_at, r.snapshots_truncated, r.snapshots_mark_jobs, r.snapshots_mark_finished_at, r.created_at, r.updated_at, r.deleted_at, r.version, r.deleting, r.deletion_job_id, r.deletion_requested_at, r.deletion_error, r.deletion_cancelled, r.data_deleted_at,
+SELECT r.id, r.owner_id, r.name, r.description, r.remote_id, r.path, r.password_enc, r.restic_id, r.format_version, r.snapshots_refreshed_at, r.snapshots_truncated, r.snapshots_mark_jobs, r.snapshots_mark_finished_at, r.created_at, r.updated_at, r.deleted_at, r.version, r.deleting, r.deletion_job_id, r.deletion_requested_at, r.deletion_error, r.deletion_cancelled, r.data_deleted_at, r.stats_raw_bytes, r.stats_uncompressed_bytes, r.stats_blob_count, r.stats_refreshed_at, r.stats_mark_jobs, r.stats_mark_finished_at,
        coalesce(sn.snapshot_count, 0)::int AS snapshot_count, sn.latest_at,
        coalesce(lt.latest_bytes, 0)::bigint AS latest_bytes,
        lb.id AS last_backup_id, coalesce(lb.status, '')::text AS last_backup_status,
@@ -597,6 +615,12 @@ func (q *Queries) ListRepositories(ctx context.Context, arg ListRepositoriesPara
 			&i.ResticRepository.DeletionError,
 			&i.ResticRepository.DeletionCancelled,
 			&i.ResticRepository.DataDeletedAt,
+			&i.ResticRepository.StatsRawBytes,
+			&i.ResticRepository.StatsUncompressedBytes,
+			&i.ResticRepository.StatsBlobCount,
+			&i.ResticRepository.StatsRefreshedAt,
+			&i.ResticRepository.StatsMarkJobs,
+			&i.ResticRepository.StatsMarkFinishedAt,
 			&i.SnapshotCount,
 			&i.LatestAt,
 			&i.LatestBytes,
@@ -623,7 +647,7 @@ func (q *Queries) ListRepositories(ctx context.Context, arg ListRepositoriesPara
 }
 
 const listRepositoryRows = `-- name: ListRepositoryRows :many
-SELECT id, owner_id, name, description, remote_id, path, password_enc, restic_id, format_version, snapshots_refreshed_at, snapshots_truncated, snapshots_mark_jobs, snapshots_mark_finished_at, created_at, updated_at, deleted_at, version, deleting, deletion_job_id, deletion_requested_at, deletion_error, deletion_cancelled, data_deleted_at FROM restic_repositories r
+SELECT id, owner_id, name, description, remote_id, path, password_enc, restic_id, format_version, snapshots_refreshed_at, snapshots_truncated, snapshots_mark_jobs, snapshots_mark_finished_at, created_at, updated_at, deleted_at, version, deleting, deletion_job_id, deletion_requested_at, deletion_error, deletion_cancelled, data_deleted_at, stats_raw_bytes, stats_uncompressed_bytes, stats_blob_count, stats_refreshed_at, stats_mark_jobs, stats_mark_finished_at FROM restic_repositories r
 WHERE r.deleted_at IS NULL
   AND ($1::uuid IS NULL OR r.owner_id = $1::uuid)
   AND ($2::uuid IS NULL OR r.remote_id = $2::uuid)
@@ -670,6 +694,12 @@ func (q *Queries) ListRepositoryRows(ctx context.Context, arg ListRepositoryRows
 			&i.DeletionError,
 			&i.DeletionCancelled,
 			&i.DataDeletedAt,
+			&i.StatsRawBytes,
+			&i.StatsUncompressedBytes,
+			&i.StatsBlobCount,
+			&i.StatsRefreshedAt,
+			&i.StatsMarkJobs,
+			&i.StatsMarkFinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -801,6 +831,45 @@ func (q *Queries) RepositoryChangeMark(ctx context.Context, arg RepositoryChange
 	return i, err
 }
 
+const setRepositoryStats = `-- name: SetRepositoryStats :execrows
+UPDATE restic_repositories SET
+    stats_raw_bytes = $1::bigint,
+    stats_uncompressed_bytes = $2::bigint,
+    stats_blob_count = $3::bigint,
+    stats_refreshed_at = $4::timestamptz,
+    stats_mark_jobs = $5::bigint,
+    stats_mark_finished_at = $6::timestamptz
+WHERE id = $7::uuid AND deleted_at IS NULL
+`
+
+type SetRepositoryStatsParams struct {
+	RawBytes          int64
+	UncompressedBytes int64
+	BlobCount         int64
+	RefreshedAt       pgtype.Timestamptz
+	MarkJobs          int64
+	MarkFinishedAt    pgtype.Timestamptz
+	ID                pgtype.UUID
+}
+
+// Records a repository's cached raw-data stats and the change mark read
+// before the measurement started.
+func (q *Queries) SetRepositoryStats(ctx context.Context, arg SetRepositoryStatsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setRepositoryStats,
+		arg.RawBytes,
+		arg.UncompressedBytes,
+		arg.BlobCount,
+		arg.RefreshedAt,
+		arg.MarkJobs,
+		arg.MarkFinishedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSnapshotsRefreshed = `-- name: SetSnapshotsRefreshed :execrows
 UPDATE restic_repositories SET
     snapshots_refreshed_at = $1::timestamptz, snapshots_truncated = $2::boolean,
@@ -840,7 +909,7 @@ UPDATE restic_repositories SET
     updated_at = $4::timestamptz,
     version = version + 1
 WHERE id = $5::uuid AND version = $6::bigint AND deleted_at IS NULL
-RETURNING id, owner_id, name, description, remote_id, path, password_enc, restic_id, format_version, snapshots_refreshed_at, snapshots_truncated, snapshots_mark_jobs, snapshots_mark_finished_at, created_at, updated_at, deleted_at, version, deleting, deletion_job_id, deletion_requested_at, deletion_error, deletion_cancelled, data_deleted_at
+RETURNING id, owner_id, name, description, remote_id, path, password_enc, restic_id, format_version, snapshots_refreshed_at, snapshots_truncated, snapshots_mark_jobs, snapshots_mark_finished_at, created_at, updated_at, deleted_at, version, deleting, deletion_job_id, deletion_requested_at, deletion_error, deletion_cancelled, data_deleted_at, stats_raw_bytes, stats_uncompressed_bytes, stats_blob_count, stats_refreshed_at, stats_mark_jobs, stats_mark_finished_at
 `
 
 type UpdateRepositoryParams struct {
@@ -887,6 +956,12 @@ func (q *Queries) UpdateRepository(ctx context.Context, arg UpdateRepositoryPara
 		&i.DeletionError,
 		&i.DeletionCancelled,
 		&i.DataDeletedAt,
+		&i.StatsRawBytes,
+		&i.StatsUncompressedBytes,
+		&i.StatsBlobCount,
+		&i.StatsRefreshedAt,
+		&i.StatsMarkJobs,
+		&i.StatsMarkFinishedAt,
 	)
 	return i, err
 }

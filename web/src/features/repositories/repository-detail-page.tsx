@@ -39,8 +39,11 @@ import { isTerminal, kindLabel } from "@/lib/status";
 import { JobsTable } from "../jobs/jobs-table";
 import { DeleteRepositoryDialog } from "./delete-repository-dialog";
 import { DeletionBanner } from "./deletion-banner";
+import { newestHost } from "./maintenance";
+import { MaintenanceMenu } from "./maintenance-menu";
 import { DeletingBadge, RepositoryLocation } from "./repositories-page";
 import { RepositorySettings } from "./repository-settings";
+import { MeasureError, RepositorySizeCard, useMeasureRepository } from "./repository-size";
 import { runScan } from "./scan-run";
 import type { RepositoryTab } from "./search";
 import { SnapshotsTable } from "./snapshots-table";
@@ -77,9 +80,10 @@ function ActionLink({
 }
 
 /**
- * RepositoryDetailPage shows one repository: its figures, snapshots, jobs,
- * schedules and settings. While its data is being deleted every action is
- * off except viewing and cancelling the deletion; the tabs stay readable.
+ * RepositoryDetailPage shows one repository: its figures (its measured size
+ * among them), snapshots, jobs, schedules and settings, and its
+ * maintenance. While its data is being deleted every action is off except
+ * viewing and cancelling the deletion; the tabs stay readable.
  */
 export function RepositoryDetailPage({
   repositoryId,
@@ -94,6 +98,14 @@ export function RepositoryDetailPage({
     { repositoryId },
     { refetchInterval: (query) => (query.state.data?.repository?.deleting ? 4000 : false) },
   );
+  // The cached list the snapshots table shows (one query): the newest
+  // snapshot's host proposes the worker of a maintenance job.
+  const snapshots = useQuery(ResticService.method.listSnapshots, {
+    repositoryId,
+    refresh: false,
+    workerId: "",
+  });
+  const host = useMemo(() => newestHost(snapshots.data?.snapshots ?? []), [snapshots.data]);
   const workers = useQuery(WorkerAdminService.method.listWorkers, {});
   const schedules = useQuery(ScheduleService.method.listSchedules, { repositoryId });
   const active = useQuery(
@@ -113,6 +125,7 @@ export function RepositoryDetailPage({
     },
   );
   const [deleting, setDeleting] = useState<"forget" | "data" | undefined>();
+  const size = useMeasureRepository(repositoryId, q.data?.repository?.name ?? "");
   const workerList = useMemo(() => workers.data?.workers ?? [], [workers.data]);
   const workerMap = useMemo(() => new Map(workerList.map((w) => [w.id, w])), [workerList]);
 
@@ -190,6 +203,7 @@ export function RepositoryDetailPage({
             <ActionLink kind="restic_forget" repo={repo} icon={Scissors}>
               Retention…
             </ActionLink>
+            <MaintenanceMenu repository={repo} workers={workerList} host={host} />
             <Button variant="outline" disabled={repo.deleting} onClick={() => setTab("settings")}>
               <Pencil aria-hidden />
               Edit
@@ -232,7 +246,7 @@ export function RepositoryDetailPage({
           onForget={() => setDeleting("forget")}
         />
 
-        <StatGrid className="md:grid-cols-4">
+        <StatGrid>
           <StatCard
             label="Snapshots"
             value={`${s?.snapshotCount ?? 0}${s?.snapshotsTruncated ? "+" : ""}`}
@@ -265,6 +279,12 @@ export function RepositoryDetailPage({
             value={s?.latestSnapshotAt ? formatBytes(s.latestSnapshotBytes) : "–"}
             sub="processed by the latest backup"
           />
+          <RepositorySizeCard
+            repository={repo}
+            workers={workerList}
+            pending={size.pending}
+            onMeasure={(workerId) => void size.measure(workerId)}
+          />
           <StatCard
             label="Last check"
             value={
@@ -286,6 +306,7 @@ export function RepositoryDetailPage({
             }
           />
         </StatGrid>
+        <MeasureError error={size.error} />
 
         <Tabs value={tab} onValueChange={setTab}>
           <TabsList>
@@ -301,6 +322,7 @@ export function RepositoryDetailPage({
             <SnapshotsTable
               repository={repo}
               workers={workerList}
+              maintenance
               rowActions={(snap, previous) =>
                 previous ? (
                   <Button variant="ghost" size="icon-sm" asChild>

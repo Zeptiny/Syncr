@@ -163,6 +163,31 @@ func TestJobFails(t *testing.T) {
 	}
 }
 
+// TestJobFailsKeepingOutput: a runner that fails after a step it reports
+// (runner.Result.Kept: a forget whose prune stopped) has its output and
+// warnings reported with the failure.
+func TestJobFailsKeepingOutput(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		output := &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticForget{ResticForget: &syncrv1.ResticForgetOutput{RemovedSnapshotIds: []string{"abc"}}}}
+		fr := newFakeRunner(func(context.Context, runner.Job, runner.EmitFunc) (runner.Result, error) {
+			return runner.Result{ExitCode: 1, Output: output, Warnings: []string{"snapshot def was not found and was ignored"}, Kept: true},
+				runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED, "restic forget: the prune stopped")
+		})
+		a := newAgent(t, fr, Config{})
+		defer shutdown(t, a)
+		handle(t, a, startCmd("c1", "a"))
+		synctest.Wait()
+		r := resultOf(t, a, "a")
+		if r.GetStatus() != syncrv1.JobResultStatus_JOB_RESULT_STATUS_FAILED || r.GetError().GetCode() != syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED {
+			t.Fatalf("result = %v", r)
+		}
+		if got := r.GetOutput().GetResticForget().GetRemovedSnapshotIds(); !slices.Equal(got, []string{"abc"}) || len(r.GetWarnings()) != 1 {
+			t.Errorf("output = %v, warnings = %q", r.GetOutput(), r.GetWarnings())
+		}
+	})
+}
+
 func TestRejectedSpecs(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

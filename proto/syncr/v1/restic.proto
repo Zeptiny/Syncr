@@ -83,6 +83,10 @@ service ResticService {
   // or one folder. A snapshot compared with itself is INVALID_ARGUMENT.
   // POST only.
   rpc CompareSnapshots(CompareSnapshotsRequest) returns (CompareSnapshotsResponse) {}
+
+  // RefreshRepositoryStats runs restic stats --mode=raw-data on a worker and
+  // caches the repository's deduplicated size and blob count. POST only.
+  rpc RefreshRepositoryStats(RefreshRepositoryStatsRequest) returns (RefreshRepositoryStatsResponse) {}
 }
 
 // RepositoryCreateMode is how CreateRepository finds the repository.
@@ -190,7 +194,15 @@ message RepositoryStats {
   // Schedules that use the repository.
   int32 schedule_count = 9;
 
-  reserved 10 to 19;
+  // Cached storage stats from restic stats --mode=raw-data; unset until
+  // measured at least once.
+  optional int64 raw_size_bytes = 10;
+  optional int64 uncompressed_size_bytes = 11;
+  optional int64 blob_count = 12;
+  google.protobuf.Timestamp stats_refreshed_at = 13;
+  bool stats_stale = 14;
+
+  reserved 15 to 19;
 }
 
 // RepositoryInput describes a repository to create.
@@ -500,4 +512,22 @@ message CompareSnapshotsResponse {
   ProbeWorkerRef worker = 5;
 
   reserved 6 to 9;
+}
+
+// RefreshRepositoryStatsRequest names the repository to measure.
+message RefreshRepositoryStatsRequest {
+  string repository_id = 1;
+
+  // The worker to measure through; empty lets the controller choose.
+  string worker_id = 2;
+
+  reserved 3 to 9;
+}
+
+// RefreshRepositoryStatsResponse returns the updated repository and worker.
+message RefreshRepositoryStatsResponse {
+  Repository repository = 1;
+  ProbeWorkerRef worker = 2;
+
+  reserved 3 to 9;
 }

@@ -474,6 +474,59 @@ func (s *Service) Browse(ctx context.Context, actor domain.Actor, id domain.Rest
 	return l, nil
 }
 
+// RefreshedStats is a repository with refreshed size and blob statistics
+// and the worker that measured them.
+type RefreshedStats struct {
+	Repo       Repo
+	WorkerID   domain.WorkerID
+	WorkerName string
+}
+
+// RefreshStats measures repository-wide raw-data statistics (restic stats
+// --mode raw-data) for one of actor's repositories through workerID or a
+// worker the prober picks, persists them, and returns the updated repository.
+// ErrRepositoryDeleting while the repository's data is being deleted.
+func (s *Service) RefreshStats(ctx context.Context, actor domain.Actor, id domain.ResticRepoID, workerID domain.WorkerID) (RefreshedStats, error) {
+	const op = "refresh repository stats"
+	r, err := ownedBy(ctx, s.repo.GetRepo, actor.UserID, id)
+	if err != nil {
+		return RefreshedStats{}, fmt.Errorf("%s: %w", op, err)
+	}
+	if r.Deleting {
+		return RefreshedStats{}, fmt.Errorf("%s of repository %s: %w", op, id, ErrRepositoryDeleting)
+	}
+	password, err := s.open(r)
+	if err != nil {
+		return RefreshedStats{}, fmt.Errorf("%s of repository %s: %w", op, id, err)
+	}
+	// Read ChangeMark before asking the worker so any mutating job ending
+	// while the probe runs leaves StatsStale() true afterwards.
+	mark := r.Stats.ChangeMark
+	asked := s.clock.Now()
+	res, err := s.prober.Stats(ctx, actor.UserID, Target{
+		RepositoryID: id,
+		RemoteID:     r.RemoteID,
+		Path:         r.Path,
+		Password:     password,
+		WorkerID:     workerID,
+	})
+	if err != nil {
+		var pe *ProbeError
+		if errors.As(err, &pe) && pe.Code == codePathNotAllowed {
+			return RefreshedStats{}, fmt.Errorf("%s of repository %s: %w", op, id, fieldError("worker_id", "the repository is outside the worker's allowed folders"))
+		}
+		return RefreshedStats{}, fmt.Errorf("%s of repository %s: %w", op, id, scrubError(err, password))
+	}
+	if err := s.repo.SetRepoStats(ctx, id, res.Stats, asked, mark); err != nil {
+		return RefreshedStats{}, fmt.Errorf("%s of repository %s: %w", op, id, err)
+	}
+	refreshed, err := ownedBy(ctx, s.repo.GetRepo, actor.UserID, id)
+	if err != nil {
+		return RefreshedStats{}, fmt.Errorf("%s: %w", op, err)
+	}
+	return RefreshedStats{Repo: refreshed, WorkerID: res.WorkerID, WorkerName: res.WorkerName}, nil
+}
+
 // UsableRepository returns the name and remote of id, which must be a live
 // repository of owner: ErrUnknownRepository otherwise. A repository whose
 // data is being deleted is usable only by its own deletion job (jobID

@@ -329,8 +329,8 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
     const jobs = createClient(JobService, t);
     const workers = await createClient(WorkerAdminService, t).listWorkers({});
     const nas = workers.workers.find((w) => w.id === fx.ids.nas)!;
-    // The hooks, two-way sync, browser and remote-backup mocks add their
-    // features to the up-to-date workers.
+    // The hooks, two-way sync, browser, remote-backup and maintenance mocks
+    // add their features to the up-to-date workers.
     expect(nas.info?.features).toEqual([
       "probe",
       "restic.v2",
@@ -339,10 +339,12 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
       "rclone.bisync",
       "restic.restore_subfolder_paths",
       "restic.remote_source",
+      "restic.day2",
     ]);
     // Milestone 6 adds sftp_host_keys to the seven probe operations of m5,
-    // and milestone 7 its five scans (sizes, search, compare).
-    expect(nas.info?.probeOps).toHaveLength(13);
+    // milestone 7 its five scans (sizes, search, compare), and the
+    // maintenance mock the measuring of a repository.
+    expect(nas.info?.probeOps).toHaveLength(14);
     expect(nas.info?.probeOps.slice(7)).toEqual([
       "sftp_host_keys",
       "measure_local",
@@ -350,6 +352,7 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
       "restic_measure",
       "restic_find",
       "restic_diff",
+      "restic_stats",
     ]);
     expect(workers.workers.find((w) => w.id === m5.ids.oldNas)?.info?.features).toEqual([]);
 

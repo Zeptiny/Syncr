@@ -171,6 +171,7 @@ func Run(t *testing.T, open func(t *testing.T) Store) {
 		{"RepoListShowsDeleting", testRepoListShowsDeleting},
 		{"RepoNoAliasing", testRepoNoAliasing},
 		{"JobAndScheduleRepository", testJobAndScheduleRepository},
+		{"RepoSetStats", testRepoSetStats},
 
 		// Milestone 6: sample retention and chart size (samples.go).
 		{"SamplesThinned", testSamplesThinned},

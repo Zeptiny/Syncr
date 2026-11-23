@@ -16,8 +16,10 @@ import { ChannelService, ContactService, DeliveryStatus } from "@/gen/syncr/v1/n
 import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { ScheduleService } from "@/gen/syncr/v1/schedules_pb";
 import { UserService } from "@/gen/syncr/v1/users_pb";
+import * as m5 from "@/mock/m5";
 import { signedIn } from "@/test/app-api";
 import * as fx from "@/test/fixtures";
+import { m5Api } from "@/test/m5-api";
 import { mockTransport, renderApp } from "@/test/render";
 
 const now = Date.now();
@@ -109,6 +111,23 @@ describe("table cells stay mounted", () => {
     expect(remounted(table, before)).toBeLessThanOrEqual(1);
     expect(document.contains(toggle)).toBe(true);
     expect(document.activeElement).toBe(toggle);
+  });
+
+  it("in a repository's snapshots when one is ticked", async () => {
+    const api = m5Api(now, "admin", { maintenance: true });
+    renderApp(`/repositories/${m5.ids.photosVault}`, api.transport);
+    const table = await screen.findByRole("table", { name: "Snapshots" });
+    await waitFor(() => expect(table.querySelectorAll("tbody tr").length).toBe(30));
+    const before = cells(table);
+    const box = table.querySelector<HTMLButtonElement>("tbody [role=checkbox]")!;
+
+    const user = userEvent.setup();
+    box.focus();
+    await user.keyboard(" ");
+    await screen.findByRole("region", { name: "Selected snapshots" });
+    expect(box).toHaveAttribute("aria-checked", "true");
+    expect(remounted(table, before)).toBe(0);
+    expect(document.activeElement).toBe(box);
   });
 
   it("in the delivery log while a retry is sent", async () => {

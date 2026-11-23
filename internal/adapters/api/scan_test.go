@@ -65,6 +65,12 @@ func scanCalls() []scanCall {
 			}))
 			return err
 		}},
+		{"RefreshRepositoryStats", []string{"repository_id", "worker_id"}, func(ctx context.Context, e *testEnv, a domain.Actor, ids map[string]string) error {
+			_, err := e.resticFor(a).RefreshRepositoryStats(ctx, connect.NewRequest(&syncrv1.RefreshRepositoryStatsRequest{
+				RepositoryId: ids["repository_id"], WorkerId: ids["worker_id"],
+			}))
+			return err
+		}},
 	}
 }
 
@@ -335,19 +341,107 @@ func TestResticScans(t *testing.T) {
 	}
 }
 
+// TestRefreshRepositoryStats: measuring a repository's storage goes
+// through the restic use cases, which keep repositories owner-only, stores
+// the figures with the repository and returns it with them and the worker;
+// the worker's failures map like the scans'.
+func TestRefreshRepositoryStats(t *testing.T) {
+	t.Parallel()
+	e := newResticEnv(t)
+	ctx := t.Context()
+	c := e.resticFor(testUser)
+	r := e.createRepo("Photos vault")
+	if st := r.GetStats(); st.RawSizeBytes != nil || st.BlobCount != nil || st.GetStatsRefreshedAt() != nil || !st.GetStatsStale() {
+		t.Errorf("a new repository's stats = %v, want none and stale", st)
+	}
+	refresh := func(workerID string) (*connect.Response[syncrv1.RefreshRepositoryStatsResponse], error) {
+		return c.RefreshRepositoryStats(ctx, connect.NewRequest(&syncrv1.RefreshRepositoryStatsRequest{RepositoryId: r.GetId(), WorkerId: workerID}))
+	}
+
+	e.prober.stats = restic.StatsSnapshot{RawSizeBytes: 2774, UncompressedSizeBytes: 4190, BlobCount: 10}
+	resp, err := refresh(e.worker.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := resp.Msg.GetRepository().GetStats()
+	if st.GetRawSizeBytes() != 2774 || st.GetUncompressedSizeBytes() != 4190 || st.GetBlobCount() != 10 || st.GetStatsStale() ||
+		!st.GetStatsRefreshedAt().AsTime().Equal(e.clock.Now()) {
+		t.Errorf("RefreshRepositoryStats stats = %v", st)
+	}
+	if w := resp.Msg.GetWorker(); w.GetId() != e.worker.String() || w.GetName() != "worker" {
+		t.Errorf("RefreshRepositoryStats worker = %v", w)
+	}
+	if got := e.prober.lastScan(); got != "stats" || e.prober.lastTarget().WorkerID != e.worker || e.prober.lastTarget().Password != repoPassword {
+		t.Errorf("stats call = %q", got)
+	}
+	noPassword(t, "RefreshRepositoryStatsResponse", resp.Msg)
+	got, err := c.GetRepository(ctx, connect.NewRequest(&syncrv1.GetRepositoryRequest{RepositoryId: r.GetId()}))
+	if err != nil || got.Msg.GetRepository().GetStats().GetRawSizeBytes() != 2774 || got.Msg.GetRepository().GetStats().GetStatsStale() {
+		t.Errorf("GetRepository after the refresh = %v, %v", got, err)
+	}
+
+	// An empty repository has figures too: zero, not unknown. Without a
+	// worker the controller chooses one.
+	e.prober.stats = restic.StatsSnapshot{}
+	resp, err = refresh("")
+	if st := resp.Msg.GetRepository().GetStats(); err != nil || st.RawSizeBytes == nil || st.GetRawSizeBytes() != 0 || st.BlobCount == nil {
+		t.Errorf("RefreshRepositoryStats of an empty repository = %v, %v", resp, err)
+	}
+	if e.prober.lastTarget().WorkerID != (domain.WorkerID{}) {
+		t.Errorf("without worker_id the target names worker %s", e.prober.lastTarget().WorkerID)
+	}
+
+	// Owner-only, admins included: nothing reaches a worker.
+	before := e.prober.calls()
+	for _, a := range []domain.Actor{testOther, testAdmin} {
+		_, err := e.resticFor(a).RefreshRepositoryStats(ctx, connect.NewRequest(&syncrv1.RefreshRepositoryStatsRequest{RepositoryId: r.GetId()}))
+		if codeOf(t, err) != connect.CodeNotFound {
+			t.Errorf("RefreshRepositoryStats as %s = %v, want NotFound", a.Role, err)
+		}
+	}
+	if e.prober.calls() != before {
+		t.Error("a refused request reached a worker")
+	}
+
+	// The worker's answers: busy, and a repository outside its allowed
+	// folders.
+	e.prober.fail(fmt.Errorf("measure the repository: %w: worker \"worker\" is already measuring or searching; try again in a moment", domain.ErrUnavailable))
+	_, err = refresh("")
+	if codeOf(t, err) != connect.CodeUnavailable || !strings.Contains(err.Error(), "already measuring or searching") {
+		t.Errorf("busy: %v", err)
+	}
+	// restic stats has no partial answer: the worker stopped it at its
+	// deadline, and the caller is told why and what to try.
+	slow := `restic stats did not finish within 45s on worker "worker"; the repository's cache on that worker may be cold: try again on the worker that runs the repository's backups`
+	e.prober.fail(errors.Join(fmt.Errorf("measure the repository: %w: %s", domain.ErrUnavailable, slow),
+		&restic.ProbeError{Code: "timeout", Message: "restic stats did not finish in time, so the worker stopped it (it has no partial answer)"}))
+	_, err = refresh(e.worker.String())
+	if codeOf(t, err) != connect.CodeUnavailable || !strings.Contains(err.Error(), slow) {
+		t.Errorf("stopped at its deadline: %v", err)
+	}
+	e.prober.fail(errors.Join(&domain.ValidationError{Fields: []domain.FieldError{{Field: "path", Message: "is outside the worker's allowed folders"}}},
+		&restic.ProbeError{Code: "path_not_allowed", Message: "outside the local roots"}))
+	_, err = refresh(e.worker.String())
+	if codeOf(t, err) != connect.CodeInvalidArgument || violation(err, "worker_id") == "" || violation(err, "path") != "" {
+		t.Errorf("outside the allowed folders: %v, want InvalidArgument on worker_id", err)
+	}
+}
+
 // TestHeavyCallsRefuseGet: measuring, searching and comparing start a scan
-// on a worker, so they accept no GET (a cross-site link must not start
+// on a worker (as does measuring a repository's storage), so they accept no
+// GET (a cross-site link must not start
 // one); reading a remote's usage does.
 func TestHeavyCallsRefuseGet(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(d *Deps) { d.Probes, d.Restic = &fakeProbes{}, stubRestic{} })
 	heavy := map[string]bool{
-		syncrv1connect.ProbeServiceMeasureWorkerFolderProcedure:    true,
-		syncrv1connect.ProbeServiceMeasureRemoteFolderProcedure:    true,
-		syncrv1connect.ResticServiceMeasureSnapshotFolderProcedure: true,
-		syncrv1connect.ResticServiceFindInRepositoryProcedure:      true,
-		syncrv1connect.ResticServiceCompareSnapshotsProcedure:      true,
-		syncrv1connect.ProbeServiceGetRemoteUsageProcedure:         false,
+		syncrv1connect.ProbeServiceMeasureWorkerFolderProcedure:     true,
+		syncrv1connect.ProbeServiceMeasureRemoteFolderProcedure:     true,
+		syncrv1connect.ResticServiceMeasureSnapshotFolderProcedure:  true,
+		syncrv1connect.ResticServiceFindInRepositoryProcedure:       true,
+		syncrv1connect.ResticServiceCompareSnapshotsProcedure:       true,
+		syncrv1connect.ResticServiceRefreshRepositoryStatsProcedure: true,
+		syncrv1connect.ProbeServiceGetRemoteUsageProcedure:          false,
 	}
 	for _, name := range []string{syncrv1connect.ProbeServiceName, syncrv1connect.ResticServiceName} {
 		sd := serviceDescriptor(t, name)
@@ -386,7 +480,7 @@ func TestHeavyCallsRefuseGet(t *testing.T) {
 	for _, p := range []string{
 		syncrv1connect.ProbeServiceMeasureWorkerFolderProcedure, syncrv1connect.ProbeServiceMeasureRemoteFolderProcedure,
 		syncrv1connect.ResticServiceMeasureSnapshotFolderProcedure, syncrv1connect.ResticServiceFindInRepositoryProcedure,
-		syncrv1connect.ResticServiceCompareSnapshotsProcedure,
+		syncrv1connect.ResticServiceCompareSnapshotsProcedure, syncrv1connect.ResticServiceRefreshRepositoryStatsProcedure,
 	} {
 		if status := get(p); status != http.StatusMethodNotAllowed {
 			t.Errorf("GET %s: %d, want 405", p, status)

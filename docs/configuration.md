@@ -56,7 +56,7 @@ notify:
 probe:
   timeout: 30s               # SYNCR_PROBE_TIMEOUT: a folder listing or a remote test through a worker (1s to 90s)
   restic_timeout: 60s        # SYNCR_PROBE_RESTIC_TIMEOUT: creating or opening a repository, listing and browsing snapshots (1s to 90s)
-  scan_timeout: 45s          # SYNCR_PROBE_SCAN_TIMEOUT: folder sizes, snapshot searches and comparisons, which stop early with what they found (1s to 90s)
+  scan_timeout: 45s          # SYNCR_PROBE_SCAN_TIMEOUT: folder sizes, snapshot searches and comparisons (which stop early with what they found), repository sizes (1s to 90s)
 dev:
   memory_store: false        # SYNCR_DEV_MEMORY_STORE: demos/tests only, instead of database.url; data is lost on exit
   seed: false                # SYNCR_DEV_SEED: demo data with public passwords (needs memory_store); never expose it
@@ -83,7 +83,10 @@ shortly before it (at 40.5 s of 45 s: the limit minus a tenth, at least
 "stopped early"; it is not an error. Each worker runs one such scan at a
 time. Raising the limit (at most 90 s) gets more complete answers from
 big folders and buckets, at the cost of longer waits, and needs the
-reverse proxy's read timeout raised with it.
+reverse proxy's read timeout raised with it. Measuring a repository's
+size ([restic](restic.md#repository-size)) is bounded by the same limit
+and counts as such a scan, but has no partial answer: it fails when it
+does not finish in time.
 
 Notification targets are checked against `notify.network_policy` at
 connect time (the address actually connected to, so DNS names cannot get

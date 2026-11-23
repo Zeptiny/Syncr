@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
@@ -65,6 +66,17 @@ type demoRepo struct {
 	// backup of a remote): its snapshots carry the remote's tag
 	// (sourceTagged). "" for backups of worker paths.
 	source string
+
+	// forgotten lists the snapshots (by n, 0 the oldest) that a forget of
+	// chosen snapshots removed, and retagged those that a tag job gave
+	// the tags retagTags: restic wrote each anew, under retaggedID
+	// (demoMaintenanceJobs).
+	forgotten []int
+	retagged  []int
+	retagTags []string
+	// measuredAgo is how long before the seed its size was measured
+	// (RefreshRepositoryStats; 0: never), see seedRepoStats.
+	measuredAgo time.Duration
 }
 
 // key identifies the repository's location for the canned probes.
@@ -77,11 +89,13 @@ func demoRepos() []demoRepo {
 		{owner: ownerAdmin, name: repoPhotos, description: "Nightly backup of the photo library.",
 			remote: rB2, backend: "b2", path: "restic/photos", age: 34 * day,
 			count: 30, every: day, newestAgo: 9*h + 40*m, host: "nas-01", paths: []string{"/srv/photos"}, tags: []string{"photos"},
-			processed: 120 * gib, fileCount: 48211, tree: func() []demoFile { return photoFiles("/srv/photos") }, refreshedAgo: 35 * m},
+			processed: 120 * gib, fileCount: 48211, tree: func() []demoFile { return photoFiles("/srv/photos") }, refreshedAgo: 35 * m,
+			measuredAgo: 2*day + 5*h},
 		{owner: ownerAdmin, name: repoNASDocs, description: "Documents on the NAS.",
 			remote: rMinIO, backend: "s3", path: "restic/nas-docs", age: 21 * day,
 			count: 14, every: day, newestAgo: 11 * h, host: "nas-01", paths: []string{"/srv/docs"}, tags: []string{"docs"},
-			processed: 3*gib + 400*mib, fileCount: 4120, tree: func() []demoFile { return documentFiles("/srv/docs") }, refreshedAgo: 2 * h},
+			processed: 3*gib + 400*mib, fileCount: 4120, tree: func() []demoFile { return documentFiles("/srv/docs") }, refreshedAgo: 2 * h,
+			forgotten: []int{2}, retagged: []int{5}, retagTags: []string{"keep"}, measuredAgo: 85 * m},
 		{owner: ownerAdmin, name: repoOffice, description: "Ada's documents on the office PC.",
 			remote: rStorage, backend: "sftp", path: "backups/office", age: 12 * day,
 			count: 10, every: day, newestAgo: 4 * h, host: "OFFICE-PC", paths: []string{`C:\Users\ada\Documents`}, tags: []string{"office"},
@@ -119,12 +133,21 @@ func snapshotID(key string, n int) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// retaggedID is the ID restic gave the n-th snapshot of the repository at
+// key when a tag job changed its tags.
+func retaggedID(key string, n int) string { return snapshotID(key+" tagged", n) }
+
 // snapshots are the repository's snapshots at the seed's start, newest
-// first.
+// first: those its backups made, without the forgotten ones and with the
+// retagged ones under their new ID and tags. A later snapshot still names
+// the old ID as its parent, as in restic.
 func (d demoRepo) snapshots(start time.Time) []restic.Snapshot {
 	out := make([]restic.Snapshot, 0, d.count)
 	for i := range d.count {
 		n := d.count - 1 - i // 0 is the oldest
+		if slices.Contains(d.forgotten, n) {
+			continue
+		}
 		at := start.Add(-d.newestAgo - time.Duration(i)*d.every).Truncate(time.Second)
 		added := addedBytes(n, d.processed)
 		changed := varied(n+3, 0, 9)
@@ -147,6 +170,9 @@ func (d demoRepo) snapshots(start time.Time) []restic.Snapshot {
 		}
 		if d.host == "OFFICE-PC" {
 			s.Username = `OFFICE-PC\ada`
+		}
+		if slices.Contains(d.retagged, n) {
+			s.ID, s.Tags = retaggedID(d.key(), n), slices.Concat(d.tags, d.retagTags)
 		}
 		out = append(out, s)
 	}

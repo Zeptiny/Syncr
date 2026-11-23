@@ -1,0 +1,3 @@
+pack 766d7134: calculated size 300127 does not match real size 300135
+Run 'restic repair index'
+{"message_type":"exit_error","code":1,"message":"Fatal: pack size does not match calculated size from index"}

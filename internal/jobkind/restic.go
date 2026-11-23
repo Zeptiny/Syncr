@@ -42,15 +42,20 @@ const (
 const unknownRepository = "Unknown repository"
 
 // ResticKinds returns the restic job kinds: restic_backup, restic_forget,
-// restic_prune, restic_check, restic_restore and restic_delete_data. Each
-// refers to one of the owner's repositories (Refs.RepositoryID), holds its
-// ResticRepoKey (Keyed) and requires the worker feature
-// link.FeatureResticV2 (restic_delete_data also link.FeatureResticDelete).
-// A backup with use_fs_snapshot needs a Windows worker (OSBound).
-// restic_restore and restic_delete_data are Unschedulable;
+// restic_prune, restic_check, restic_restore, restic_delete_data,
+// restic_unlock, restic_repair_index, restic_forget_snapshots and restic_tag.
+// Each refers to one of the owner's repositories (Refs.RepositoryID), holds
+// its ResticRepoKey (Keyed) and requires the worker feature
+// link.FeatureResticV2 (restic_delete_data also link.FeatureResticDelete, the
+// day-2 maintenance kinds also link.FeatureResticDay2). A backup with
+// use_fs_snapshot needs a Windows worker (OSBound). restic_restore,
+// restic_delete_data and the day-2 maintenance kinds are Unschedulable;
 // restic_delete_data is SystemOnly.
 func ResticKinds() []Kind {
-	return []Kind{ResticBackup{}, ResticForget{}, ResticPrune{}, ResticCheck{}, ResticRestore{}, ResticDeleteData{}}
+	return []Kind{
+		ResticBackup{}, ResticForget{}, ResticPrune{}, ResticCheck{}, ResticRestore{}, ResticDeleteData{},
+		ResticUnlock{}, ResticRepairIndex{}, ResticForgetSnapshots{}, ResticTag{},
+	}
 }
 
 // resticBase is what every restic kind shares: the required worker
@@ -643,12 +648,15 @@ func (ResticForget) Describe(def *syncrv1.JobDefinition, names Names) string {
 // Summarize implements Summarizer: the snapshots removed (or, for a dry
 // run, that would be) and kept.
 func (ResticForget) Summarize(def *syncrv1.JobDefinition, out *syncrv1.JobOutput) []Detail {
-	o := out.GetResticForget()
+	return summarizeForget(def.GetResticForget().GetDryRun(), out.GetResticForget())
+}
+
+func summarizeForget(dryRun bool, o *syncrv1.ResticForgetOutput) []Detail {
 	if o == nil {
 		return nil
 	}
 	label := "Removed"
-	if def.GetResticForget().GetDryRun() {
+	if dryRun {
 		label = "Would remove"
 	}
 	return []Detail{

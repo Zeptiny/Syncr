@@ -655,7 +655,8 @@ func (a *Agent) run(j *job) {
 
 // result builds the JobResult of j, which ended with v. res is what the
 // runner returned (its counters, and its output and warnings when it
-// succeeded: operated).
+// succeeded: operated, or when it failed after a step it reports:
+// res.Kept).
 func (a *Agent) result(j *job, v verdict, res runner.Result, operated bool) *syncrv1.JobResult {
 	var r *syncrv1.JobResult
 	switch v.status {
@@ -666,9 +667,10 @@ func (a *Agent) result(j *job, v verdict, res runner.Result, operated bool) *syn
 	default:
 		r = failedResult(j.id, v.code, v.msg, j.startedAt, res)
 	}
-	if operated {
+	if operated || res.Kept {
 		// A hook, a cancel or the time limit ended the job after its
-		// operation was done: what the operation produced still stands.
+		// operation was done, or the operation failed after a step that
+		// took effect: what it produced still stands.
 		r.Output, r.Warnings = outputAndWarnings(res, a.maxOutputBytes)
 	}
 	return r
@@ -875,7 +877,8 @@ func (a *Agent) Shutdown(ctx context.Context) error {
 
 // Result builders. Warnings and output are reported only when the runner
 // succeeded, matching the JobResult contract: for SUCCEEDED results, and for
-// those a hook, a cancel or the time limit ended afterwards (Agent.result).
+// those a hook, a cancel or the time limit ended afterwards (Agent.result);
+// and when it failed after a step it reports (runner.Result.Kept).
 
 func succeededResult(id string, startedAt time.Time, res runner.Result, maxOutputBytes int) *syncrv1.JobResult {
 	r := baseResult(id, syncrv1.JobResultStatus_JOB_RESULT_STATUS_SUCCEEDED, startedAt, res)

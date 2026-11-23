@@ -1,0 +1,1 @@
+{"message_type":"exit_error","code":11,"message":"unable to create lock in backend: repository is already locked by PID 2567758 on worker-01 by syncr (UID 1000, GID 1000)\nlock was created at 2026-11-22 00:45:02 (567.91456ms ago)\nstorage ID 8c598602\nthe `unlock` command can be used to remove stale locks"}

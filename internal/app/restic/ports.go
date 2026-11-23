@@ -108,6 +108,12 @@ type Repository interface {
 	// deleted repositories too (their cache is empty). ErrNotFound if the
 	// repository never existed.
 	ListSnapshots(ctx context.Context, id domain.ResticRepoID) (SnapshotList, error)
+
+	// SetRepoStats records the cached raw-data size and blob statistics
+	// for a live repository (deleting ones included), along with
+	// refreshedAt and mark (the repository's ChangeMark read before the
+	// worker was asked). ErrNotFound if missing or deleted.
+	SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats StatsSnapshot, refreshedAt time.Time, mark ChangeMark) error
 }
 
 // RemoteChecker checks the remote of a new repository (*remotes.Service).
@@ -156,6 +162,22 @@ type SnapshotsResult struct {
 	WorkerName string
 }
 
+// StatsSnapshot is the repository-wide size and blob count reported by
+// `restic stats --mode raw-data`.
+type StatsSnapshot struct {
+	RawSizeBytes          int64
+	UncompressedSizeBytes int64
+	BlobCount             int64
+}
+
+// StatsResult is what Prober.Stats found: repository-wide raw-data statistics
+// and the worker that measured them.
+type StatsResult struct {
+	Stats      StatsSnapshot
+	WorkerID   domain.WorkerID
+	WorkerName string
+}
+
 // Prober runs restic on a worker for these use cases (*probe.Runner in the
 // controller, which resolves the remote for owner and picks the worker).
 //
@@ -170,6 +192,9 @@ type Prober interface {
 	Verify(ctx context.Context, owner domain.UserID, t Target, init bool) (VerifyResult, error)
 	// Snapshots lists t's snapshots (restic --no-lock snapshots).
 	Snapshots(ctx context.Context, owner domain.UserID, t Target) (SnapshotsResult, error)
+	// Stats measures t's raw repository size and blob count
+	// (restic --no-lock stats --mode raw-data).
+	Stats(ctx context.Context, owner domain.UserID, t Target) (StatsResult, error)
 	// List lists the directory path (a tree path) of snapshot snapshotID
 	// (restic --no-lock ls).
 	List(ctx context.Context, owner domain.UserID, t Target, snapshotID, path string) (Listing, error)

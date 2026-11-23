@@ -10,7 +10,8 @@ Design records: [repositories](adr/0011-restic-repositories.md),
 [worker probes](adr/0012-worker-probes.md),
 [concurrency keys](adr/0013-concurrency-keys.md),
 [browser operations](adr/0019-browser-operations.md),
-[backing up a remote](adr/0020-backing-up-a-remote.md).
+[backing up a remote](adr/0020-backing-up-a-remote.md),
+[repository maintenance](adr/0025-restic-maintenance.md).
 
 ## Repositories
 
@@ -60,6 +61,12 @@ Under **Jobs, Run a job** (or a repository's buttons), and under
 | **Prune** | Removes unneeded data without changing which snapshots exist. |
 | **Check** | Verifies the repository's structure, and reads back a share of the data (0 to 100 %). |
 | **Restore** | Writes a snapshot, one of its folders or selected items into a folder of the worker. Started by hand only. |
+
+The repository's page and its snapshots start four more, by hand only:
+**Unlock** and **Repair index** ([repository maintenance](#repository-maintenance)),
+**Forget snapshots** and **Tag snapshots**
+([forget or tag a snapshot](#forget-or-tag-a-snapshot)). They are not
+under **Run a job** and cannot be scheduled.
 
 **Jobs on one repository run one at a time,** oldest first, whichever
 worker they are on. A job that waits shows *Waiting for repository* and
@@ -348,10 +355,10 @@ for a worker.
 
 A repository's page lists its snapshots. Listing needs a worker and takes a
 moment, so Syncr keeps the last list: it is marked out of date after a
-backup, retention, prune or data deletion job on the repository ran,
-including one that failed or was cancelled part-way (it may have changed
-the snapshots), and **Refresh** lists again. The newest 5000 snapshots are
-kept.
+backup, retention, prune, forget, tag, index repair or data deletion job on
+the repository ran, including one that failed or was cancelled part-way (it
+may have changed the snapshots), and **Refresh** lists again. The newest
+5000 snapshots are kept.
 
 The list can be narrowed:
 
@@ -361,6 +368,9 @@ The list can be narrowed:
 - **Compare with the previous snapshot** (the icon on each row) compares a
   snapshot with the one before it in the same group ([below](#compare-two-snapshots)).
 - **Search** finds files in every snapshot ([below](#search-and-file-versions)).
+- **Select** snapshots (the boxes in front of them) to edit their tags or
+  forget them; each row's menu does the same for one
+  ([below](#forget-or-tag-a-snapshot)).
 
 ### Browsing a snapshot
 
@@ -379,6 +389,7 @@ selection and tray as the [file browser](browsing.md). In addition:
   folder.
 - Each row's menu has **Restore…** (that item), **Restore to original
   location…**, **Show versions** (files and links only) and **Copy path**.
+- The menu in the header (**⋯**) edits the snapshot's tags or forgets it.
 
 ### Restore
 
@@ -494,6 +505,79 @@ text. Each path opens its folder in the snapshot that has it.
   reload) waits for **Compare**; from the snapshot list or **Compare
   with…** in the snapshot browser it runs at once.
 
+### Forget or tag a snapshot
+
+**Forget snapshot…** in a snapshot's row menu, or in the snapshot
+browser's menu, removes that snapshot from the repository
+(`restic forget <id>`), whatever your retention policies say. To forget
+several, select them in the list and choose **Forget N snapshots…** (at
+most 100 in one job). The dialog lists them and asks for the worker that
+runs restic:
+
+- **Prune afterwards** (`--prune`) then deletes the data no snapshot uses
+  any more. Without it the forget is quick but frees no space: the data
+  stays until the next prune (a **Prune** job, **Maintenance, Prune…** on
+  the repository's page, or a retention job with prune). A prune is slow on
+  a large repository and has it to itself: backups and other jobs on it
+  wait until it ends.
+- **Dry run** changes nothing: the job's page lists the snapshots it would
+  remove.
+- **A forgotten snapshot cannot be brought back.** Its files can no longer
+  be restored from it, even before a prune deletes its data.
+
+![Three snapshots selected in the list, and the dialog that forgets them](screenshots/maintenance/04-forget-selection.png)
+
+A chosen snapshot that is gone when the job runs (an earlier job forgot it,
+or gave it a new ID, [below](#snapshot-tags)) is skipped with a warning.
+When none of them is left, the job fails with `not_found`. A tag job does
+the same, and a snapshot whose tags restic could not change (it could not
+write the new snapshot or remove the old one) is a warning too; when it
+could change none, the job fails.
+
+When the prune after a forget stops before it changed anything (for
+example with [Index repair needed](#repair-the-index)), the job fails, but
+the snapshots are forgotten already: the job's page still lists them.
+
+**Edit tags…**, in the same places, adds and removes tags on the chosen
+snapshots ([below](#snapshot-tags)).
+
+### Snapshot tags
+
+Tags are labels on snapshots. A backup sets them (its **Tags** option), and
+retention reads them: **Always keep snapshots tagged** keeps every snapshot
+that has one of those tags, whatever the other rules say, and **Only
+snapshots tagged** applies the policy to those snapshots alone. So with a
+retention that always keeps `keep`, tagging a snapshot `keep` holds on
+to it, and removing the tag lets the policy forget it again.
+
+**Edit tags…** shows the chosen snapshots' tags under **Tags now** (for
+several, on how many of them each is). Press a tag to remove it from every
+chosen snapshot that has it, and press it again to keep it. **Add tags**
+takes new ones: press Enter or type a comma after each (a tag cannot
+contain a comma). The line above the buttons says how many snapshots
+change; a snapshot that already has the result is left alone.
+
+**restic gives every changed snapshot a new ID.** It writes the snapshot
+again with its new tags and deletes the old one; its time, host, paths and
+files stay the same. So:
+
+- The job's page lists each old ID with its new one, which opens the
+  snapshot browser.
+- A page still open at the old ID (the snapshot browser, a comparison, a
+  search, a bookmark) finds no snapshot any more. Open the snapshot again
+  from the list.
+- A job queued before the tag ran keeps the old ID: a restore of it fails
+  with `not_found`, and a forget or another tag skips it with a warning.
+  Syncr does not change such jobs; only the tag job's page knows both IDs.
+- The snapshot list is out of date after the job, and shows the new IDs
+  once it is listed again.
+
+**`syncr-remote:` tags** mark the [snapshots of a remote](#snapshots-of-a-remote).
+The dialog shows them with a lock, and a tag job can neither add nor remove
+one, so the snapshot keeps naming its remote and a retention for **Only
+snapshots tagged** `syncr-remote:<remote id>` keeps finding it. Your own
+tags on such a snapshot change as usual.
+
 ## Browsing and testing
 
 - **Browse** opens the folders of a worker (inside its `local_roots`) or
@@ -510,7 +594,8 @@ These are *probes*: short, read-only operations a worker answers within the
 request. They are limited to 20 at once per user and then two a second, and
 to `probe.timeout` (30 s) for listings and tests, `probe.restic_timeout`
 (60 s) for restic's listings, and `probe.scan_timeout` (45 s) for folder
-sizes, searches and comparisons, which end early with what they found.
+sizes, searches and comparisons, which end early with what they found, and
+for [repository sizes](#repository-size), which do not.
 Raise `probe.restic_timeout` (at most 90 s) if listing the snapshots of a
 large repository on a slow remote times out. A remote on a worker's local
 folder can only be browsed through that worker.
@@ -519,6 +604,164 @@ Probes and the restic jobs need a current worker. A worker that is too old
 shows as **Outdated** on its page; jobs sent to it fail with
 `worker_outdated`. Upgrade it with the command on its page
 (`syncr-worker upgrade`, see [upgrading](upgrade.md)).
+
+## Repository maintenance
+
+The repository's page has a **Maintenance** menu: **Remove stale locks…**,
+**Repair index…** and **Prune…** (the prune job's form). The first two are
+jobs like any other on the repository: they wait for the jobs ahead of
+them, show in the job list and can be cancelled. They are started by hand
+only, and need a current worker: the dialogs show an older one as
+outdated, and a job sent to it is refused. The same page shows the
+repository's size ([below](#repository-size)).
+
+![A repository's page with its Maintenance menu open: Remove stale locks, Repair index and Prune](screenshots/maintenance/02-maintenance-menu.png)
+
+### Locks
+
+restic keeps a lock file in the repository while it works on it. Backups
+and restores can share the repository; prune, retention, check, tag and
+index repair need it to themselves. A running restic refreshes its lock
+every 5 minutes and removes it when it ends. A run that is killed (the
+worker stopped, its machine went down) leaves its lock behind, and the jobs
+that need the repository after it fail with *Repository locked*
+(`repository_locked`) until the lock is gone.
+
+**Syncr removes stale locks itself.** When restic cannot lock the
+repository, the worker runs `restic unlock` with the job's settings. That
+removes only the locks restic calls **stale**: not refreshed for 30
+minutes, or made on the same machine by a restic process that is no longer
+running. If it removed one, the worker runs restic again, once, and the job
+gets a warning: *removed 1 stale lock left by an earlier restic run, then
+ran restic again*. A backup of a remote runs restic again on the same
+mirror or mount. Data deletion and unlock jobs do not do this.
+
+On its own machine, restic checks whether the process that made a lock
+still runs, and it cannot check another user's process: it takes such a
+lock for stale even while that restic works. So **a worker leaves alone a
+lock that another user made on its machine** (less than 30 minutes ago),
+and the job fails instead (below). restic cannot see into another PID
+namespace either: a restic in a container that has the same host name as
+the worker (or as another container) looks gone to it. Give each worker,
+and each container that runs restic on the same repository, a host name of
+its own.
+
+**When a job still fails** with `repository_locked`, the lock it met is
+not stale, and the message says whose it is:
+
+```text
+restic prune: repository is locked by another operation (exit code 11): lock held by PID 48213 on ada-laptop (user ada), created 2026-11-17 06:41:51 (3m12s ago), storage ID 5b0f2c1e; it is not stale, so the worker left it in place
+```
+
+- **PID, host and user** name the restic that made the lock. A host that
+  is none of your workers is restic outside Syncr: a laptop that backs up
+  to the repository directly, a script.
+- **exclusive lock**, when it says so, is a run that had the repository to
+  itself, such as a prune.
+- **created** is the lock file's time, in the time zone of the machine
+  that made the lock, followed by how long before the job that was.
+- **storage ID** is the start of the lock file's name, in the repository's
+  `locks` folder.
+- *it is not stale, so the worker left it in place* means the worker
+  looked and kept it. *it was made on this worker's machine by another
+  user, whose restic process the worker cannot check, so the worker left it
+  in place* is the case above. If removing stale locks failed, the message
+  says why.
+
+So the lock is from a run that is still going, or from one that ended
+less than 30 minutes ago on another machine. Wait for the run to end and
+run the job again; a lock of another machine's run that was killed is
+stale 30 minutes after it was last refreshed, and the next job removes it.
+
+**Remove stale locks…** (the **Maintenance** menu, or the button on a job
+that failed with `repository_locked`) runs `restic unlock` as a job, on
+the worker you choose. It removes the locks restic calls stale, those of
+another user's restic on the worker's machine included: make sure no one
+else runs restic there first. A lock of a process that is gone is found
+stale at once only on the machine that made it, so choose that worker: the dialog proposes the worker of the
+failed job, or else the one whose host name is the newest snapshot's host.
+The job's page shows how many locks it removed and how many remain.
+
+**Remove all locks** (`restic unlock --remove-all`, an option of the same
+dialog) also removes the locks that are not stale. **Use it only when you
+know that nothing else uses the repository.** Such a lock may belong to a
+run that is still going: a job on a worker that lost its connection, or
+restic outside Syncr. Removing it lets another run change the repository
+under it, which can damage the repository (a prune deletes data that a
+backup is still writing). Check the host and the time in the message
+first. Syncr never removes such a lock itself.
+
+### Repair the index
+
+restic's index records which pack file of the repository holds each piece
+of data, and how large each pack file is. When a prune (a **Prune** job, or
+retention with prune) finds a pack file whose size differs from what the
+index says, it stops before it deletes or rewrites anything, and the job
+fails with *Index repair needed* (`index_repair_needed`):
+
+```text
+restic prune: command failed (exit code 1): Fatal: pack size does not match calculated size from index (pack 766d7134: calculated size 16781429 does not match real size 16781437); restic says to repair the index (restic repair index), then prune again
+```
+
+The prune changed nothing; a retention job with prune (or a forget of
+chosen snapshots with **Prune afterwards**) has already forgotten its
+snapshots by then, and its page lists them, so only the prune is missing.
+To fix it:
+
+1. **Repair index…** (the job's page, or the **Maintenance** menu) runs
+   `restic repair index`, which rebuilds the index from the pack files.
+   It has the repository to itself: other jobs on it wait.
+2. Prune again.
+3. If a pack file was damaged, the repair leaves it out of the index, and
+   the data in it is missing. The next prune may then fail with *index is
+   not complete*, and a **Check** shows what is missing. Backups of files
+   that still exist save their data again. Removing the damaged files from
+   older snapshots (`restic repair snapshots`, see restic's
+   [troubleshooting guide](https://restic.readthedocs.io/en/stable/077_troubleshooting.html))
+   needs restic itself.
+
+**Read all packs** (`--read-all-packs`) rebuilds the index from the
+content of every pack file instead of from the index files that are still
+there: it downloads the whole repository, which can take hours and cost
+download fees on cloud storage. Without it, restic reads only the pack
+files the index does not know or lists with another size.
+
+A **Check** whose result says that restic suggests repairing the index
+offers **Repair index…** too.
+
+### Repository size
+
+The repository's page shows **Data in snapshots**: what all its snapshots
+take in the repository, deduplicated and compressed, as
+`restic stats --mode=raw-data` reports it. Under it are the size before
+compression, what compression saves, the number of blobs and when it was
+measured (a repository of restic's format version 1 has no compression,
+and no size before it). The repository list shows it as *stored*, under
+the size of the latest backup.
+
+- **Measure** (the button on the card) asks a worker that Syncr chooses;
+  the arrow next to it lets you choose one. A repository on a worker's
+  disk is measured by that worker.
+- It is never measured on its own. It is marked **out of date** after a
+  job on the repository that may have changed it (a backup, retention,
+  prune, forget, tag, index repair or data deletion, however it ended; not
+  an unlock): measure again.
+- Measuring reads the repository's whole index and the folder tree of
+  every snapshot, through the worker's cache. Like
+  [folder sizes](browsing.md#folder-sizes), it is bounded by
+  `probe.scan_timeout` (45 s, at most 90 s) and a worker runs one at a
+  time. Unlike them it has no partial answer: when it does not finish in
+  time, it fails. The first measurement on a worker that has not used the
+  repository is the slowest: measure through the worker that runs its
+  backups, or raise `probe.scan_timeout`.
+
+**It is not the space the repository takes on the backend.** It leaves out
+the data that no snapshot uses any more and that waits for a prune,
+restic's index and snapshot files, and the pack files' own overhead.
+Between prunes the backend holds more; right after a prune the two are
+close. To see the space on the backend, open the repository's folder in
+the remote's [file browser](browsing.md) and **Calculate sizes**. The
+dashboard's repository growth is something else again: what backups wrote.
 
 ## Deleting a repository
 
@@ -592,6 +835,16 @@ Things to know about backends:
   than the one that sent it times out for the caller.
 - The dashboard's "bytes" total counts what backups read, not what they
   added, so nightly backups dominate it.
+- **Data in snapshots** is not the space a repository takes on its backend
+  ([repository size](#repository-size)), and measuring it has no partial
+  answer: a repository whose index takes longer than `probe.scan_timeout`
+  to read on every worker cannot be measured.
+- Syncr runs `restic repair index` but not `restic repair snapshots` or
+  `restic repair packs`: after an index repair that dropped damaged data,
+  run those with restic itself.
+- A tag gives a snapshot a new ID, and nothing in Syncr follows it: jobs
+  queued with the old ID and open pages lose the snapshot
+  ([snapshot tags](#snapshot-tags)).
 - A backup of a remote cannot be restored straight back to the remote, and
   schedules of one cannot target a label. On Windows a mirror keeps
   rclone's encoding of names Windows cannot hold (fullwidth look-alikes of

@@ -37,6 +37,10 @@ type ResticService interface {
 	// Compare compares snapshot fromID with the newer toID, the whole tree
 	// or the folder path (restic diff).
 	Compare(ctx context.Context, actor domain.Actor, id domain.ResticRepoID, fromID, toID, path string, workerID domain.WorkerID) (restic.Comparison, error)
+	// RefreshStats measures the repository's storage statistics (restic
+	// stats --mode=raw-data) on a worker and stores them with it; the
+	// result names the worker.
+	RefreshStats(ctx context.Context, actor domain.Actor, id domain.ResticRepoID, workerID domain.WorkerID) (restic.RefreshedStats, error)
 	RepositoryNames
 	RemoteSourceChecker
 }

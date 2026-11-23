@@ -721,11 +721,17 @@ message JobDefinition {
     // Created only by ResticService.DeleteRepository (delete_data); RunJob
     // and schedules reject it.
     ResticDeleteDataDefinition restic_delete_data = 27;
+
+    // Restic day-2 maintenance (unschedulable).
+    ResticUnlockDefinition restic_unlock = 28;
+    ResticRepairIndexDefinition restic_repair_index = 29;
+    ResticForgetSnapshotsDefinition restic_forget_snapshots = 30;
+    ResticTagDefinition restic_tag = 31;
   }
 
   // 20 (restic init) and 26 (restic snapshots) are probe operations, not
   // job kinds.
-  reserved 20, 26, 28 to 29;
+  reserved 20, 26;
 }
 
 // RcloneTransferDefinition copies, syncs or moves files between two
@@ -993,6 +999,66 @@ message ResticDeleteDataDefinition {
   bool resume = 2;
 
   reserved 3 to 19;
+}
+
+// ResticUnlockDefinition removes stale (or all) lock files from a restic
+// repository (unschedulable; see ResticUnlock).
+message ResticUnlockDefinition {
+  // One of the owner's repositories.
+  string repository_id = 1;
+
+  // --remove-all: remove every lock, even non-stale ones.
+  bool remove_all = 2;
+
+  reserved 3 to 9;
+}
+
+// ResticRepairIndexDefinition rebuilds a repository's index from its pack
+// files (unschedulable; see ResticRepairIndex).
+message ResticRepairIndexDefinition {
+  // One of the owner's repositories.
+  string repository_id = 1;
+
+  // --read-all-packs: read all pack files from scratch.
+  bool read_all_packs = 2;
+
+  reserved 3 to 9;
+}
+
+// ResticForgetSnapshotsDefinition removes specific snapshots by full ID
+// (unschedulable; see ResticForgetSnapshots).
+message ResticForgetSnapshotsDefinition {
+  // One of the owner's repositories.
+  string repository_id = 1;
+
+  // Full 64-hex snapshot IDs to remove (1 to 100).
+  repeated string snapshot_ids = 2;
+
+  // --prune: remove unreferenced data afterwards.
+  bool prune = 3;
+
+  // --dry-run.
+  bool dry_run = 4;
+
+  reserved 5 to 9;
+}
+
+// ResticTagDefinition adds and/or removes tags on specific snapshots
+// (unschedulable; see ResticTag).
+message ResticTagDefinition {
+  // One of the owner's repositories.
+  string repository_id = 1;
+
+  // Full 64-hex snapshot IDs to modify (1 to 100).
+  repeated string snapshot_ids = 2;
+
+  // Tags to add (at most 32; never "syncr-remote:...").
+  repeated string add_tags = 3;
+
+  // Tags to remove (at most 32; never "syncr-remote:...").
+  repeated string remove_tags = 4;
+
+  reserved 5 to 9;
 }
 
 // JobLocation is a path on one of the owner's remotes, or on the worker's

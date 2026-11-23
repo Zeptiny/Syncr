@@ -414,6 +414,27 @@ func (s *Store) ListSnapshots(ctx context.Context, id domain.ResticRepoID) (rest
 	return out, nil
 }
 
+// SetRepoStats implements restic.Repository.
+func (s *Store) SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark) error {
+	op := fmt.Sprintf("set stats of repository %s", id)
+	n, err := s.q.SetRepositoryStats(ctx, db.SetRepositoryStatsParams{
+		ID:                pgID(id),
+		RawBytes:          stats.RawSizeBytes,
+		UncompressedBytes: stats.UncompressedSizeBytes,
+		BlobCount:         stats.BlobCount,
+		RefreshedAt:       pgOptTime(refreshedAt),
+		MarkJobs:          max(mark.Jobs, 0),
+		MarkFinishedAt:    pgOptTime(mark.LastFinishedAt),
+	})
+	if err != nil {
+		return mapErr(op, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%s: %w", op, domain.ErrNotFound)
+	}
+	return nil
+}
+
 // isHex64 reports whether s is 64 lower-case hex digits.
 func isHex64(s string) bool {
 	if len(s) != 64 {
@@ -552,14 +573,19 @@ func repoWithStats(row repoStats) (restic.Repo, error) {
 		return restic.Repo{}, err
 	}
 	r.Stats = restic.RepoStats{
-		SnapshotCount:        int(row.snapshotCount),
-		LatestSnapshotAt:     timeFrom(row.latestAt),
-		LatestSnapshotBytes:  row.latestBytes,
-		SnapshotsRefreshedAt: timeFrom(row.repo.SnapshotsRefreshedAt),
-		SnapshotsTruncated:   row.repo.SnapshotsTruncated,
-		SnapshotsMark:        restic.ChangeMark{Jobs: row.repo.SnapshotsMarkJobs, LastFinishedAt: timeFrom(row.repo.SnapshotsMarkFinishedAt)},
-		ChangeMark:           restic.ChangeMark{Jobs: row.changeJobs, LastFinishedAt: timeFrom(row.changeFinishedAt)},
-		ScheduleCount:        int(row.scheduleCount),
+		SnapshotCount:         int(row.snapshotCount),
+		LatestSnapshotAt:      timeFrom(row.latestAt),
+		LatestSnapshotBytes:   row.latestBytes,
+		SnapshotsRefreshedAt:  timeFrom(row.repo.SnapshotsRefreshedAt),
+		SnapshotsTruncated:    row.repo.SnapshotsTruncated,
+		SnapshotsMark:         restic.ChangeMark{Jobs: row.repo.SnapshotsMarkJobs, LastFinishedAt: timeFrom(row.repo.SnapshotsMarkFinishedAt)},
+		ChangeMark:            restic.ChangeMark{Jobs: row.changeJobs, LastFinishedAt: timeFrom(row.changeFinishedAt)},
+		ScheduleCount:         int(row.scheduleCount),
+		RawSizeBytes:          row.repo.StatsRawBytes,
+		UncompressedSizeBytes: row.repo.StatsUncompressedBytes,
+		BlobCount:             row.repo.StatsBlobCount,
+		StatsRefreshedAt:      timeFrom(row.repo.StatsRefreshedAt),
+		StatsMark:             restic.ChangeMark{Jobs: row.repo.StatsMarkJobs, LastFinishedAt: timeFrom(row.repo.StatsMarkFinishedAt)},
 	}
 	jobRef := func(dst *restic.JobRef, id pgtype.UUID, status string, created, finished pgtype.Timestamptz) error {
 		if !id.Valid {

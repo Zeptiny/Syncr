@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
@@ -47,8 +48,11 @@ var (
 	// ErrRepositoryNotFound: the repository does not exist (exit code 10).
 	ErrRepositoryNotFound = errors.New("repository does not exist")
 	// ErrRepositoryLocked: the repository is locked by another operation
-	// (exit code 11). The controller serializes jobs per repository, so this
-	// means a stale lock or a client outside Syncr.
+	// (exit code 11). The controller serializes jobs per repository and a
+	// job removes stale locks itself (execJob), so this means a client
+	// outside Syncr, a lock restic does not call stale yet (another host's,
+	// refreshed within 30 minutes), or one another user made on the worker's
+	// host, which the worker leaves alone (unverifiable).
 	ErrRepositoryLocked = errors.New("repository is locked")
 	// ErrWrongPassword: the repository password is wrong (exit code 12).
 	ErrWrongPassword = errors.New("wrong repository password")
@@ -148,6 +152,10 @@ func secretsOf(spec *syncrv1.JobSpec) []string {
 		spec.GetResticRestore().GetRepository(),
 		spec.GetResticSnapshots().GetRepository(),
 		spec.GetResticDeleteData().GetRepository(),
+		spec.GetResticUnlock().GetRepository(),
+		spec.GetResticRepairIndex().GetRepository(),
+		spec.GetResticForgetSnapshots().GetRepository(),
+		spec.GetResticTag().GetRepository(),
 	} {
 		out = append(out, repo.GetPassword())
 	}
@@ -202,6 +210,131 @@ func failure(verb string, code int, message string) error {
 	}
 	return runner.Fail(wire, e)
 }
+
+// lockHeldBy, lockCreated and lockStorage match the lines of restic
+// 0.19's report of the lock that kept it from locking the repository
+// (restic.Lock.String inside its alreadyLockedError, which the exit_error
+// of exit code 11 carries, see testdata/lock_live.err and
+// lock_exclusive.err): whether that lock is exclusive, its process, host
+// and user; when it was created and how long before; its storage ID.
+var (
+	lockHeldBy  = regexp.MustCompile(`^(?:unable to create lock in backend: )?repository is already locked (exclusively )?by PID (\d+) on (\S*) by (.*) \(UID \d+, GID \d+\)$`)
+	lockCreated = regexp.MustCompile(`^lock was created at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \((.+) ago\)$`)
+	lockStorage = regexp.MustCompile(`^storage ID ([0-9a-f]+)$`)
+)
+
+// lockInfo is restic's report of the lock that kept it from locking the
+// repository (parseLock).
+type lockInfo struct {
+	exclusive bool
+	pid       string
+	// host and user are the host name and user name of the restic that
+	// made the lock, as its os.Hostname and user.Current gave them.
+	host, user string
+	// created is the lock's time as its file records it, in the time zone
+	// of the machine that made it, and age how long before restic read it
+	// (both "" if restic did not say).
+	created, age string
+	storage      string
+}
+
+// parseLock reads restic's report of the lock that kept it from locking
+// the repository (the exit_error message of exit code 11). It reports
+// false when the message is not in that form.
+func parseLock(message string) (lockInfo, bool) {
+	var held, created, storage []string
+	for line := range strings.SplitSeq(message, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case held == nil:
+			held = lockHeldBy.FindStringSubmatch(line)
+		case created == nil && lockCreated.MatchString(line):
+			created = lockCreated.FindStringSubmatch(line)
+		case storage == nil && lockStorage.MatchString(line):
+			storage = lockStorage.FindStringSubmatch(line)
+		}
+	}
+	if held == nil {
+		return lockInfo{}, false
+	}
+	l := lockInfo{exclusive: held[1] != "", pid: held[2], host: held[3], user: strings.TrimSpace(held[4])}
+	if created != nil {
+		l.created, l.age = created[1], created[2]
+	}
+	if storage != nil {
+		l.storage = storage[1]
+	}
+	return l, true
+}
+
+// lockHolder turns restic's report of the lock that kept it from locking
+// the repository (the exit_error message of exit code 11) into one line,
+// e.g. "exclusive lock held by PID 4242 on nas-01 (user root), created
+// 2026-11-22 00:45:07 (2m5s ago), storage ID db1319a1". The time is the
+// lock file's, in the time zone of the machine that made the lock (restic
+// prints it as the file records it). It reports false when the message is
+// not in that form.
+func lockHolder(message string) (string, bool) {
+	l, ok := parseLock(message)
+	if !ok {
+		return "", false
+	}
+	var b strings.Builder
+	if l.exclusive {
+		b.WriteString("exclusive ")
+	}
+	fmt.Fprintf(&b, "lock held by PID %s", l.pid)
+	if l.host != "" {
+		fmt.Fprintf(&b, " on %s", l.host)
+	}
+	if l.user != "" {
+		fmt.Fprintf(&b, " (user %s)", l.user)
+	}
+	if l.created != "" {
+		fmt.Fprintf(&b, ", created %s (%s)", l.created, lockAge(l.age))
+	}
+	if l.storage != "" {
+		fmt.Fprintf(&b, ", storage ID %s", l.storage)
+	}
+	return b.String(), true
+}
+
+// lockAge shortens restic's age of a lock (a Go duration such as
+// "1.714543161s") to whole seconds, or whole minutes past an hour.
+func lockAge(age string) string {
+	d, err := time.ParseDuration(age)
+	switch {
+	case err != nil:
+		return age + " ago"
+	case d < time.Second:
+		return "just now"
+	case d >= time.Hour:
+		return strings.TrimSuffix(d.Round(time.Minute).String(), "0s") + " ago"
+	}
+	return d.Round(time.Second).String() + " ago"
+}
+
+// A prune (restic prune, or forget with --prune) checks the repository in
+// its plan before it deletes or repacks anything (repository.PlanPrune in
+// restic 0.19.1), and stops with one of three fatal errors: a pack file
+// the repository needs has another size than its index gives
+// (ErrSizeNotMatching, indexSizeMismatch), data the snapshots use is in no
+// pack of the index (ErrIndexIncomplete, indexIncomplete), or pack files
+// the index lists are missing (ErrPacksMissing, packsMissing). For the
+// first it prints packSizeMismatch, then the line repairIndexHint, see
+// testdata/prune_size_mismatch.err. Only that failure, with the hint on a
+// line of its own, is INDEX_REPAIR_NEEDED. A forget with --prune reaches
+// the plan only after it removed every snapshot it names (a removal that
+// fails ends it first), so any of the three means its forget is done
+// (session.prunePlanFailed).
+var packSizeMismatch = regexp.MustCompile(`^pack [0-9a-f]+: calculated size \d+ does not match real size \d+$`)
+
+const (
+	repairIndexHint   = "Run 'restic repair index'"
+	indexSizeMismatch = "Fatal: pack size does not match calculated size from index"
+	indexIncomplete   = "Fatal: index is not complete"
+	packsMissing      = "Fatal: packs from index missing in repo"
+)
 
 // notFoundPath matches restic's message for a missing snapshot subfolder
 // ("path nope: not found").

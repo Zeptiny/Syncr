@@ -254,3 +254,15 @@ ORDER BY taken_at DESC, snapshot_id;
 SELECT count(*)::bigint AS change_jobs, max(finished_at)::timestamptz AS change_finished_at FROM jobs
 WHERE repository_id = sqlc.arg(repository_id)::uuid AND status IN ('succeeded', 'failed', 'cancelled', 'interrupted')
   AND (dispatched_at IS NOT NULL OR started_at IS NOT NULL) AND kind = ANY (sqlc.arg(kinds)::text[]);
+
+-- name: SetRepositoryStats :execrows
+-- Records a repository's cached raw-data stats and the change mark read
+-- before the measurement started.
+UPDATE restic_repositories SET
+    stats_raw_bytes = sqlc.arg(raw_bytes)::bigint,
+    stats_uncompressed_bytes = sqlc.arg(uncompressed_bytes)::bigint,
+    stats_blob_count = sqlc.arg(blob_count)::bigint,
+    stats_refreshed_at = sqlc.arg(refreshed_at)::timestamptz,
+    stats_mark_jobs = sqlc.arg(mark_jobs)::bigint,
+    stats_mark_finished_at = sqlc.narg(mark_finished_at)::timestamptz
+WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL;
