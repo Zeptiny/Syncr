@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 )
@@ -67,14 +66,8 @@ func (h *harness) holdLockOn(dir, password string) *exec.Cmd {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if entries, _ := os.ReadDir(filepath.Join(dir, "locks")); len(entries) > 0 {
-			return cmd
-		}
-		if time.Now().After(deadline) {
-			h.t.Fatal("the holder did not lock the repository")
-		}
-	}
+	waitForLock(h.t, dir)
+	return cmd
 }
 
 // TestIntegrationCopy copies between two repositories of a worker with the
@@ -222,14 +215,8 @@ func (h *harness) exclusiveLock(dir, password string) *exec.Cmd {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if entries, _ := os.ReadDir(filepath.Join(dir, "locks")); len(entries) > 0 {
-			return cmd
-		}
-		if time.Now().After(deadline) {
-			h.t.Fatalf("restic key passwd did not lock %s", dir)
-		}
-	}
+	waitForLock(h.t, dir)
+	return cmd
 }
 
 // holdExclusiveLock is exclusiveLock with a function that ends the holder
