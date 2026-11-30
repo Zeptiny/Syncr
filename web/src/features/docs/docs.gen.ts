@@ -130,6 +130,16 @@ export interface DocAnchors {
     | "api-and-metrics"
     | "docs"
     | "known-limitations";
+  "releases/v2.5.0":
+    | "upgrade"
+    | "whats-new"
+    | "locks"
+    | "repository-maintenance"
+    | "forget-or-tag-snapshots"
+    | "copy-snapshots-to-a-second-repository"
+    | "api-hooks-and-metrics"
+    | "docs"
+    | "known-limitations";
   "remotes":
     | "the-types-you-know-from-22"
     | "amazon-s3-and-compatible"
@@ -258,6 +268,7 @@ export const DOC_TITLES: Record<DocPage, string> = {
   "releases/v2.2.0": "Syncr 2.2.0",
   "releases/v2.3.0": "Syncr 2.3.0",
   "releases/v2.4.0": "Syncr 2.4.0",
+  "releases/v2.5.0": "Syncr 2.5.0",
   "remotes": "Remotes",
   "restic": "Restic backups",
   "schedules": "Schedules",
