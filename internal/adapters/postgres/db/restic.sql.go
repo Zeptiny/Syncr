@@ -840,6 +840,7 @@ UPDATE restic_repositories SET
     stats_mark_jobs = $5::bigint,
     stats_mark_finished_at = $6::timestamptz
 WHERE id = $7::uuid AND deleted_at IS NULL
+  AND (stats_refreshed_at IS NULL OR stats_refreshed_at <= $4::timestamptz)
 `
 
 type SetRepositoryStatsParams struct {
@@ -853,7 +854,9 @@ type SetRepositoryStatsParams struct {
 }
 
 // Records a repository's cached raw-data stats and the change mark read
-// before the measurement started.
+// before the measurement started, unless the stored stats are from a later
+// measurement (stats_refreshed_at is when it was asked for). 0 rows:
+// GetRepositoryState tells NotFound from an older measurement, dropped.
 func (q *Queries) SetRepositoryStats(ctx context.Context, arg SetRepositoryStatsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setRepositoryStats,
 		arg.RawBytes,

@@ -135,6 +135,8 @@ func newTestEnv(t *testing.T, mutate ...func(*Config)) *testEnv {
 		Paths:       rootPolicy{root: te.root},
 		ScratchRoot: te.scratch,
 		CacheDir:    te.cache,
+		// The host and user of testdata/lock_live.err and cat_lock.out.
+		whoami: func() (string, string) { return "worker-01", "syncr" },
 	}
 	for _, m := range mutate {
 		m(&te.cfg)

@@ -112,7 +112,10 @@ type Repository interface {
 	// SetRepoStats records the cached raw-data size and blob statistics
 	// for a live repository (deleting ones included), along with
 	// refreshedAt and mark (the repository's ChangeMark read before the
-	// worker was asked). ErrNotFound if missing or deleted.
+	// worker was asked), unless the stored ones are from a later
+	// measurement (their refreshedAt is after this one): such an older
+	// measurement is dropped without an error. ErrNotFound if missing or
+	// deleted.
 	SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats StatsSnapshot, refreshedAt time.Time, mark ChangeMark) error
 }
 

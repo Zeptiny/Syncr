@@ -475,6 +475,9 @@ func (s *Store) SetRepoStats(_ context.Context, id domain.ResticRepoID, stats re
 	if !ok || row.repo.Deleted() {
 		return fmt.Errorf("repository %s: %w", id, domain.ErrNotFound)
 	}
+	if row.statsRefreshedAt.After(refreshedAt) {
+		return nil // a later measurement is stored: it stays
+	}
 	if stats.RawSizeBytes < 0 || stats.UncompressedSizeBytes < 0 || stats.BlobCount < 0 {
 		return fmt.Errorf("stats of repository %s: %w: negative stat", id, domain.ErrInvalidArgument)
 	}

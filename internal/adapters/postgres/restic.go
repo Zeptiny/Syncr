@@ -430,7 +430,14 @@ func (s *Store) SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats 
 		return mapErr(op, err)
 	}
 	if n == 0 {
-		return fmt.Errorf("%s: %w", op, domain.ErrNotFound)
+		st, err := s.q.GetRepositoryState(ctx, pgID(id))
+		switch {
+		case err != nil:
+			return mapErr(op, err) // no row: it never existed
+		case st.DeletedAt.Valid:
+			return fmt.Errorf("%s: %w", op, domain.ErrNotFound)
+		}
+		// A later measurement is stored: it stays.
 	}
 	return nil
 }

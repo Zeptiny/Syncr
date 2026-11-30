@@ -85,7 +85,10 @@ func (h *harness) prune() func(*syncrv1.JobSpec) {
 // TestIntegrationStaleLockRetry: a lock left by a restic that was killed on
 // this host is stale, so a job removes it with restic unlock and runs
 // again; a lock of a restic that still runs stays, and the job fails with
-// REPOSITORY_LOCKED, naming that restic.
+// REPOSITORY_LOCKED, naming that restic. So does the lock of the killed
+// restic when the worker's user is another one: restic would call it
+// stale, but the worker cannot tell (restic cat lock gives its host and
+// user).
 func TestIntegrationStaleLockRetry(t *testing.T) {
 	t.Run("stale", func(t *testing.T) {
 		h := newHarness(t)
@@ -143,6 +146,47 @@ func TestIntegrationStaleLockRetry(t *testing.T) {
 		}
 		if got := h.locks(t); !slices.Equal(got, held) {
 			t.Errorf("locks = %q, want the live one %q", got, held)
+		}
+	})
+
+	t.Run("another local user", func(t *testing.T) {
+		host, user := localIdentity()
+		if host == "" || user == "" {
+			t.Skip("no host or user name")
+		}
+		// The worker takes itself for another user of this host: the lock
+		// of the killed restic, made a moment ago by the user who runs the
+		// test, is then another local user's recent lock.
+		h := newHarnessWith(t, func(_ *harness, cfg *Config) {
+			cfg.whoami = func() (string, string) { return host, user + "-other" }
+		})
+		h.init(itPassword)
+		holder := h.holdLock(t)
+		if err := holder.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		_ = holder.Wait()
+		held := h.locks(t)
+		if len(held) != 1 {
+			t.Fatalf("locks after the holder was killed = %q, want its stale one", held)
+		}
+
+		res, _, err := h.run(t.Context(), h.prune())
+		mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
+		for _, want := range []string{
+			fmt.Sprintf("lock held by PID %d on %s (user %s)", holder.Process.Pid, host, user),
+			fmt.Sprintf("; lock %s was made on this worker's machine by user %s less than 30 minutes ago, "+
+				"and the worker cannot check that user's restic process, so the worker left the locks in place", held[0][:8], user),
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %q, want it to say %q", err, want)
+			}
+		}
+		if strings.Contains(err.Error(), "\n") || len(res.Warnings) != 0 {
+			t.Errorf("error = %q, warnings %q", err, res.Warnings)
+		}
+		if got := h.locks(t); !slices.Equal(got, held) {
+			t.Errorf("locks = %q, want the one left in place %q", got, held)
 		}
 	})
 }

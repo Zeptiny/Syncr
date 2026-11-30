@@ -1,7 +1,6 @@
 package restic
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -248,8 +247,10 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	return res, err
 }
 
-// unlockRunner executes restic_unlock: counts locks before unlock, runs
-// restic unlock [--remove-all], and counts remaining locks afterwards.
+// unlockRunner executes restic_unlock: runs restic unlock [--remove-all],
+// which says how many locks it removed (removedLocks), then lists the
+// locks that remain. Counting the locks before and after instead would
+// hide a removal behind a lock another restic took meanwhile.
 type unlockRunner struct{ e *engine }
 
 // Kind implements runner.Runner.
@@ -291,51 +292,31 @@ func (r *unlockRunner) Run(ctx context.Context, job runner.Job, emit runner.Emit
 		}
 		return stepRes, s, stepErr
 	}
-	listLocksCmd := command{
-		repo: cmd.repo, verb: "list", global: []string{"--no-lock"}, args: []string{"locks"}, noCache: true, collect: true,
-	}
-	beforeRes, sBefore, err := runStep(listLocksCmd)
+	unlockRes, sUnlock, err := runStep(cmd)
 	if err != nil {
-		beforeRes.Stats.Elapsed = time.Since(start)
-		return beforeRes, err
-	}
-	before := countLockIDs(sBefore.raw)
-
-	if unlockRes, _, err := runStep(cmd); err != nil {
 		unlockRes.Stats.Elapsed = time.Since(start)
 		return unlockRes, err
 	}
+	removed := removedLocks(sUnlock.raw)
 
-	afterRes, sAfter, err := runStep(listLocksCmd)
+	afterRes, sAfter, err := runStep(listLocks(cmd.repo))
 	if err != nil {
 		afterRes.Stats.Elapsed = time.Since(start)
 		return afterRes, err
 	}
-	after := countLockIDs(sAfter.raw)
+	remaining := len(lockIDs(sAfter.raw))
 
 	res = afterRes
 	res.Stats.Elapsed = time.Since(start)
 	res.Output = &syncrv1.JobOutput{
 		Output: &syncrv1.JobOutput_ResticUnlock{
 			ResticUnlock: &syncrv1.ResticUnlockOutput{
-				RemovedLocks:   max(before-after, 0),
-				RemainingLocks: after,
+				RemovedLocks:   int32(min(max(removed, 0), math.MaxInt32)),
+				RemainingLocks: int32(min(remaining, math.MaxInt32)),
 			},
 		},
 	}
 	return res, nil
-}
-
-func countLockIDs(raw []byte) int32 {
-	var n int32
-	for line := range bytes.SplitSeq(raw, []byte("\n")) {
-		if resticIDPattern.Match(bytes.TrimSpace(line)) {
-			if n < math.MaxInt32 {
-				n++
-			}
-		}
-	}
-	return n
 }
 
 // execution is one restic invocation: a planned command with what it needs

@@ -638,16 +638,20 @@ mirror or mount. Data deletion and unlock jobs do not do this.
 
 On its own machine, restic checks whether the process that made a lock
 still runs, and it cannot check another user's process: it takes such a
-lock for stale even while that restic works. So **a worker leaves alone a
-lock that another user made on its machine** (less than 30 minutes ago),
-and the job fails instead (below). restic cannot see into another PID
-namespace either: a restic in a container that has the same host name as
-the worker (or as another container) looks gone to it. Give each worker,
-and each container that runs restic on the same repository, a host name of
-its own.
+lock for stale even while that restic works. `restic unlock` removes
+every lock it calls stale, not only the one the job met, so **the worker
+reads every lock of the repository first**, and leaves them all in place
+when another user made one of them on its machine less than 30 minutes
+ago. It also leaves them in place when it cannot tell: when it cannot list
+or read the locks, when there are more than 10, or when it does not know
+its own host name. The job then fails instead (below). restic cannot see
+into another PID namespace either: a restic in a container that has the
+same host name as the worker (or as another container) looks gone to it.
+Give each worker, and each container that runs restic on the same
+repository, a host name of its own.
 
-**When a job still fails** with `repository_locked`, the lock it met is
-not stale, and the message says whose it is:
+**When a job still fails** with `repository_locked`, the worker kept the
+lock it met, and the message says whose it is:
 
 ```text
 restic prune: repository is locked by another operation (exit code 11): lock held by PID 48213 on ada-laptop (user ada), created 2026-11-17 06:41:51 (3m12s ago), storage ID 5b0f2c1e; it is not stale, so the worker left it in place
@@ -663,15 +667,20 @@ restic prune: repository is locked by another operation (exit code 11): lock hel
 - **storage ID** is the start of the lock file's name, in the repository's
   `locks` folder.
 - *it is not stale, so the worker left it in place* means the worker
-  looked and kept it. *it was made on this worker's machine by another
-  user, whose restic process the worker cannot check, so the worker left it
-  in place* is the case above. If removing stale locks failed, the message
-  says why.
+  looked and kept it.
+- *so the worker left the locks in place* is the case above. The message
+  says which lock, or why the worker could not check them, for example
+  *lock 9e41d07a was made on this worker's machine by user ada less than
+  30 minutes ago, and the worker cannot check that user's restic process,
+  so the worker left the locks in place*. That lock can be another one
+  than the lock the job met.
+- If removing stale locks failed, the message says why.
 
 So the lock is from a run that is still going, or from one that ended
-less than 30 minutes ago on another machine. Wait for the run to end and
-run the job again; a lock of another machine's run that was killed is
-stale 30 minutes after it was last refreshed, and the next job removes it.
+less than 30 minutes ago on another machine, or by another user on the
+worker's machine. Wait for the run to end and run the job again; a lock of
+a run that was killed there is stale 30 minutes after it was last
+refreshed, and the next job removes it.
 
 **Remove stale locks…** (the **Maintenance** menu, or the button on a job
 that failed with `repository_locked`) runs `restic unlock` as a job, on
@@ -680,7 +689,8 @@ another user's restic on the worker's machine included: make sure no one
 else runs restic there first. A lock of a process that is gone is found
 stale at once only on the machine that made it, so choose that worker: the dialog proposes the worker of the
 failed job, or else the one whose host name is the newest snapshot's host.
-The job's page shows how many locks it removed and how many remain.
+The job's page shows how many locks restic removed and how many remain
+after it.
 
 **Remove all locks** (`restic unlock --remove-all`, an option of the same
 dialog) also removes the locks that are not stale. **Use it only when you

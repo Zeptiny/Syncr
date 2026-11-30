@@ -112,15 +112,17 @@
 // Per-repository serialization is the controller's job. A job whose restic
 // cannot lock the repository (exit 11) runs a plain "restic unlock" with
 // the job's environment, and runs restic once more, with a warning, when
-// that removed a stale lock (stalelock.go); it does not unlock when another
-// user made the lock on the worker's own host, whose process restic cannot
-// check (unverifiable). Otherwise, or when the second run cannot lock it
-// either, it fails with ErrRepositoryLocked and a message that names the
-// lock's holder in one line (lockHolder). A prune (prune, or forget with
-// --prune) that stops at a pack whose size differs from its index entry,
-// where restic names "restic repair index" as the fix, fails with
-// INDEX_REPAIR_NEEDED (packSizeMismatch). A forget whose prune stops in its
-// plan's checks keeps the forget's output on the failed job
+// that removed a stale lock (stalelock.go). It reads every lock of the
+// repository first (restic --no-lock list locks, cat lock), and does not
+// unlock when another user made one of them on the worker's own host less
+// than 30 minutes before, whose process restic cannot check, or when it
+// cannot tell (unverifiable). Otherwise, or when the second run cannot
+// lock it either, it fails with ErrRepositoryLocked and a message that
+// names the lock's holder in one line (lockHolder). A prune (prune, or
+// forget with --prune) that stops at a pack whose size differs from its
+// index entry, where restic names "restic repair index" as the fix, fails
+// with INDEX_REPAIR_NEEDED (packSizeMismatch). A forget whose prune stops
+// in its plan's checks keeps the forget's output on the failed job
 // (runner.Result.Kept, session.prunePlanFailed).
 //
 // Allowed dependencies: the standard library, internal/link (the remote

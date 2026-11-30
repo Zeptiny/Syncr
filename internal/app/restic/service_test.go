@@ -1747,3 +1747,42 @@ func TestRefreshStats(t *testing.T) {
 		t.Errorf("RefreshStats(deleting) = %v, want ErrRepositoryDeleting", err)
 	}
 }
+
+// TestRefreshStatsKeepsNewer: a measurement whose answer arrives after
+// that of one asked for later is dropped, and RefreshStats returns the
+// stored, newer one.
+func TestRefreshStatsKeepsNewer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+
+	r := e.create()
+	askedAt := t0.Add(5 * time.Minute)
+	e.clock.Set(askedAt)
+	e.prober.stats = restic.StatsResult{
+		Stats:    restic.StatsSnapshot{RawSizeBytes: 1024, UncompressedSizeBytes: 4096, BlobCount: 42},
+		WorkerID: e.worker, WorkerName: "nas-01",
+	}
+	newerAt := askedAt.Add(10 * time.Second)
+	newerMark := restic.ChangeMark{Jobs: 1, LastFinishedAt: askedAt}
+	e.prober.onStats = func() {
+		// A refresh asked for while this one runs ends first.
+		newer := restic.StatsSnapshot{RawSizeBytes: 2048, UncompressedSizeBytes: 8192, BlobCount: 84}
+		if err := e.store.SetRepoStats(ctx, r.ID, newer, newerAt, newerMark); err != nil {
+			t.Errorf("SetRepoStats(newer) = %v", err)
+		}
+	}
+
+	res, err := e.svc.RefreshStats(ctx, e.alice, r.ID, e.worker)
+	if err != nil {
+		t.Fatalf("RefreshStats = %v", err)
+	}
+	st := res.Repo.Stats
+	if st.RawSizeBytes == nil || *st.RawSizeBytes != 2048 || st.BlobCount == nil || *st.BlobCount != 84 ||
+		!st.StatsRefreshedAt.Equal(newerAt) || !st.StatsMark.Equal(newerMark) {
+		t.Errorf("Stats = %+v, want the newer measurement (2048 bytes, 84 blobs, at %v)", st, newerAt)
+	}
+	if res.WorkerID != e.worker {
+		t.Errorf("RefreshStats worker = %v, want %v", res.WorkerID, e.worker)
+	}
+}

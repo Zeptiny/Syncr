@@ -257,7 +257,9 @@ WHERE repository_id = sqlc.arg(repository_id)::uuid AND status IN ('succeeded', 
 
 -- name: SetRepositoryStats :execrows
 -- Records a repository's cached raw-data stats and the change mark read
--- before the measurement started.
+-- before the measurement started, unless the stored stats are from a later
+-- measurement (stats_refreshed_at is when it was asked for). 0 rows:
+-- GetRepositoryState tells NotFound from an older measurement, dropped.
 UPDATE restic_repositories SET
     stats_raw_bytes = sqlc.arg(raw_bytes)::bigint,
     stats_uncompressed_bytes = sqlc.arg(uncompressed_bytes)::bigint,
@@ -265,4 +267,5 @@ UPDATE restic_repositories SET
     stats_refreshed_at = sqlc.arg(refreshed_at)::timestamptz,
     stats_mark_jobs = sqlc.arg(mark_jobs)::bigint,
     stats_mark_finished_at = sqlc.narg(mark_finished_at)::timestamptz
-WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL;
+WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL
+  AND (stats_refreshed_at IS NULL OR stats_refreshed_at <= sqlc.arg(refreshed_at)::timestamptz);

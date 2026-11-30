@@ -4,25 +4,37 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/worker/proc"
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
+// liveLockID is the lock of testdata/lock_live.err (storage ID 8c598602).
+const liveLockID = "8c598602a19d47db1d0a3b2e5c8b1f4e8a9d7c6b5a4f3e2d1c0b9a8f7e6d5c4b"
+
 // lockedThen scripts a job whose first restic run of verb cannot lock the
 // repository (restic 0.19.1's exit_error of testdata/lock_live.err), whose
-// restic unlock answers unlock, and whose second run of verb answers again.
+// repository holds that one lock, made by the worker's own host and user
+// (testdata/cat_lock.out), whose restic unlock answers unlock, and whose
+// second run of verb answers again.
 func lockedThen(t *testing.T, verb string, unlock, again reply) *scriptSupervisor {
 	t.Helper()
 	locked := reply{exit: exitLocked, stderr: fixture(t, "lock_live.err")}
+	held := fixture(t, "cat_lock.out")
 	runs := 0
 	return &scriptSupervisor{handle: func(c call) reply {
 		switch c.verb {
+		case "list":
+			return reply{stdout: []string{liveLockID}}
+		case "cat":
+			return reply{stdout: held}
 		case "unlock":
 			return unlock
 		case verb:
@@ -37,9 +49,10 @@ func lockedThen(t *testing.T, verb string, unlock, again reply) *scriptSuperviso
 }
 
 // TestStaleLockRemovedThenRetried: every job kind that locks its
-// repository runs a plain restic unlock (no --remove-all, no --json, with
-// the job's environment) after exit code 11, and, as it removed a lock,
-// runs again once, with a warning.
+// repository reads every lock of the repository (restic --no-lock list
+// locks, then cat lock), runs a plain restic unlock (no --remove-all, no
+// --json, with the job's environment) after exit code 11, and, as it
+// removed a lock, runs again once, with a warning.
 func TestStaleLockRemovedThenRetried(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -96,7 +109,7 @@ func TestStaleLockRemovedThenRetried(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the run after the unlock failed: %v", err)
 			}
-			if want := []string{"restic " + tc.verb, "restic unlock", "restic " + tc.verb}; !slices.Equal(sup.verbs(), want) {
+			if want := []string{"restic " + tc.verb, "restic list", "restic cat", "restic unlock", "restic " + tc.verb}; !slices.Equal(sup.verbs(), want) {
 				t.Fatalf("calls = %q, want %q", sup.verbs(), want)
 			}
 			if len(res.Warnings) != 1 || res.Warnings[0] != "removed 1 stale lock left by an earlier restic run, then ran restic again" {
@@ -105,17 +118,26 @@ func TestStaleLockRemovedThenRetried(t *testing.T) {
 			if tc.out != "" && res.Output == nil && tc.verb != "prune" {
 				t.Errorf("no output after the second run")
 			}
-			first, unlock := sup.calls[0], sup.calls[1]
+			first, list, cat, unlock := sup.calls[0], sup.calls[1], sup.calls[2], sup.calls[3]
+			if i := slices.Index(list.args, "list"); i < 1 || list.args[i-1] != "--no-lock" || !slices.Equal(list.args[i:], []string{"list", "locks"}) {
+				t.Errorf("list args = %q", list.args)
+			}
+			if i := slices.Index(cat.args, "cat"); i < 1 || cat.args[i-1] != "--no-lock" ||
+				!slices.Equal(cat.args[i:], []string{"cat", "lock", liveLockID}) || slices.Contains(cat.args, "--json") {
+				t.Errorf("cat args = %q", cat.args)
+			}
 			i := slices.Index(unlock.args, "unlock")
 			if i < 0 || !slices.Equal(unlock.args[i:], []string{"unlock"}) || slices.Contains(unlock.args, "--json") ||
 				!slices.Contains(unlock.args, "--no-cache") || !slices.Contains(unlock.args, "--repo=rclone:bk:bucket/repo one") {
 				t.Errorf("unlock args = %q", unlock.args)
 			}
-			if !maps.Equal(unlock.env, first.env) || unlock.env["RESTIC_PASSWORD"] != testPassword {
-				t.Errorf("unlock env = %v, want the job's %v", unlock.env, first.env)
+			for _, c := range []call{list, cat, unlock} {
+				if !maps.Equal(c.env, first.env) || c.env["RESTIC_PASSWORD"] != testPassword {
+					t.Errorf("%s env = %v, want the job's %v", c.verb, c.env, first.env)
+				}
 			}
-			if !slices.Equal(sup.calls[2].args, first.args) {
-				t.Errorf("second run args = %q, want %q", sup.calls[2].args, first.args)
+			if !slices.Equal(sup.calls[4].args, first.args) {
+				t.Errorf("second run args = %q, want %q", sup.calls[4].args, first.args)
 			}
 		})
 	}
@@ -139,7 +161,7 @@ func TestLockNotStale(t *testing.T) {
 	if !errors.Is(err, ErrRepositoryLocked) || res.ExitCode != exitLocked || len(res.Warnings) != 0 {
 		t.Errorf("err = %v, exit %d, warnings %q", err, res.ExitCode, res.Warnings)
 	}
-	if got := sup.verbs(); !slices.Equal(got, []string{"restic prune", "restic unlock"}) {
+	if got := sup.verbs(); !slices.Equal(got, []string{"restic prune", "restic list", "restic cat", "restic unlock"}) {
 		t.Errorf("calls = %q", got)
 	}
 }
@@ -164,7 +186,7 @@ func TestLockedAgainAfterUnlock(t *testing.T) {
 	if len(res.Warnings) != 1 || res.Warnings[0] != "removed 2 stale locks left by earlier restic runs, then ran restic again" {
 		t.Errorf("warnings = %q", res.Warnings)
 	}
-	if got := sup.verbs(); !slices.Equal(got, []string{"restic forget", "restic unlock", "restic forget"}) {
+	if got := sup.verbs(); !slices.Equal(got, []string{"restic forget", "restic list", "restic cat", "restic unlock", "restic forget"}) {
 		t.Errorf("calls = %q", got)
 	}
 }
@@ -185,40 +207,136 @@ func TestStaleLockUnlockFails(t *testing.T) {
 	if len(res.Warnings) != 0 {
 		t.Errorf("warnings = %q", res.Warnings)
 	}
-	if got := sup.verbs(); !slices.Equal(got, []string{"restic prune", "restic unlock"}) {
+	if got := sup.verbs(); !slices.Equal(got, []string{"restic prune", "restic list", "restic cat", "restic unlock"}) {
 		t.Errorf("calls = %q", got)
 	}
 }
 
+// lockJSON is a lock as restic 0.19.1's cat lock prints it (the form of
+// testdata/cat_lock.out), made by host and user at the given time.
+func lockJSON(t *testing.T, host, user string, at time.Time) []string {
+	t.Helper()
+	b, err := json.MarshalIndent(struct {
+		Time      time.Time `json:"time"`
+		Exclusive bool      `json:"exclusive"`
+		Hostname  string    `json:"hostname"`
+		Username  string    `json:"username"`
+		PID       int       `json:"pid"`
+		UID       int       `json:"uid"`
+		GID       int       `json:"gid"`
+	}{at, false, host, user, 4242, 1001, 1001}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(string(b), "\n")
+}
+
 // TestLockOfAnotherLocalUser: restic cannot tell whether another user's
 // restic on the worker's own machine still runs (it cannot signal the
-// process, and calls its lock stale), so the worker does not unlock then,
-// unless the lock is older than restic's 30 minutes. Locks of this user and
-// of other hosts are unlocked as before.
+// process, and calls its lock stale), and unlock removes every lock it
+// calls stale, not only the one restic reported. So the worker reads
+// every lock of the repository first, and does not unlock when another
+// user made one of them on its machine less than 30 minutes before, or
+// when it cannot tell. Locks of this user and of other hosts are unlocked
+// as before.
 func TestLockOfAnotherLocalUser(t *testing.T) {
 	t.Parallel()
-	old := []string{`{"message_type":"exit_error","code":11,"message":"unable to create lock in backend: repository is already locked by PID 4242 on worker-01 by ada (UID 1001, GID 1001)\nlock was created at 2026-11-22 00:00:00 (31m0.5s ago)\nstorage ID 0a1b2c3d\nthe ` + "`unlock`" + ` command can be used to remove stale locks"}`}
+	now := time.Now()
+	otherID := strings.Repeat("ab", 32)
+	mine := func(t *testing.T) []string { return lockJSON(t, "worker-01", "syncr", now.Add(-10*time.Second)) }
+	ada := func(t *testing.T) []string { return lockJSON(t, "worker-01", "ada", now.Add(-10*time.Second)) }
+	tooMany := make([]string, maxCheckedLocks+1)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("%064x", i+1)
+	}
 	tests := []struct {
-		name, host, user string
-		stderr           []string
-		unlocks          bool
+		name       string
+		host, user string
+		// locks are the IDs restic list locks prints; cat answers the cat
+		// lock of each.
+		locks []string
+		cat   func(t *testing.T, id string) reply
+		// cats is how many locks the worker reads, and note what the
+		// failure's message adds ("" when it unlocks).
+		cats int
+		note string
 	}{
-		{"another user of this host", "worker-01", "root", fixture(t, "lock_live.err"), false},
-		{"this user", "worker-01", "syncr", fixture(t, "lock_live.err"), true},
-		{"another host", "nas-01", "root", fixture(t, "lock_live.err"), true},
-		{"a lock older than 30 minutes", "worker-01", "root", old, true},
-		{"no host name of its own", "", "root", fixture(t, "lock_live.err"), true},
+		{name: "another user of this host", host: "worker-01", user: "syncr", locks: []string{liveLockID},
+			cat:  func(t *testing.T, _ string) reply { return reply{stdout: ada(t)} },
+			cats: 1, note: "lock 8c598602 was made on this worker's machine by user ada less than 30 minutes ago, and the worker cannot check that user's restic process"},
+		{name: "this user", host: "worker-01", user: "syncr", locks: []string{liveLockID},
+			cat:  func(t *testing.T, _ string) reply { return reply{stdout: mine(t)} },
+			cats: 1},
+		{name: "another host", host: "nas-01", user: "root", locks: []string{liveLockID},
+			cat:  func(t *testing.T, _ string) reply { return reply{stdout: ada(t)} },
+			cats: 1},
+		{name: "a lock older than 30 minutes", host: "worker-01", user: "root", locks: []string{liveLockID},
+			cat: func(t *testing.T, _ string) reply {
+				return reply{stdout: lockJSON(t, "worker-01", "ada", now.Add(-31*time.Minute))}
+			},
+			cats: 1},
+		{name: "the recorded lock of the worker's own user", host: "worker-01", user: "syncr", locks: []string{liveLockID},
+			cat:  func(t *testing.T, _ string) reply { return reply{stdout: fixture(t, "cat_lock.out")} },
+			cats: 1},
+		{name: "a lock in the future", host: "worker-01", user: "syncr", locks: []string{liveLockID},
+			cat: func(t *testing.T, _ string) reply {
+				return reply{stdout: lockJSON(t, "worker-01", "ada", now.Add(time.Hour))}
+			},
+			cats: 1, note: "lock 8c598602 was made on this worker's machine by user ada less than 30 minutes ago"},
+		{name: "two locks, the other one another local user's", host: "worker-01", user: "syncr", locks: []string{liveLockID, otherID},
+			cat: func(t *testing.T, id string) reply {
+				if id == liveLockID {
+					// The lock restic reported: a stale one of this user.
+					return reply{stdout: lockJSON(t, "worker-01", "syncr", now.Add(-time.Hour))}
+				}
+				return reply{stdout: ada(t)}
+			},
+			cats: 2, note: "lock abababab was made on this worker's machine by user ada less than 30 minutes ago"},
+		{name: "two locks of this user and another host", host: "worker-01", user: "syncr", locks: []string{liveLockID, otherID},
+			cat: func(t *testing.T, id string) reply {
+				if id == liveLockID {
+					return reply{stdout: mine(t)}
+				}
+				return reply{stdout: lockJSON(t, "nas-01", "ada", now)}
+			},
+			cats: 2},
+		{name: "no host name of its own", host: "", user: "root", locks: []string{liveLockID},
+			note: "the worker cannot read its own host name to check the locks"},
+		{name: "a listing that fails", host: "worker-01", user: "syncr", locks: nil,
+			note: "listing the locks failed: restic list: command failed (exit code 1): Fatal: unable to open repository"},
+		{name: "a cat that fails", host: "worker-01", user: "syncr", locks: []string{liveLockID},
+			cat: func(_ *testing.T, _ string) reply {
+				return reply{exit: 1, stderr: []string{"Fatal: unable to open config file: " + testSecret}}
+			},
+			cats: 1, note: "reading lock 8c598602 failed: restic cat: command failed (exit code 1)"},
+		{name: "an unparseable cat", host: "worker-01", user: "syncr", locks: []string{liveLockID},
+			cat:  func(_ *testing.T, _ string) reply { return reply{stdout: []string{"not a lock"}} },
+			cats: 1, note: "cannot read lock 8c598602: restic printed no lock in the expected form"},
+		{name: "a lock without a time", host: "worker-01", user: "syncr", locks: []string{liveLockID},
+			cat: func(_ *testing.T, _ string) reply {
+				return reply{stdout: []string{`{"hostname":"worker-01","username":"ada","pid":4242}`}}
+			},
+			cats: 1, note: "cannot read lock 8c598602: the lock has no time"},
+		{name: "too many locks", host: "worker-01", user: "syncr", locks: tooMany,
+			cat:  func(t *testing.T, _ string) reply { return reply{stdout: mine(t)} },
+			note: "the repository has more than 10 locks, too many to check"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			runs := 0
 			sup := &scriptSupervisor{handle: func(c call) reply {
-				if c.verb == "unlock" {
+				switch c.verb {
+				case "list":
+					if tc.locks == nil {
+						return reply{exit: 1, stderr: []string{"Fatal: unable to open repository at rclone:bk:bucket/repo one"}}
+					}
+					return reply{stdout: tc.locks}
+				case "cat":
+					return tc.cat(t, c.args[len(c.args)-1])
+				case "unlock":
 					return reply{}
 				}
-				runs++
-				return reply{exit: exitLocked, stderr: tc.stderr}
+				return reply{exit: exitLocked, stderr: fixture(t, "lock_live.err")}
 			}}
 			te := newTestEnv(t, func(c *Config) {
 				c.Supervisor = sup
@@ -227,14 +345,61 @@ func TestLockOfAnotherLocalUser(t *testing.T) {
 			_, _, err := te.run(pruneSpec())
 			mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
 			want := []string{"restic prune"}
-			if tc.unlocks {
+			if tc.host != "" {
+				want = append(want, "restic list")
+			}
+			for range tc.cats {
+				want = append(want, "restic cat")
+			}
+			if tc.note == "" {
 				want = append(want, "restic unlock")
 			}
 			if got := sup.verbs(); !slices.Equal(got, want) {
 				t.Fatalf("calls = %q, want %q", got, want)
 			}
-			if mine := strings.Contains(err.Error(), "it was made on this worker's machine by another user, whose restic process the worker cannot check, so the worker left it in place"); mine == tc.unlocks {
-				t.Errorf("error = %q", err)
+			msg := err.Error()
+			if strings.Contains(msg, "\n") || strings.Contains(msg, testSecret) {
+				t.Errorf("error = %q", msg)
+			}
+			if tc.note == "" {
+				if !strings.HasSuffix(msg, "; it is not stale, so the worker left it in place") {
+					t.Errorf("error = %q, want restic's verdict", msg)
+				}
+				return
+			}
+			if !strings.Contains(msg, "storage ID 8c598602; "+tc.note) || !strings.HasSuffix(msg, ", so the worker left the locks in place") {
+				t.Errorf("error = %q, want it to say %q", msg, tc.note)
+			}
+		})
+	}
+}
+
+// TestStaleLockCheckCancelled: a job cancelled while the worker reads the
+// repository's locks ends with the cancellation, and restic unlock does not
+// run.
+func TestStaleLockCheckCancelled(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"list", "cat"} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			sup := &scriptSupervisor{handle: func(c call) reply {
+				switch c.verb {
+				case verb:
+					return reply{err: &proc.CanceledError{Cause: context.Canceled}}
+				case "list":
+					return reply{stdout: []string{liveLockID}}
+				case "unlock":
+					return reply{}
+				}
+				return reply{exit: exitLocked, stderr: fixture(t, "lock_live.err")}
+			}}
+			te := newTestEnv(t, func(c *Config) { c.Supervisor = sup })
+			_, _, err := te.run(pruneSpec())
+			if !runner.Canceled(err) {
+				t.Fatalf("error = %v, want the cancellation", err)
+			}
+			if slices.Contains(sup.verbs(), "restic unlock") {
+				t.Errorf("calls = %q", sup.verbs())
 			}
 		})
 	}
@@ -250,7 +415,7 @@ func TestStaleLockCancelled(t *testing.T) {
 	if !runner.Canceled(err) {
 		t.Fatalf("error = %v, want the cancellation", err)
 	}
-	if got := sup.verbs(); !slices.Equal(got, []string{"restic prune", "restic unlock"}) {
+	if got := sup.verbs(); !slices.Equal(got, []string{"restic prune", "restic list", "restic cat", "restic unlock"}) {
 		t.Errorf("calls = %q", got)
 	}
 }
@@ -267,6 +432,12 @@ func TestRemoteSourceStaleLock(t *testing.T) {
 		case spec.Path == fakeResticBin && slices.Contains(spec.Args, "unlock"):
 			replayLines(spec.Stdout, fixture(t, "unlock.out")...)
 			return proc.Result{}, nil
+		case spec.Path == fakeResticBin && slices.Contains(spec.Args, "list"):
+			replayLines(spec.Stdout, liveLockID)
+			return proc.Result{}, nil
+		case spec.Path == fakeResticBin && slices.Contains(spec.Args, "cat"):
+			replayLines(spec.Stdout, fixture(t, "cat_lock.out")...)
+			return proc.Result{}, nil
 		case commandOf(spec) == "restic backup":
 			if backups++; backups == 1 {
 				replayLines(spec.Stderr, fixture(t, "lock_live.err")...)
@@ -279,7 +450,7 @@ func TestRemoteSourceStaleLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := e.sup.commands(); !slices.Equal(got, []string{"rclone lsf", "rclone sync", "restic backup", "restic ?", "restic backup"}) {
+	if got := e.sup.commands(); !slices.Equal(got, []string{"rclone lsf", "rclone sync", "restic backup", "restic ?", "restic ?", "restic ?", "restic backup"}) {
 		t.Errorf("commands = %q", got)
 	}
 	if out := res.Output.GetResticBackup(); out.GetSnapshotId() == "" || out.GetRemoteSource().GetMethod() != mirrorMethod {
@@ -338,6 +509,7 @@ func TestLockHolder(t *testing.T) {
 func TestRemovedLocks(t *testing.T) {
 	t.Parallel()
 	for out, want := range map[string]int{
+		// restic 0.19.1 prints the same line for unlock --remove-all.
 		strings.Join(fixture(t, "unlock.out"), "\n"): 1,
 		"":                                 0,
 		"successfully removed 12 locks\n":  12,
@@ -346,6 +518,33 @@ func TestRemovedLocks(t *testing.T) {
 		if got := removedLocks([]byte(out)); got != want {
 			t.Errorf("removedLocks(%q) = %d, want %d", out, got, want)
 		}
+	}
+}
+
+// TestParseLockFile: the lock restic 0.19.1's cat lock printed
+// (testdata/cat_lock.out); anything else is an error.
+func TestParseLockFile(t *testing.T) {
+	t.Parallel()
+	l, err := parseLockFile([]byte(strings.Join(fixture(t, "cat_lock.out"), "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 11, 30, 17, 22, 56, 219296484, time.UTC)
+	if !l.Time.Equal(want) || l.Exclusive || l.Hostname != "worker-01" || l.Username != "syncr" || l.PID != 546594 {
+		t.Errorf("parseLockFile = %+v", l)
+	}
+	for _, out := range []string{"", "{}", "not a lock", `{"time":"yesterday","hostname":"worker-01"}`, `{"time":"2026-11-30T14:22:56Z"} trailing`} {
+		if l, err := parseLockFile([]byte(out)); err == nil {
+			t.Errorf("parseLockFile(%q) = %+v, want an error", out, l)
+		}
+	}
+}
+
+func TestLockIDs(t *testing.T) {
+	t.Parallel()
+	got := lockIDs([]byte(strings.Join(append(fixture(t, "list_locks.out"), "noise", "", "  "+liveLockID+"  ", liveLockID[:8]), "\n")))
+	if want := []string{fixture(t, "list_locks.out")[0], liveLockID}; !slices.Equal(got, want) {
+		t.Errorf("lockIDs = %q, want %q", got, want)
 	}
 }
 

@@ -21,7 +21,7 @@ const (
 func TestDay2Args(t *testing.T) {
 	t.Parallel()
 
-	t.Run("unlock runs list, unlock, list", func(t *testing.T) {
+	t.Run("unlock runs unlock, then list", func(t *testing.T) {
 		t.Parallel()
 		for _, removeAll := range []bool{false, true} {
 			t.Run(fmt.Sprintf("remove_all=%v", removeAll), func(t *testing.T) {
@@ -40,19 +40,20 @@ func TestDay2Args(t *testing.T) {
 				if _, _, err := te.run(spec); err != nil {
 					t.Fatal(err)
 				}
-				if got := sup.verbs(); !slices.Equal(got, []string{"restic list", "restic unlock", "restic list"}) {
+				if got := sup.verbs(); !slices.Equal(got, []string{"restic unlock", "restic list"}) {
 					t.Fatalf("verbs = %v", got)
 				}
-				wantList := append(remoteGlobals(false), "--no-lock", "list", "locks")
-				if !slices.Equal(calls[0].args, wantList) || !slices.Equal(calls[2].args, wantList) {
-					t.Errorf("list args = %q / %q, want %q", calls[0].args, calls[2].args, wantList)
-				}
-				wantUnlock := append(remoteGlobals(false), "unlock")
+				// restic unlock says what it removed only without --json.
+				wantUnlock := append(slices.DeleteFunc(remoteGlobals(false), func(a string) bool { return a == "--json" }), "unlock")
 				if removeAll {
 					wantUnlock = append(wantUnlock, "--remove-all")
 				}
-				if !slices.Equal(calls[1].args, wantUnlock) {
-					t.Errorf("unlock args = %q, want %q", calls[1].args, wantUnlock)
+				if !slices.Equal(calls[0].args, wantUnlock) {
+					t.Errorf("unlock args = %q, want %q", calls[0].args, wantUnlock)
+				}
+				wantList := append(remoteGlobals(false), "--no-lock", "list", "locks")
+				if !slices.Equal(calls[1].args, wantList) {
+					t.Errorf("list args = %q, want %q", calls[1].args, wantList)
 				}
 			})
 		}
@@ -431,36 +432,34 @@ func TestDay2Outputs(t *testing.T) {
 		}
 	})
 
-	t.Run("unlock counts locks before and after", func(t *testing.T) {
+	t.Run("unlock reports what it removed and what remains", func(t *testing.T) {
 		t.Parallel()
 		lock1 := fixture(t, "list_locks.out")[0]
 		lock2 := strings.Repeat("ab", 32)
 		tests := []struct {
 			name          string
-			before, after []string
+			unlock, after []string
 			wantRemoved   int32
 			wantRemaining int32
 		}{
-			{"two removed", []string{lock1, "noise", lock2}, nil, 2, 0},
-			{"one kept", []string{lock1, lock2}, []string{lock2}, 1, 1},
-			{"concurrent new lock clamps removed at 0", nil, []string{lock1}, 0, 1},
+			{"two removed", []string{"successfully removed 2 locks"}, nil, 2, 0},
+			{"one removed, one kept", fixture(t, "unlock.out"), []string{lock2, "noise"}, 1, 1},
+			{"none removed", nil, []string{lock1}, 0, 1},
+			// Another restic locked the repository after the unlock: the
+			// removal still counts.
+			{"a new lock meanwhile", fixture(t, "unlock.out"), []string{lock2}, 1, 1},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				step := 0
-				sup := &scriptSupervisor{handle: func(call) reply {
-					step++
-					switch step {
-					case 1:
-						return reply{stdout: tc.before}
-					case 2:
-						return reply{}
-					case 3:
+				sup := &scriptSupervisor{handle: func(c call) reply {
+					switch c.verb {
+					case "unlock":
+						return reply{stdout: tc.unlock}
+					case "list":
 						return reply{stdout: tc.after}
-					default:
-						return reply{exit: 1}
 					}
+					return reply{exit: 1}
 				}}
 				te := newTestEnv(t, func(c *Config) { c.Supervisor = sup })
 				res, _, err := te.run(remoteSpec(func(s *syncrv1.JobSpec) {
@@ -476,8 +475,8 @@ func TestDay2Outputs(t *testing.T) {
 			})
 		}
 
-		// Failure in any of the 3 steps aborts unlock.
-		for failStep := 1; failStep <= 3; failStep++ {
+		// A failure in either step fails the unlock job.
+		for failStep := 1; failStep <= 2; failStep++ {
 			t.Run(fmt.Sprintf("fail step %d", failStep), func(t *testing.T) {
 				t.Parallel()
 				step := 0

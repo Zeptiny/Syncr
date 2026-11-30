@@ -45,11 +45,16 @@ And what the pinned restic 0.19.1 does:
   restic runs as root), or one in another PID namespace under the same
   host name (a container that shares the host's name), looks gone too.
   It prints `successfully removed N locks`, and nothing when it removed
-  none. `--remove-all` removes every lock.
+  none. `--remove-all` removes every lock, and prints the same line.
+- `restic --no-lock list locks` prints the IDs of the lock files, and
+  `restic --no-lock cat lock <id>` prints one lock as JSON: its time
+  (made or last refreshed), whether it is exclusive, its host name, user
+  name, PID, UID and GID.
 - The exit_error of code 11 describes the lock that was met: exclusive or
   not, PID, host and user, its creation time as the lock file records it
   (in the time zone of the machine that made it) and its age, its storage
-  ID.
+  ID. It describes one lock only: restic reads the locks in parallel and
+  reports the first conflict it finds, so which one is not fixed.
 - A prune (and `forget --prune`) whose plan finds a pack file with another
   size than the index gives prints `pack <id>: calculated size X does not
   match real size Y` and `Run 'restic repair index'`, and fails with
@@ -125,12 +130,24 @@ lock (ADR 0011).
 Plain unlock leaves the locks of live restic processes on other hosts
 (they are refreshed, so never 30 minutes old) and those of the worker's
 own user on its host, so the worker may run it on its own, with one
-exception: **a lock that another user made on the worker's own host is
-left alone** (`unverifiable`), unless it is older than 30 minutes. restic
-cannot signal or open another user's process, takes it for gone and would
-remove the live lock. The worker reads the host and user from the exit_error
-of the lock it met (its own are what `os.Hostname` and `user.Current`
-give, as for restic) and fails the job with REPOSITORY_LOCKED, saying so.
+exception: **when another user made a lock on the worker's own host less
+than 30 minutes before, the worker leaves every lock in place**
+(`unverifiable`). restic cannot signal or open another user's process,
+takes it for gone and would remove the live lock.
+
+The exit_error names one lock, and unlock removes every lock restic calls
+stale, so **the worker checks every lock of the repository** before it
+unlocks: it lists them (`restic --no-lock list locks`) and reads each
+(`restic --no-lock cat lock`). Its own host and user are what
+`os.Hostname` and `user.Current` give, as for restic, and a lock time in
+the future counts as recent. When it cannot tell, it leaves the locks in
+place too: a listing or a read that fails, a lock it cannot parse, more
+than 10 locks (a bound on the restic runs before the unlock), or no host
+name of its own. Either way the job fails with REPOSITORY_LOCKED, and its
+message says which lock or what kept the worker from checking. A lock
+another user's restic takes between the check and the unlock is not seen:
+the window is one restic command.
+
 What the worker cannot see is a restic in another PID namespace under the
 same host name (containers that share the host's name): its live lock
 looks stale like a dead one, so workers and other restic clients of one
@@ -154,12 +171,15 @@ REPOSITORY_LOCKED's message is restic's description of the lock in one
 line (`lockHolder`): "exclusive lock held by PID 4242 on nas-01 (user
 root), created 2026-11-22 00:45:07 (2m5s ago), storage ID db1319a1", and
 "; it is not stale, so the worker left it in place" when the unlock found
-nothing to remove (another user's lock on the worker's host and a failed
-unlock add their own clause: a failed job reports no warnings). The time
-stays as restic printed it, in the time zone of the machine that made the
-lock (restic prints the time its lock file records); the controller does
-not know that zone. A description in another form is kept as restic wrote
-it. The UI explains the code and
+nothing to remove. When the worker left the locks in place without an
+unlock, or the unlock failed, the clause says why instead (a failed job
+reports no warnings), e.g. "; lock 9e41d07a was made on this worker's
+machine by user ada less than 30 minutes ago, and the worker cannot
+check that user's restic process, so the worker left the locks in
+place". The time stays as restic printed it, in the time zone of the
+machine that made the lock (restic prints the time its lock file
+records); the controller does not know that zone. A description in
+another form is kept as restic wrote it. The UI explains the code and
 offers **Remove stale locks…** on the failed job's worker: a lock of a
 process that is gone is stale at once only on the host that made it.
 
@@ -223,6 +243,11 @@ lock files only, does not.
   counts what a prune will delete and says nothing about the snapshots. It
   may come later as a second figure; the file browser's **Calculate sizes**
   on the folder shows it already.
+- **An older measurement never replaces a newer one.** Two requests can
+  overlap, and the one asked for first can answer last. The store keeps
+  a measurement only when the stored one was not asked for later
+  (`stats_refreshed_at`); an older one is dropped, and its request
+  returns the stored figures.
 - **Measured on request only.** A refresh after every backup would read
   the whole index and every snapshot's tree on a worker every night, for a
   figure people look at now and then.
@@ -237,16 +262,18 @@ lock files only, does not.
 - A lock of a live run still fails jobs with REPOSITORY_LOCKED. The message
   names the holder, and removing that lock is a person's decision. So
   does a lock another user made on the worker's host less than 30 minutes
-  before, live or not; **Remove stale locks…** removes it (restic takes it
-  for stale), so the dialog warns.
+  before, live or not, even when the job met another lock, and a
+  repository whose locks the worker cannot read; **Remove stale locks…**
+  removes another user's lock (restic takes it for stale), so the dialog
+  warns.
 - A failed forget with prune whose prune stopped in its plan keeps the
   forget's output; any other failed job still reports none.
 - The retry relies on exit code 11 meaning that nothing changed. A restic
   upgrade must check `cmd/restic/main.go` and `restic.NewLock` again and
   record the outputs in `internal/worker/runner/restic/testdata` again
-  (`lock_*.err`, `unlock.out`, `*prune_size_mismatch*`,
-  `repair_index.out`, `stats_raw*.out`, `tag.out`), and check
-  `Lock.Stale` and `repository.PlanPrune`'s errors.
+  (`lock_*.err`, `unlock.out`, `list_locks.out`, `cat_lock.out`,
+  `*prune_size_mismatch*`, `repair_index.out`, `stats_raw*.out`,
+  `tag.out`), and check `Lock.Stale` and `repository.PlanPrune`'s errors.
 - Workers without `restic.day2` cannot run the four kinds or measure a
   repository; RunJob says so on the worker field, and the dialogs show
   them as outdated.

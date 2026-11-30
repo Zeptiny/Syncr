@@ -48,8 +48,8 @@ type command struct {
 	noCache bool
 	// global are global flags placed before the verb (e.g. "--no-lock").
 	global []string
-	// collect keeps the command's standard output as text (cat config, list
-	// locks), which is not line-delimited JSON.
+	// collect keeps the command's standard output as text (cat config, cat
+	// lock, list locks, unlock), which is not line-delimited JSON.
 	collect bool
 	// plain runs restic without --json: restic unlock reports the locks it
 	// removed only in its text output (with --json it prints nothing).
@@ -588,7 +588,7 @@ func planUnlock(_ *engine, spec *syncrv1.JobSpec) (command, error) {
 	if op.GetRemoveAll() {
 		args = []string{"--remove-all"}
 	}
-	return command{repo: op.GetRepository(), verb: "unlock", args: args, noCache: true}, nil
+	return command{repo: op.GetRepository(), verb: "unlock", args: args, noCache: true, collect: true, plain: true}, nil
 }
 
 func planRepairIndex(_ *engine, spec *syncrv1.JobSpec) (command, error) {

@@ -1223,9 +1223,29 @@ func testRepoSetStats(t *testing.T, s Store) {
 	}
 	checkStats("SetRepoStats(zero)", mustGetRepo(t, s, r.ID).Stats, 0, 0, 0)
 
+	// An older measurement (asked for before the stored one) is dropped
+	// without an error; one asked for at the same time or later replaces
+	// it.
+	older := restic.StatsSnapshot{RawSizeBytes: 7, UncompressedSizeBytes: 7, BlobCount: 7}
+	if err := s.SetRepoStats(ctx, r.ID, older, at.Add(-time.Second), restic.ChangeMark{Jobs: 1}); err != nil {
+		t.Fatalf("SetRepoStats(older) = %v, want it dropped without an error", err)
+	}
+	checkStats("SetRepoStats(older)", mustGetRepo(t, s, r.ID).Stats, 0, 0, 0)
+	mark = restic.ChangeMark{Jobs: 4, LastFinishedAt: at}
+	if err := s.SetRepoStats(ctx, r.ID, snap, at, mark); err != nil {
+		t.Fatalf("SetRepoStats(same time): %v", err)
+	}
+	checkStats("SetRepoStats(same time)", mustGetRepo(t, s, r.ID).Stats, 1024, 4096, 42)
+	at = at.Add(time.Minute)
+	if err := s.SetRepoStats(ctx, r.ID, older, at, mark); err != nil {
+		t.Fatalf("SetRepoStats(later): %v", err)
+	}
+	checkStats("SetRepoStats(later)", mustGetRepo(t, s, r.ID).Stats, 7, 7, 7)
+
 	// Deleted repo rejects SetRepoStats with ErrNotFound.
 	if err := s.DeleteRepo(ctx, r.ID, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	wantErr(t, "SetRepoStats(deleted)", s.SetRepoStats(ctx, r.ID, snap, at, mark), domain.ErrNotFound)
+	wantErr(t, "SetRepoStats(deleted, older)", s.SetRepoStats(ctx, r.ID, snap, at.Add(-time.Hour), mark), domain.ErrNotFound)
 }

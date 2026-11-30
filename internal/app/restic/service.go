@@ -485,6 +485,8 @@ type RefreshedStats struct {
 // RefreshStats measures repository-wide raw-data statistics (restic stats
 // --mode raw-data) for one of actor's repositories through workerID or a
 // worker the prober picks, persists them, and returns the updated repository.
+// A measurement asked for after this one that ended first is kept: this
+// one is dropped, and the repository is returned with the stored one.
 // ErrRepositoryDeleting while the repository's data is being deleted.
 func (s *Service) RefreshStats(ctx context.Context, actor domain.Actor, id domain.ResticRepoID, workerID domain.WorkerID) (RefreshedStats, error) {
 	const op = "refresh repository stats"
@@ -517,6 +519,8 @@ func (s *Service) RefreshStats(ctx context.Context, actor domain.Actor, id domai
 		}
 		return RefreshedStats{}, fmt.Errorf("%s of repository %s: %w", op, id, scrubError(err, password))
 	}
+	// The store keeps a measurement asked for later, so an older answer
+	// that arrives last never replaces a newer one.
 	if err := s.repo.SetRepoStats(ctx, id, res.Stats, asked, mark); err != nil {
 		return RefreshedStats{}, fmt.Errorf("%s of repository %s: %w", op, id, err)
 	}
