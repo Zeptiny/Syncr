@@ -191,7 +191,7 @@ message RepositoryStats {
   RepositoryJobRef last_backup = 7;
   RepositoryJobRef last_check = 8;
 
-  // Schedules that use the repository.
+  // Schedules that use the repository, copies from it included.
   int32 schedule_count = 9;
 
   // Cached storage stats from restic stats --mode=raw-data; unset until
@@ -231,7 +231,14 @@ message RepositoryInput {
   // choose (required for a remote on a worker's local filesystem).
   string worker_id = 7;
 
-  reserved 8 to 15;
+  // INIT only: one of the caller's repositories whose chunker parameters
+  // the new repository gets (restic init --copy-chunker-params), so that
+  // snapshots copied between the two (restic_copy) deduplicate with the
+  // data already there. Empty for restic's own random parameters. It must
+  // not be deleting; the worker opens it with its stored password.
+  string copy_chunker_params_from_repository_id = 8;
+
+  reserved 9 to 15;
 }
 
 // ListRepositoriesRequest filters the repository list.

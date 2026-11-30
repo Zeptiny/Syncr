@@ -199,11 +199,11 @@ type Repository struct {
 // Resolved is everything Build needs, with secrets: the remotes and the
 // restic repositories of the definition's Refs.
 type Resolved struct {
-	// Remotes holds every remote of Refs.RemoteIDs, the remote of the
-	// repository, the members of the unions among them and the remotes
+	// Remotes holds every remote of Refs.RemoteIDs, the remotes of the
+	// repositories, the members of the unions among them and the remotes
 	// the wrappers among them store their data in.
 	Remotes map[domain.RemoteID]Remote
-	// Repositories holds the repository of Refs.RepositoryID, if any.
+	// Repositories holds the repositories of Refs.RepositoryIDs, if any.
 	Repositories map[domain.ResticRepoID]Repository
 }
 
@@ -225,13 +225,30 @@ type Refs struct {
 	// paths, as given); the jobs service adds the kind and the remote
 	// names. They contain no secrets.
 	SearchTerms []string
-	// RepositoryID is the restic repository the definition uses; zero if
-	// the kind uses none.
+	// RepositoryID is the restic repository the definition uses (the one
+	// it changes: a copy's destination); zero if the kind uses none.
 	RepositoryID domain.ResticRepoID
+	// SourceRepositoryID is the second restic repository of a definition
+	// that reads from one (restic_copy's source); zero for the others. It
+	// never equals RepositoryID.
+	SourceRepositoryID domain.ResticRepoID
 	// ConcurrencyKeys are the job's concurrency keys (Keyed), sorted and
 	// without duplicates; nil if the kind has none. Registry.Check fills
 	// them in.
 	ConcurrencyKeys []string
+}
+
+// RepositoryIDs returns the restic repositories r refers to: RepositoryID,
+// then SourceRepositoryID, each once and only when set; nil for none.
+func (r Refs) RepositoryIDs() []domain.ResticRepoID {
+	var out []domain.ResticRepoID
+	if !r.RepositoryID.IsZero() {
+		out = append(out, r.RepositoryID)
+	}
+	if !r.SourceRepositoryID.IsZero() && r.SourceRepositoryID != r.RepositoryID {
+		out = append(out, r.SourceRepositoryID)
+	}
+	return out
 }
 
 // Kind is one kind of job. Implementations are stateless values and safe
@@ -247,10 +264,10 @@ type Kind interface {
 	// "definition.rclone_transfer.source.path".
 	Check(def *syncrv1.JobDefinition) (Refs, error)
 	// Build returns the worker spec of a checked definition. in.Remotes
-	// holds every remote of Check's Refs, the remote of its repository,
+	// holds every remote of Check's Refs, the remotes of its repositories,
 	// the members of the unions among them and the remotes the wrappers
 	// among them store their data in; in.Repositories holds the
-	// repository of Refs.RepositoryID. Errors wrap
+	// repositories of Refs.RepositoryIDs. Errors wrap
 	// domain.ErrInvalidArgument (a definition or remote that cannot be
 	// built, e.g. a path that a remote's root makes invalid, or a nested
 	// union) or domain.ErrNotFound (a remote or repository it needs is

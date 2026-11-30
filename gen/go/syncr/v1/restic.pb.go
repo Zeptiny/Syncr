@@ -408,7 +408,7 @@ type RepositoryStats struct {
 	// The newest backup and check job (any status); unset if none.
 	LastBackup *RepositoryJobRef `protobuf:"bytes,7,opt,name=last_backup,json=lastBackup,proto3" json:"last_backup,omitempty"`
 	LastCheck  *RepositoryJobRef `protobuf:"bytes,8,opt,name=last_check,json=lastCheck,proto3" json:"last_check,omitempty"`
-	// Schedules that use the repository.
+	// Schedules that use the repository, copies from it included.
 	ScheduleCount int32 `protobuf:"varint,9,opt,name=schedule_count,json=scheduleCount,proto3" json:"schedule_count,omitempty"`
 	// Cached storage stats from restic stats --mode=raw-data; unset until
 	// measured at least once.
@@ -568,9 +568,15 @@ type RepositoryInput struct {
 	Mode RepositoryCreateMode `protobuf:"varint,6,opt,name=mode,proto3,enum=syncr.v1.RepositoryCreateMode" json:"mode,omitempty"`
 	// The worker to initialize or verify on; empty lets the controller
 	// choose (required for a remote on a worker's local filesystem).
-	WorkerId      string `protobuf:"bytes,7,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WorkerId string `protobuf:"bytes,7,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	// INIT only: one of the caller's repositories whose chunker parameters
+	// the new repository gets (restic init --copy-chunker-params), so that
+	// snapshots copied between the two (restic_copy) deduplicate with the
+	// data already there. Empty for restic's own random parameters. It must
+	// not be deleting; the worker opens it with its stored password.
+	CopyChunkerParamsFromRepositoryId string `protobuf:"bytes,8,opt,name=copy_chunker_params_from_repository_id,json=copyChunkerParamsFromRepositoryId,proto3" json:"copy_chunker_params_from_repository_id,omitempty"`
+	unknownFields                     protoimpl.UnknownFields
+	sizeCache                         protoimpl.SizeCache
 }
 
 func (x *RepositoryInput) Reset() {
@@ -648,6 +654,13 @@ func (x *RepositoryInput) GetMode() RepositoryCreateMode {
 func (x *RepositoryInput) GetWorkerId() string {
 	if x != nil {
 		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *RepositoryInput) GetCopyChunkerParamsFromRepositoryId() string {
+	if x != nil {
+		return x.CopyChunkerParamsFromRepositoryId
 	}
 	return ""
 }
@@ -2135,7 +2148,7 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"statsStaleB\x11\n" +
 	"\x0f_raw_size_bytesB\x1a\n" +
 	"\x18_uncompressed_size_bytesB\r\n" +
-	"\v_blob_countJ\x04\b\x0f\x10\x14\"\xeb\x01\n" +
+	"\v_blob_countJ\x04\b\x0f\x10\x14\"\xbe\x02\n" +
 	"\x0fRepositoryInput\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1b\n" +
@@ -2143,7 +2156,8 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"\x04path\x18\x04 \x01(\tR\x04path\x12\x1a\n" +
 	"\bpassword\x18\x05 \x01(\tR\bpassword\x122\n" +
 	"\x04mode\x18\x06 \x01(\x0e2\x1e.syncr.v1.RepositoryCreateModeR\x04mode\x12\x1b\n" +
-	"\tworker_id\x18\a \x01(\tR\bworkerIdJ\x04\b\b\x10\x10\"<\n" +
+	"\tworker_id\x18\a \x01(\tR\bworkerId\x12Q\n" +
+	"&copy_chunker_params_from_repository_id\x18\b \x01(\tR!copyChunkerParamsFromRepositoryIdJ\x04\b\t\x10\x10\"<\n" +
 	"\x17ListRepositoriesRequest\x12\x1b\n" +
 	"\tremote_id\x18\x01 \x01(\tR\bremoteIdJ\x04\b\x02\x10\n" +
 	"\"T\n" +

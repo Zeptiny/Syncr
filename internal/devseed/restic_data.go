@@ -28,6 +28,7 @@ const (
 	repoOldLaptop = "Old laptop"
 	repoRetired   = "Retired NAS"
 	repoAlice     = "Alice's backups"
+	repoOffsite   = "Offsite B2"
 )
 
 // demoRepo is a seeded restic repository and the snapshots its (pretend)
@@ -77,7 +78,16 @@ type demoRepo struct {
 	// measuredAgo is how long before the seed its size was measured
 	// (RefreshRepositoryStats; 0: never), see seedRepoStats.
 	measuredAgo time.Duration
+	// copyOf names the demo repository whose snapshots copy jobs copied
+	// into this one (restic_copy, demoCopyJobs): it holds a copy of each of
+	// that repository's snapshots (copySnapshots) and no backups of its
+	// own.
+	copyOf string
 }
+
+// hasSnapshots reports whether the repository holds snapshots: backups or
+// copies.
+func (d demoRepo) hasSnapshots() bool { return d.count > 0 || d.copyOf != "" }
 
 // key identifies the repository's location for the canned probes.
 func (d demoRepo) key() string { return d.backend + ":" + d.path }
@@ -85,7 +95,7 @@ func (d demoRepo) key() string { return d.backend + ":" + d.path }
 // demoRepos are the repositories, in creation order.
 func demoRepos() []demoRepo {
 	h, m, day := time.Hour, time.Minute, 24*time.Hour
-	return []demoRepo{
+	repos := []demoRepo{
 		{owner: ownerAdmin, name: repoPhotos, description: "Nightly backup of the photo library.",
 			remote: rB2, backend: "b2", path: "restic/photos", age: 34 * day,
 			count: 30, every: day, newestAgo: 9*h + 40*m, host: "nas-01", paths: []string{"/srv/photos"}, tags: []string{"photos"},
@@ -118,6 +128,7 @@ func demoRepos() []demoRepo {
 			refreshedAgo: 5 * h},
 		cloudRepo(),
 	}
+	return append(repos, offsiteRepo(repos[1]))
 }
 
 // addedBytes is what the n-th backup of processed bytes added: between
@@ -142,6 +153,9 @@ func retaggedID(key string, n int) string { return snapshotID(key+" tagged", n) 
 // retagged ones under their new ID and tags. A later snapshot still names
 // the old ID as its parent, as in restic.
 func (d demoRepo) snapshots(start time.Time) []restic.Snapshot {
+	if d.copyOf != "" {
+		return d.copySnapshots(start)
+	}
 	out := make([]restic.Snapshot, 0, d.count)
 	for i := range d.count {
 		n := d.count - 1 - i // 0 is the oldest

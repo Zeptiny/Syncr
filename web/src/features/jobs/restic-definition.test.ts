@@ -167,6 +167,21 @@ const cases: [string, Init][] = [
       },
     },
   ],
+  [
+    "restic_copy",
+    {
+      operation: {
+        case: "resticCopy",
+        value: {
+          sourceRepositoryId: "repo-1",
+          destinationRepositoryId: "repo-2",
+          tags: ["documents"],
+          host: "nas-01",
+          paths: ["/srv/docs"],
+        },
+      },
+    },
+  ],
 ];
 
 describe("JobDefinitionState", () => {
@@ -212,7 +227,9 @@ describe("JobDefinitionState", () => {
       const s = emptyDefinition(kind, "repo-9");
       expect(s.kind).toBe(kind);
       const def = toDefinition(s);
-      if (kind !== "rclone_transfer" && kind !== "rclone_bisync")
+      if (kind === "restic_copy")
+        expect(def.operation?.value).toMatchObject({ sourceRepositoryId: "repo-9" });
+      else if (kind !== "rclone_transfer" && kind !== "rclone_bisync")
         expect(def.operation?.value).toMatchObject({ repositoryId: "repo-9" });
     }
     const retention = emptyDefinition("restic_forget");

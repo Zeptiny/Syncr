@@ -13,7 +13,7 @@ func TestFeatures(t *testing.T) {
 		"probe", "restic.v2", "restic.delete", "job.time_limit", "job.hooks", "rclone.bisync", "restic.restore_subfolder_paths",
 		"restic.remote_source", "rclone.crypt",
 		"rclone.backend.smb", "rclone.backend.ftp", "rclone.backend.azureblob", "rclone.backend.gcs",
-		"restic.day2",
+		"restic.day2", "restic.copy",
 	}
 	if got := Features(); !slices.Equal(got, want) {
 		t.Errorf("Features() = %q, want %q", got, want)

@@ -1,0 +1,3 @@
+Load(<snapshot/0123456789>, 0, 0) failed: open /src/snapshots/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef: no such file or directory
+Load(<snapshot/0123456789>, 0, 0) failed: open /src/snapshots/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef: no such file or directory
+Ignoring "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef": failed to load snapshot 01234567: open /src/snapshots/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef: no such file or directory

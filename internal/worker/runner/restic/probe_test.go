@@ -42,7 +42,7 @@ type scriptSupervisor struct {
 	handle func(c call) reply
 }
 
-var resticVerbs = []string{"init", "cat", "snapshots", "ls", "unlock", "list", "backup", "restore", "forget", "prune", "check", "stats", "repair", "tag"}
+var resticVerbs = []string{"init", "cat", "snapshots", "ls", "unlock", "list", "backup", "restore", "forget", "prune", "check", "stats", "repair", "tag", "copy"}
 
 func (s *scriptSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, error) {
 	c := call{args: spec.Args, env: spec.Env, dir: spec.Dir}

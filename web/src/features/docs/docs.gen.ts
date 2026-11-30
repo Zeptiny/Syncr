@@ -176,6 +176,15 @@ export interface DocAnchors {
     | "locks"
     | "repair-the-index"
     | "repository-size"
+    | "copy-snapshots-to-a-second-repository"
+    | "set-up-a-copy"
+    | "which-worker-copies"
+    | "the-first-copy"
+    | "which-snapshots-are-copied"
+    | "retention-on-both-sides"
+    | "what-a-copy-shows"
+    | "locks-during-a-copy"
+    | "deleting-a-repository-that-is-copied"
     | "deleting-a-repository"
     | "limits-and-known-gaps";
   "schedules":

@@ -131,6 +131,7 @@ func New(cfg Config) ([]runner.Runner, error) {
 		{kindRepairIndex, planRepairIndex},
 		{kindForgetSnapshots, planForgetSnapshots},
 		{kindTag, planTag},
+		{kindCopy, planCopy},
 	}
 	runners := make([]runner.Runner, 0, len(kinds)+2)
 	for _, k := range kinds {
@@ -236,6 +237,13 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 			res.Output, res.Kept = out, true
 			res.Warnings = append(res.Warnings, s.warnings()...)
 		}
+	}
+	if err != nil && r.kind == kindCopy && s.copiedCount > 0 {
+		// restic saves the snapshots of a batch once their data is copied:
+		// those it said it saved before it failed (or was stopped) are in
+		// the destination, and the job reports them.
+		res.Output, res.Kept = s.copyOutput(), true
+		res.Warnings = append(res.Warnings, s.warnings()...)
 	}
 	if err != nil && !runner.Canceled(err) {
 		err = sc.Error(err)
@@ -372,12 +380,22 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 	if err != nil {
 		return res, s, sc, err
 	}
-	if err := e.checkLocal(ctx, x, repo, viaRclone); err != nil {
+	var from string
+	fromViaRclone := false
+	if cmd.fromRepo != nil {
+		if from, fromViaRclone, err = e.repositoryAs("source repository", x.remotes, cmd.fromRepo); err != nil {
+			return res, s, sc, err
+		}
+	}
+	if err := e.checkLocal(ctx, x, repo, viaRclone, from, fromViaRclone); err != nil {
 		return res, s, sc, err
 	}
-	env, err := e.baseEnv(x.remotes, cmd.repo.GetPassword(), viaRclone)
+	env, err := e.baseEnv(x.remotes, cmd.repo.GetPassword(), viaRclone || fromViaRclone)
 	if err != nil {
 		return res, s, sc, err
+	}
+	if cmd.fromRepo != nil {
+		env["RESTIC_FROM_PASSWORD"] = cmd.fromRepo.GetPassword()
 	}
 	if obscured := obscuredSecrets(x.remotes, env); len(obscured) > 0 {
 		sc = scrub.New(append(slices.Clip(x.secrets), obscured...))
@@ -397,7 +415,8 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 	}
 
 	argv := []string{"--repo=" + repo}
-	if viaRclone {
+	if viaRclone || fromViaRclone {
+		// restic gives --from-repo the same extended options.
 		argv = append(argv, e.rcloneOpts...)
 	}
 	if !cmd.plain {
@@ -408,6 +427,9 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 	}
 	argv = append(argv, cmd.global...)
 	argv = append(argv, cmd.verb)
+	if from != "" {
+		argv = append(argv, "--from-repo="+from)
+	}
 	argv = append(argv, cmd.args...)
 
 	stdout := s.stdout
@@ -437,7 +459,7 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 		return res, s, sc, err
 	default:
 		if exitErr, ok := errors.AsType[*proc.ExitError](err); ok {
-			res, err := e.exitFailure(res, x.kind, cmd.verb, exitErr.ExitCode, s)
+			res, err := e.exitFailure(res, x.kind, cmd, exitErr.ExitCode, s)
 			return res, s, sc, err
 		}
 		if pres.ExitCode != exitOK || !errors.Is(err, exec.ErrWaitDelay) {
@@ -459,6 +481,10 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 //     lead where jobs may not write (PathPolicy.WriteAreas), and each
 //     folder restic or rclone can reach there is claimed, before it is
 //     checked; a repository read with --no-lock is only claimed;
+//   - so is a copy's source (from, fromViaRclone): restic only reads its
+//     snapshots, but writes its lock file into it, as a check or a restore
+//     does into their repository. The repository an init copies the
+//     chunker parameters of is opened without a lock, and only claimed;
 //   - a backup's paths are claimed;
 //   - a restore's target is claimed exclusively: restic recreates the
 //     snapshot's links there, so no other job may use an overlapping
@@ -469,7 +495,7 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 // Errors: TEMPORARY when another job uses an overlapping folder,
 // PATH_NOT_ALLOWED when a folder may not be written or checked, ctx's when
 // it ended.
-func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRclone bool) error {
+func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRclone bool, from string, fromViaRclone bool) error {
 	add := func(exclusive bool) func(string) error {
 		return func(folder string) error {
 			if x.claim == nil {
@@ -488,27 +514,38 @@ func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRc
 		return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED, "%s: %w", what, err)
 	}
 	cmd := x.cmd
-	dirs := []string{repo}
-	if viaRclone {
-		dirs = nil
-		if lp, ok := e.cfg.Remotes.(LocalPather); ok {
-			loc := cmd.repo.GetLocation()
-			var err error
-			if dirs, err = lp.LocalPaths(x.remotes, loc.GetRemote(), loc.GetPath()); err != nil {
-				return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INVALID_SPEC, "repository remote: %w", err)
+	readOnly := slices.Contains(cmd.global, "--no-lock")
+	checkRepo := func(what string, r *syncrv1.ResticRepository, value string, viaRclone, readOnly bool) error {
+		dirs := []string{value}
+		if viaRclone {
+			dirs = nil
+			if lp, ok := e.cfg.Remotes.(LocalPather); ok {
+				loc := r.GetLocation()
+				var err error
+				if dirs, err = lp.LocalPaths(x.remotes, loc.GetRemote(), loc.GetPath()); err != nil {
+					return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INVALID_SPEC, "%s remote: %w", what, err)
+				}
 			}
 		}
-	}
-	readOnly := slices.Contains(cmd.global, "--no-lock")
-	for _, dir := range dirs {
-		var err error
-		if readOnly {
-			err = add(false)(dir)
-		} else {
-			err = e.cfg.Paths.WriteAreas(ctx, dir, add(false))
+		for _, dir := range dirs {
+			var err error
+			if readOnly {
+				err = add(false)(dir)
+			} else {
+				err = e.cfg.Paths.WriteAreas(ctx, dir, add(false))
+			}
+			if err != nil {
+				return fail(what, err)
+			}
 		}
-		if err != nil {
-			return fail("repository", err)
+		return nil
+	}
+	if err := checkRepo("repository", cmd.repo, repo, viaRclone, readOnly); err != nil {
+		return err
+	}
+	if cmd.fromRepo != nil {
+		if err := checkRepo("source repository", cmd.fromRepo, from, fromViaRclone, readOnly || cmd.verb == "init"); err != nil {
+			return err
 		}
 	}
 	for _, p := range cmd.reads {
@@ -524,9 +561,11 @@ func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRc
 	return nil
 }
 
-// exitFailure maps a non-zero restic exit to the job outcome. A backup that
-// exits with 3 created a snapshot and so counts as succeeded with warnings.
-func (e *engine) exitFailure(res runner.Result, kind, verb string, code int, s *session) (runner.Result, error) {
+// exitFailure maps a non-zero restic exit to the job outcome of cmd. A
+// backup that exits with 3 created a snapshot and so counts as succeeded
+// with warnings.
+func (e *engine) exitFailure(res runner.Result, kind string, cmd command, code int, s *session) (runner.Result, error) {
+	verb := cmd.verb
 	if kind == kindBackup && code == exitIncomplete && s.backup != nil {
 		out, err := s.backupOutput(nil)
 		if err == nil {
@@ -549,6 +588,13 @@ func (e *engine) exitFailure(res runner.Result, kind, verb string, code int, s *
 	case code == exitFatal && s.indexRepairNeeded(verb):
 		e := &ExitError{Verb: verb, ExitCode: code, Message: s.sc.Clip(s.indexRepairDetail(), maxFailureDetail)}
 		return res, runner.Fail(syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED, e)
+	case code == exitWrongPassword && cmd.fromRepo != nil && verb == "init":
+		// The new repository has no key yet: only the other one's password
+		// can be wrong.
+		detail += "; it is the password of the repository whose chunker parameters are copied"
+	case code == exitWrongPassword && cmd.fromRepo != nil:
+		// restic opens the source first, but says the same of either.
+		detail += "; it is the password of the source or of the destination repository (restic does not say which)"
 	}
 	return res, failure(verb, code, s.sc.Clip(detail, maxFailureDetail))
 }

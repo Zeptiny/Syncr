@@ -9,16 +9,23 @@ import { Panel } from "@/components/app/panel";
 import { PathBrowserDialog } from "@/components/app/path-browser";
 import { PathInput } from "@/components/app/path-input";
 import { RemotePicker } from "@/components/app/remote-picker";
+import { RepositoryPicker } from "@/components/app/repository-picker";
 import { WorkerPicker } from "@/components/app/worker-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DocLink } from "@/features/docs/doc-link";
 import type { Worker } from "@/gen/syncr/v1/api_pb";
 import type { Backend, Remote } from "@/gen/syncr/v1/remotes_pb";
-import { RepositoryCreateMode, type RepositoryInputSchema } from "@/gen/syncr/v1/restic_pb";
+import {
+  RepositoryCreateMode,
+  type Repository,
+  type RepositoryInputSchema,
+} from "@/gen/syncr/v1/restic_pb";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { FEATURE_RESTIC, hasFeature, isOnline, sortWorkers } from "@/lib/workers";
 
-import { generatePassword } from "./model";
+import { copyWorkerProblem } from "../jobs/copy-definition";
+import { generatePassword, isLocalRepository } from "./model";
 
 /** RepositoryFormState is the new-repository form. */
 export interface RepositoryFormState {
@@ -32,12 +39,27 @@ export interface RepositoryFormState {
   confirm: string;
   /** workerId is the worker that creates or opens it; "" lets the controller choose. */
   workerId: string;
+  /**
+   * chunkerFrom is the repository whose chunker parameters a new one gets
+   * (restic init --copy-chunker-params), so that data backed up into it
+   * deduplicates with snapshots copied from there; "" for restic's own.
+   * Create only.
+   */
+  chunkerFrom: string;
 }
 
 /** RepositoryFormErrors are the form's problems, by field. */
 export type RepositoryFormErrors = Partial<
   Record<
-    "mode" | "name" | "description" | "remote" | "path" | "password" | "confirm" | "worker",
+    | "mode"
+    | "name"
+    | "description"
+    | "remote"
+    | "path"
+    | "password"
+    | "confirm"
+    | "worker"
+    | "chunker",
     string
   >
 >;
@@ -53,13 +75,23 @@ export function emptyRepositoryForm(remoteId = "", path = ""): RepositoryFormSta
     password: "",
     confirm: "",
     workerId: "",
+    chunkerFrom: "",
   };
 }
 
-/** validateRepositoryForm checks what the browser can check before sending. */
+/**
+ * validateRepositoryForm checks what the browser can check before sending.
+ * local tells that the remote is a folder on a worker's disk; chunkerFrom,
+ * the repository whose chunker parameters a new one copies, which a worker
+ * must open too (the one whose disk holds it, if it is on one), and only a
+ * worker with restic.copy can (copyWorkerProblem); worker is the chosen
+ * one, if any.
+ */
 export function validateRepositoryForm(
   s: RepositoryFormState,
   local: boolean,
+  chunkerFrom?: Repository,
+  worker?: Worker,
 ): RepositoryFormErrors {
   const e: RepositoryFormErrors = {};
   if (!s.name.trim()) e.name = "Give the repository a name.";
@@ -69,6 +101,21 @@ export function validateRepositoryForm(
   else if (s.mode === RepositoryCreateMode.INIT && s.password !== s.confirm)
     e.confirm = "The two passwords differ.";
   if (local && !s.workerId) e.worker = "Choose the worker whose disk holds this repository.";
+  else if (
+    s.mode === RepositoryCreateMode.INIT &&
+    s.chunkerFrom &&
+    isLocalRepository(chunkerFrom) &&
+    !s.workerId
+  )
+    e.worker = `Choose the worker whose disk holds ${chunkerFrom?.name ?? "the repository whose chunker parameters are copied"}.`;
+  else if (s.mode === RepositoryCreateMode.INIT && s.chunkerFrom && s.workerId && worker) {
+    // Copying chunker parameters needs restic.copy, as copies do.
+    const problem = copyWorkerProblem(worker);
+    if (problem === "outdated")
+      e.worker = `${worker.name} must be upgraded before it can copy chunker parameters. Choose another worker, or upgrade it.`;
+    else if (problem)
+      e.worker = `${worker.name} has not connected yet: Syncr cannot tell whether it can copy chunker parameters. Choose another worker.`;
+  }
   return e;
 }
 
@@ -84,6 +131,7 @@ export function toRepositoryInput(
     password: s.password,
     mode: s.mode,
     workerId: s.workerId,
+    copyChunkerParamsFromRepositoryId: s.mode === RepositoryCreateMode.INIT ? s.chunkerFrom : "",
   };
 }
 
@@ -95,6 +143,7 @@ const fieldOf: Record<string, keyof RepositoryFormErrors> = {
   password: "password",
   mode: "mode",
   worker_id: "worker",
+  copy_chunker_params_from_repository_id: "chunker",
 };
 
 /**
@@ -134,6 +183,8 @@ export interface RepositoryFormProps {
   remotes: Remote[];
   backends: Map<string, Backend>;
   workers: Worker[];
+  /** repositories are the user's, whose chunker parameters a new one may copy. */
+  repositories?: Repository[];
   disabled?: boolean;
 }
 
@@ -159,6 +210,7 @@ export function RepositoryForm({
   remotes,
   backends,
   workers,
+  repositories = [],
   disabled,
 }: RepositoryFormProps) {
   const [show, setShow] = useState(false);
@@ -169,6 +221,10 @@ export function RepositoryForm({
   const init = s.mode === RepositoryCreateMode.INIT;
   const remote = remotes.find((r) => r.id === s.remoteId);
   const local = isLocalRemote(remote, backends);
+  const chunker = init ? repositories.find((r) => r.id === s.chunkerFrom) : undefined;
+  // A worker must open the repository whose chunker parameters are copied:
+  // the one whose disk holds it, if it is on one.
+  const chunkerLocal = isLocalRepository(chunker);
   const usable = resticWorkers(workers);
 
   return (
@@ -227,6 +283,42 @@ export function RepositoryForm({
               />
             </FieldShell>
           </div>
+          {init && repositories.length > 0 && (
+            <div className="max-w-md">
+              <FieldShell
+                id="repo-chunker"
+                label="Copy chunker parameters from"
+                optional
+                error={errors.chunker}
+                help={
+                  <>
+                    For a repository that receives copies of another one's snapshots and backups of
+                    its own: what is backed up into it then deduplicates with the copied data. It
+                    cannot be changed later.{" "}
+                    <DocLink
+                      page="restic"
+                      anchor="set-up-a-copy"
+                      newTab
+                      className="font-medium text-primary hover:underline"
+                    >
+                      Copies and chunker parameters
+                    </DocLink>
+                  </>
+                }
+              >
+                <RepositoryPicker
+                  id="repo-chunker"
+                  repositories={repositories}
+                  value={s.chunkerFrom}
+                  onChange={(chunkerFrom) => set("chunkerFrom", chunkerFrom)}
+                  noneLabel="None: restic chooses them"
+                  invalid={!!errors.chunker}
+                  disabled={disabled}
+                  className="bg-card"
+                />
+              </FieldShell>
+            </div>
+          )}
         </div>
       </Panel>
 
@@ -376,14 +468,16 @@ export function RepositoryForm({
           <FieldShell
             id="repo-worker"
             label="Worker"
-            optional={!local}
+            optional={!local && !chunkerLocal}
             error={errors.worker}
             help={
               local
                 ? "This remote is a folder on a worker's disk, so that worker has to do it."
-                : init
-                  ? "The worker that creates the repository. Automatic picks an online one."
-                  : "The worker that opens the repository to check the password. Automatic picks an online one."
+                : chunkerLocal
+                  ? `${chunker?.name} is on a worker's disk: that worker reads its chunker parameters and creates the repository.`
+                  : init
+                    ? "The worker that creates the repository. Automatic picks an online one."
+                    : "The worker that opens the repository to check the password. Automatic picks an online one."
             }
           >
             <WorkerPicker
@@ -391,9 +485,10 @@ export function RepositoryForm({
               workers={workers}
               value={s.workerId}
               onChange={(workerId) => set("workerId", workerId)}
-              autoLabel={local ? undefined : "Automatic"}
+              autoLabel={local || chunkerLocal ? undefined : "Automatic"}
               invalid={!!errors.worker}
               disabled={disabled}
+              unavailable={chunker ? copyWorkerProblem : undefined}
               className="bg-card"
             />
           </FieldShell>

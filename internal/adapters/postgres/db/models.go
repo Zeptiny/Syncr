@@ -65,42 +65,43 @@ type EnrollmentToken struct {
 }
 
 type Job struct {
-	ID                pgtype.UUID
-	WorkerID          pgtype.UUID
-	Kind              string
-	Status            string
-	Epoch             string
-	CancelRequestedAt pgtype.Timestamptz
-	CreatedAt         pgtype.Timestamptz
-	QueuedAt          pgtype.Timestamptz
-	DispatchedAt      pgtype.Timestamptz
-	StartedAt         pgtype.Timestamptz
-	FinishedAt        pgtype.Timestamptz
-	Requeues          int32
-	StatBytes         int64
-	StatTotalBytes    int64
-	StatFiles         int64
-	StatTotalFiles    int64
-	StatChecks        int64
-	StatDeletes       int64
-	StatRenames       int64
-	StatErrors        int64
-	StatElapsedNs     int64
-	ErrorCode         string
-	ErrorMessage      string
-	Warnings          []string
-	ExitCode          int32
-	Output            []byte
-	Version           int64
-	OwnerID           pgtype.UUID
-	Definition        []byte
-	SearchText        string
-	ScheduleID        pgtype.UUID
-	NotifiedAt        pgtype.Timestamptz
-	RepositoryID      pgtype.UUID
-	ConcurrencyKeys   []string
-	TimeLimitNs       int64
-	HookRuns          []byte
+	ID                 pgtype.UUID
+	WorkerID           pgtype.UUID
+	Kind               string
+	Status             string
+	Epoch              string
+	CancelRequestedAt  pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	QueuedAt           pgtype.Timestamptz
+	DispatchedAt       pgtype.Timestamptz
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	Requeues           int32
+	StatBytes          int64
+	StatTotalBytes     int64
+	StatFiles          int64
+	StatTotalFiles     int64
+	StatChecks         int64
+	StatDeletes        int64
+	StatRenames        int64
+	StatErrors         int64
+	StatElapsedNs      int64
+	ErrorCode          string
+	ErrorMessage       string
+	Warnings           []string
+	ExitCode           int32
+	Output             []byte
+	Version            int64
+	OwnerID            pgtype.UUID
+	Definition         []byte
+	SearchText         string
+	ScheduleID         pgtype.UUID
+	NotifiedAt         pgtype.Timestamptz
+	RepositoryID       pgtype.UUID
+	ConcurrencyKeys    []string
+	TimeLimitNs        int64
+	HookRuns           []byte
+	SourceRepositoryID pgtype.UUID
 }
 
 type JobRemote struct {
@@ -184,29 +185,30 @@ type ResticSnapshot struct {
 }
 
 type Schedule struct {
-	ID           pgtype.UUID
-	OwnerID      pgtype.UUID
-	Name         string
-	Description  string
-	Cron         string
-	Timezone     string
-	Kind         string
-	Definition   []byte
-	SearchText   string
-	WorkerID     pgtype.UUID
-	WorkerLabel  *string
-	MissedAction string
-	MaxDelayNs   int64
-	Overlap      string
-	Enabled      bool
-	PausedReason string
-	NextRunAt    pgtype.Timestamptz
-	LastFiredAt  pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	Version      int64
-	RepositoryID pgtype.UUID
-	GroupID      pgtype.UUID
+	ID                 pgtype.UUID
+	OwnerID            pgtype.UUID
+	Name               string
+	Description        string
+	Cron               string
+	Timezone           string
+	Kind               string
+	Definition         []byte
+	SearchText         string
+	WorkerID           pgtype.UUID
+	WorkerLabel        *string
+	MissedAction       string
+	MaxDelayNs         int64
+	Overlap            string
+	Enabled            bool
+	PausedReason       string
+	NextRunAt          pgtype.Timestamptz
+	LastFiredAt        pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	Version            int64
+	RepositoryID       pgtype.UUID
+	GroupID            pgtype.UUID
+	SourceRepositoryID pgtype.UUID
 }
 
 type ScheduleContact struct {

@@ -10,6 +10,7 @@ import { ScheduleService } from "@/gen/syncr/v1/schedules_pb";
 import { fieldViolations } from "@/lib/errors";
 import * as fx from "@/test/fixtures";
 
+import * as copyMock from "./copy";
 import * as m5 from "./m5";
 import * as remoteBackup from "./remote-backup";
 import { createMockTransport } from "./transport";
@@ -51,6 +52,7 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
       "NAS documents",
       "Nextcloud photos",
       "Office laptop",
+      "Offsite B2",
       "Old laptop",
       "Photos vault",
     ]);
@@ -67,7 +69,8 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
     const failed = repositories.find((r) => r.id === m5.ids.archive2019)!;
     expect(failed.deleting).toBe(false);
     expect(failed.deletionError).toMatch(/^deleting the data failed: /);
-    expect((await restic.listRepositories({ remoteId: fx.ids.b2 })).repositories).toHaveLength(1);
+    // Photos vault and the copies' Offsite B2.
+    expect((await restic.listRepositories({ remoteId: fx.ids.b2 })).repositories).toHaveLength(2);
 
     const snaps = await restic.listSnapshots({ repositoryId: m5.ids.photosVault });
     expect(snaps.snapshots).toHaveLength(30);
@@ -217,6 +220,53 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
     ).toMatchObject({ enabled: false, pausedReason: "repository_deleting" });
   });
 
+  it("treats a copy's source like its destination when the repository is deleted", async () => {
+    // Deleting the data pauses the copies from it (MarkDeleting).
+    let t = await signIn();
+    let restic = createClient(ResticService, t);
+    let sched = createClient(ScheduleService, t);
+    const before = (await sched.getSchedule({ scheduleId: copyMock.ids.schedule })).schedule!;
+    expect(before).toMatchObject({
+      enabled: true,
+      sourceRepository: { id: m5.ids.nasDocs },
+      repository: { id: copyMock.ids.offsite },
+    });
+    await restic.deleteRepository({
+      repositoryId: m5.ids.nasDocs,
+      deleteData: true,
+      confirmName: "NAS documents",
+      workerId: fx.ids.nas,
+    });
+    expect((await sched.getSchedule({ scheduleId: copyMock.ids.schedule })).schedule).toMatchObject(
+      {
+        enabled: false,
+        pausedReason: "repository_deleting",
+        sourceRepository: { id: m5.ids.nasDocs, deleted: false },
+      },
+    );
+
+    // Forgetting it marks the copies' source deleted and pauses their
+    // schedules, as for a destination.
+    t = await signIn();
+    restic = createClient(ResticService, t);
+    sched = createClient(ScheduleService, t);
+    const jobs = createClient(JobService, t);
+    await restic.deleteRepository({ repositoryId: m5.ids.nasDocs });
+    expect((await sched.getSchedule({ scheduleId: copyMock.ids.schedule })).schedule).toMatchObject(
+      {
+        enabled: false,
+        pausedReason: "repository_unavailable",
+        sourceRepository: { id: m5.ids.nasDocs, deleted: true },
+        repository: { id: copyMock.ids.offsite, deleted: false },
+      },
+    );
+    const copy = (await jobs.getJob({ jobId: copyMock.ids.firstCopy })).job!;
+    expect(copy).toMatchObject({
+      sourceRepository: { id: m5.ids.nasDocs, deleted: true },
+      repository: { id: copyMock.ids.offsite, deleted: false },
+    });
+  });
+
   it("creates and connects repositories with the API's field errors", async () => {
     const t = await signIn();
     const restic = createClient(ResticService, t);
@@ -329,8 +379,8 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
     const jobs = createClient(JobService, t);
     const workers = await createClient(WorkerAdminService, t).listWorkers({});
     const nas = workers.workers.find((w) => w.id === fx.ids.nas)!;
-    // The hooks, two-way sync, browser, remote-backup and maintenance mocks
-    // add their features to the up-to-date workers.
+    // The hooks, two-way sync, browser, remote-backup, maintenance and copy
+    // mocks add their features to the up-to-date workers.
     expect(nas.info?.features).toEqual([
       "probe",
       "restic.v2",
@@ -340,6 +390,7 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
       "restic.restore_subfolder_paths",
       "restic.remote_source",
       "restic.day2",
+      "restic.copy",
     ]);
     // Milestone 6 adds sftp_host_keys to the seven probe operations of m5,
     // milestone 7 its five scans (sizes, search, compare), and the

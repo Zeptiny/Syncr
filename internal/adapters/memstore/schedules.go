@@ -68,6 +68,11 @@ func (s *Store) checkScheduleLocked(sc *schedules.Schedule) error {
 			return fmt.Errorf("repository %s of schedule %s: %w", sc.RepositoryID, sc.ID, domain.ErrNotFound)
 		}
 	}
+	if !sc.SourceRepositoryID.IsZero() {
+		if _, ok := s.repos[sc.SourceRepositoryID]; !ok {
+			return fmt.Errorf("source repository %s of schedule %s: %w", sc.SourceRepositoryID, sc.ID, domain.ErrNotFound)
+		}
+	}
 	if !sc.GroupID.IsZero() {
 		// The foreign key (group_id, owner_id): the owner's group.
 		if g, ok := s.groups[sc.GroupID]; !ok || g.OwnerID != sc.OwnerID {
@@ -160,7 +165,7 @@ func (s *Store) ListSchedules(_ context.Context, f schedules.ListFilter) ([]sche
 		if (f.OwnerID.IsZero() || sc.OwnerID == f.OwnerID) &&
 			(f.RemoteID.IsZero() || slices.Contains(sc.RemoteIDs, f.RemoteID)) &&
 			(f.ContactID.IsZero() || slices.ContainsFunc(sc.Contacts, func(l schedules.ContactLink) bool { return l.ContactID == f.ContactID })) &&
-			(f.RepositoryID.IsZero() || sc.RepositoryID == f.RepositoryID) {
+			(f.RepositoryID.IsZero() || sc.RepositoryID == f.RepositoryID || sc.SourceRepositoryID == f.RepositoryID) {
 			out = append(out, cloneSchedule(sc))
 		}
 	}

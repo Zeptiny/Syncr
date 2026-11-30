@@ -20,7 +20,7 @@ order.
 - [Encrypted remotes](encrypted-remotes.md): rclone crypt over another remote
 - [Browsing files](browsing.md): the file pages, copy and move, folder sizes
 - [Two-way sync](bisync.md): keeping two folders in step
-- [Restic backups](restic.md): repositories, backups (of worker folders and of remotes), snapshots and restores, forgetting and tagging snapshots, locks, index repairs and repository sizes
+- [Restic backups](restic.md): repositories, backups (of worker folders and of remotes), snapshots and restores, forgetting and tagging snapshots, locks, index repairs and repository sizes, copies to a second repository
 - [Hooks](hooks.md): commands around jobs
 - [Notifications](notifications.md): Discord, email and webhooks
 

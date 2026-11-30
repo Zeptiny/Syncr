@@ -36,7 +36,9 @@ import { hasCode } from "@/lib/errors";
 import { formatBytes, tsDate } from "@/lib/format";
 import { isTerminal, kindLabel } from "@/lib/status";
 
+import { copyDirection } from "../jobs/copy-definition";
 import { JobsTable } from "../jobs/jobs-table";
+import { CopyMenu } from "./copy-menu";
 import { DeleteRepositoryDialog } from "./delete-repository-dialog";
 import { DeletionBanner } from "./deletion-banner";
 import { newestHost } from "./maintenance";
@@ -323,6 +325,7 @@ export function RepositoryDetailPage({
               repository={repo}
               workers={workerList}
               maintenance
+              toolbar={<CopyMenu repository={repo} />}
               rowActions={(snap, previous) =>
                 previous ? (
                   <Button variant="ghost" size="icon-sm" asChild>
@@ -357,6 +360,7 @@ export function RepositoryDetailPage({
               error={jobs.error ?? undefined}
               onRetry={() => void jobs.refetch()}
               workers={workerMap}
+              repositoryId={repo.id}
               pager={{
                 page: pager.page,
                 canPrev: pager.canPrev,
@@ -368,7 +372,7 @@ export function RepositoryDetailPage({
                 <EmptyState
                   icon={ArrowRightLeft}
                   title="No jobs on this repository yet"
-                  description="Backups, checks, retention runs and restores of this repository show up here."
+                  description="Backups, checks, retention runs, restores and copies of this repository show up here."
                 />
               }
             />
@@ -380,20 +384,21 @@ export function RepositoryDetailPage({
               title="Schedules using this repository"
               actions={
                 <div className="flex flex-wrap gap-2">
-                  {(["restic_backup", "restic_forget", "restic_check"] as const).map((kind) =>
-                    repo.deleting ? (
-                      <Button key={kind} variant="outline" size="sm" disabled>
-                        <Plus aria-hidden />
-                        {kindLabel(kind)}
-                      </Button>
-                    ) : (
-                      <Button key={kind} variant="outline" size="sm" asChild>
-                        <Link to="/schedules/new" search={{ kind, repository: repo.id }}>
+                  {(["restic_backup", "restic_forget", "restic_check", "restic_copy"] as const).map(
+                    (kind) =>
+                      repo.deleting ? (
+                        <Button key={kind} variant="outline" size="sm" disabled>
                           <Plus aria-hidden />
                           {kindLabel(kind)}
-                        </Link>
-                      </Button>
-                    ),
+                        </Button>
+                      ) : (
+                        <Button key={kind} variant="outline" size="sm" asChild>
+                          <Link to="/schedules/new" search={{ kind, repository: repo.id }}>
+                            <Plus aria-hidden />
+                            {kindLabel(kind)}
+                          </Link>
+                        </Button>
+                      ),
                   )}
                 </div>
               }
@@ -418,7 +423,9 @@ export function RepositoryDetailPage({
                         <span className="flex min-w-0 flex-col">
                           <span className="truncate font-medium">{sc.name}</span>
                           <span className="text-xs text-muted-foreground">
-                            {kindLabel(kindOf(sc.definition?.operation.case))}, {cronText(sc.cron)}
+                            {copyDirection(sc, repo.id) ??
+                              kindLabel(kindOf(sc.definition?.operation.case))}
+                            , {cronText(sc.cron)}
                           </span>
                         </span>
                         {sc.enabled ? (
@@ -488,6 +495,8 @@ function kindOf(c: string | undefined): string {
       return "restic_check";
     case "resticRestore":
       return "restic_restore";
+    case "resticCopy":
+      return "restic_copy";
     default:
       return "rclone_transfer";
   }

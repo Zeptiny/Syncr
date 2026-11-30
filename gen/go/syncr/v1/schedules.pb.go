@@ -654,9 +654,13 @@ type Schedule struct {
 	// kinds.
 	Repository *JobRepositoryRef `protobuf:"bytes,21,opt,name=repository,proto3" json:"repository,omitempty"`
 	// See ScheduleInput.
-	GroupId       string `protobuf:"bytes,22,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	GroupId string `protobuf:"bytes,22,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	// The restic repository the definition reads snapshots from, for
+	// display: the source of a restic_copy (repository is its destination);
+	// unset for other kinds.
+	SourceRepository *JobRepositoryRef `protobuf:"bytes,23,opt,name=source_repository,json=sourceRepository,proto3" json:"source_repository,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Schedule) Reset() {
@@ -841,6 +845,13 @@ func (x *Schedule) GetGroupId() string {
 		return x.GroupId
 	}
 	return ""
+}
+
+func (x *Schedule) GetSourceRepository() *JobRepositoryRef {
+	if x != nil {
+		return x.SourceRepository
+	}
+	return nil
 }
 
 // ScheduleRun is one run of a schedule.
@@ -2486,7 +2497,7 @@ const file_syncr_v1_schedules_proto_rawDesc = "" +
 	"definition\x125\n" +
 	"\bcontacts\x18\n" +
 	" \x03(\v2\x19.syncr.v1.ScheduleContactR\bcontacts\x12\x19\n" +
-	"\bgroup_id\x18\v \x01(\tR\agroupId\"\xb6\a\n" +
+	"\bgroup_id\x18\v \x01(\tR\agroupId\"\xff\a\n" +
 	"\bSchedule\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x19\n" +
 	"\bowner_id\x18\x02 \x01(\tR\aownerId\x12\x12\n" +
@@ -2517,7 +2528,8 @@ const file_syncr_v1_schedules_proto_rawDesc = "" +
 	"\n" +
 	"repository\x18\x15 \x01(\v2\x1a.syncr.v1.JobRepositoryRefR\n" +
 	"repository\x12\x19\n" +
-	"\bgroup_id\x18\x16 \x01(\tR\agroupIdJ\x04\b\x17\x10(\"\xd8\x04\n" +
+	"\bgroup_id\x18\x16 \x01(\tR\agroupId\x12G\n" +
+	"\x11source_repository\x18\x17 \x01(\v2\x1a.syncr.v1.JobRepositoryRefR\x10sourceRepositoryJ\x04\b\x18\x10(\"\xd8\x04\n" +
 	"\vScheduleRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vschedule_id\x18\x02 \x01(\tR\n" +
@@ -2744,63 +2756,64 @@ var file_syncr_v1_schedules_proto_depIdxs = []int32{
 	43, // 17: syncr.v1.Schedule.created_at:type_name -> google.protobuf.Timestamp
 	43, // 18: syncr.v1.Schedule.updated_at:type_name -> google.protobuf.Timestamp
 	44, // 19: syncr.v1.Schedule.repository:type_name -> syncr.v1.JobRepositoryRef
-	3,  // 20: syncr.v1.ScheduleRun.trigger:type_name -> syncr.v1.ScheduleRunTrigger
-	43, // 21: syncr.v1.ScheduleRun.scheduled_for:type_name -> google.protobuf.Timestamp
-	43, // 22: syncr.v1.ScheduleRun.deadline:type_name -> google.protobuf.Timestamp
-	2,  // 23: syncr.v1.ScheduleRun.status:type_name -> syncr.v1.ScheduleRunStatus
-	45, // 24: syncr.v1.ScheduleRun.job_status:type_name -> syncr.v1.JobStatus
-	43, // 25: syncr.v1.ScheduleRun.created_at:type_name -> google.protobuf.Timestamp
-	43, // 26: syncr.v1.ScheduleRun.updated_at:type_name -> google.protobuf.Timestamp
-	8,  // 27: syncr.v1.ListSchedulesResponse.schedules:type_name -> syncr.v1.Schedule
-	8,  // 28: syncr.v1.GetScheduleResponse.schedule:type_name -> syncr.v1.Schedule
-	7,  // 29: syncr.v1.CreateScheduleRequest.input:type_name -> syncr.v1.ScheduleInput
-	8,  // 30: syncr.v1.CreateScheduleResponse.schedule:type_name -> syncr.v1.Schedule
-	7,  // 31: syncr.v1.UpdateScheduleRequest.input:type_name -> syncr.v1.ScheduleInput
-	8,  // 32: syncr.v1.UpdateScheduleResponse.schedule:type_name -> syncr.v1.Schedule
-	8,  // 33: syncr.v1.SetScheduleEnabledResponse.schedule:type_name -> syncr.v1.Schedule
-	9,  // 34: syncr.v1.RunScheduleNowResponse.run:type_name -> syncr.v1.ScheduleRun
-	9,  // 35: syncr.v1.ListScheduleRunsResponse.runs:type_name -> syncr.v1.ScheduleRun
-	43, // 36: syncr.v1.PreviewScheduleRequest.after:type_name -> google.protobuf.Timestamp
-	43, // 37: syncr.v1.PreviewScheduleResponse.next_runs:type_name -> google.protobuf.Timestamp
-	43, // 38: syncr.v1.ScheduleGroup.created_at:type_name -> google.protobuf.Timestamp
-	43, // 39: syncr.v1.ScheduleGroup.updated_at:type_name -> google.protobuf.Timestamp
-	28, // 40: syncr.v1.ListScheduleGroupsResponse.groups:type_name -> syncr.v1.ScheduleGroup
-	28, // 41: syncr.v1.CreateScheduleGroupResponse.group:type_name -> syncr.v1.ScheduleGroup
-	28, // 42: syncr.v1.RenameScheduleGroupResponse.group:type_name -> syncr.v1.ScheduleGroup
-	8,  // 43: syncr.v1.MoveSchedulesResponse.schedules:type_name -> syncr.v1.Schedule
-	10, // 44: syncr.v1.ScheduleService.ListSchedules:input_type -> syncr.v1.ListSchedulesRequest
-	12, // 45: syncr.v1.ScheduleService.GetSchedule:input_type -> syncr.v1.GetScheduleRequest
-	14, // 46: syncr.v1.ScheduleService.CreateSchedule:input_type -> syncr.v1.CreateScheduleRequest
-	16, // 47: syncr.v1.ScheduleService.UpdateSchedule:input_type -> syncr.v1.UpdateScheduleRequest
-	18, // 48: syncr.v1.ScheduleService.SetScheduleEnabled:input_type -> syncr.v1.SetScheduleEnabledRequest
-	20, // 49: syncr.v1.ScheduleService.DeleteSchedule:input_type -> syncr.v1.DeleteScheduleRequest
-	22, // 50: syncr.v1.ScheduleService.RunScheduleNow:input_type -> syncr.v1.RunScheduleNowRequest
-	24, // 51: syncr.v1.ScheduleService.ListScheduleRuns:input_type -> syncr.v1.ListScheduleRunsRequest
-	26, // 52: syncr.v1.ScheduleService.PreviewSchedule:input_type -> syncr.v1.PreviewScheduleRequest
-	29, // 53: syncr.v1.ScheduleService.ListScheduleGroups:input_type -> syncr.v1.ListScheduleGroupsRequest
-	31, // 54: syncr.v1.ScheduleService.CreateScheduleGroup:input_type -> syncr.v1.CreateScheduleGroupRequest
-	33, // 55: syncr.v1.ScheduleService.RenameScheduleGroup:input_type -> syncr.v1.RenameScheduleGroupRequest
-	35, // 56: syncr.v1.ScheduleService.DeleteScheduleGroup:input_type -> syncr.v1.DeleteScheduleGroupRequest
-	37, // 57: syncr.v1.ScheduleService.MoveSchedules:input_type -> syncr.v1.MoveSchedulesRequest
-	11, // 58: syncr.v1.ScheduleService.ListSchedules:output_type -> syncr.v1.ListSchedulesResponse
-	13, // 59: syncr.v1.ScheduleService.GetSchedule:output_type -> syncr.v1.GetScheduleResponse
-	15, // 60: syncr.v1.ScheduleService.CreateSchedule:output_type -> syncr.v1.CreateScheduleResponse
-	17, // 61: syncr.v1.ScheduleService.UpdateSchedule:output_type -> syncr.v1.UpdateScheduleResponse
-	19, // 62: syncr.v1.ScheduleService.SetScheduleEnabled:output_type -> syncr.v1.SetScheduleEnabledResponse
-	21, // 63: syncr.v1.ScheduleService.DeleteSchedule:output_type -> syncr.v1.DeleteScheduleResponse
-	23, // 64: syncr.v1.ScheduleService.RunScheduleNow:output_type -> syncr.v1.RunScheduleNowResponse
-	25, // 65: syncr.v1.ScheduleService.ListScheduleRuns:output_type -> syncr.v1.ListScheduleRunsResponse
-	27, // 66: syncr.v1.ScheduleService.PreviewSchedule:output_type -> syncr.v1.PreviewScheduleResponse
-	30, // 67: syncr.v1.ScheduleService.ListScheduleGroups:output_type -> syncr.v1.ListScheduleGroupsResponse
-	32, // 68: syncr.v1.ScheduleService.CreateScheduleGroup:output_type -> syncr.v1.CreateScheduleGroupResponse
-	34, // 69: syncr.v1.ScheduleService.RenameScheduleGroup:output_type -> syncr.v1.RenameScheduleGroupResponse
-	36, // 70: syncr.v1.ScheduleService.DeleteScheduleGroup:output_type -> syncr.v1.DeleteScheduleGroupResponse
-	38, // 71: syncr.v1.ScheduleService.MoveSchedules:output_type -> syncr.v1.MoveSchedulesResponse
-	58, // [58:72] is the sub-list for method output_type
-	44, // [44:58] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	44, // 20: syncr.v1.Schedule.source_repository:type_name -> syncr.v1.JobRepositoryRef
+	3,  // 21: syncr.v1.ScheduleRun.trigger:type_name -> syncr.v1.ScheduleRunTrigger
+	43, // 22: syncr.v1.ScheduleRun.scheduled_for:type_name -> google.protobuf.Timestamp
+	43, // 23: syncr.v1.ScheduleRun.deadline:type_name -> google.protobuf.Timestamp
+	2,  // 24: syncr.v1.ScheduleRun.status:type_name -> syncr.v1.ScheduleRunStatus
+	45, // 25: syncr.v1.ScheduleRun.job_status:type_name -> syncr.v1.JobStatus
+	43, // 26: syncr.v1.ScheduleRun.created_at:type_name -> google.protobuf.Timestamp
+	43, // 27: syncr.v1.ScheduleRun.updated_at:type_name -> google.protobuf.Timestamp
+	8,  // 28: syncr.v1.ListSchedulesResponse.schedules:type_name -> syncr.v1.Schedule
+	8,  // 29: syncr.v1.GetScheduleResponse.schedule:type_name -> syncr.v1.Schedule
+	7,  // 30: syncr.v1.CreateScheduleRequest.input:type_name -> syncr.v1.ScheduleInput
+	8,  // 31: syncr.v1.CreateScheduleResponse.schedule:type_name -> syncr.v1.Schedule
+	7,  // 32: syncr.v1.UpdateScheduleRequest.input:type_name -> syncr.v1.ScheduleInput
+	8,  // 33: syncr.v1.UpdateScheduleResponse.schedule:type_name -> syncr.v1.Schedule
+	8,  // 34: syncr.v1.SetScheduleEnabledResponse.schedule:type_name -> syncr.v1.Schedule
+	9,  // 35: syncr.v1.RunScheduleNowResponse.run:type_name -> syncr.v1.ScheduleRun
+	9,  // 36: syncr.v1.ListScheduleRunsResponse.runs:type_name -> syncr.v1.ScheduleRun
+	43, // 37: syncr.v1.PreviewScheduleRequest.after:type_name -> google.protobuf.Timestamp
+	43, // 38: syncr.v1.PreviewScheduleResponse.next_runs:type_name -> google.protobuf.Timestamp
+	43, // 39: syncr.v1.ScheduleGroup.created_at:type_name -> google.protobuf.Timestamp
+	43, // 40: syncr.v1.ScheduleGroup.updated_at:type_name -> google.protobuf.Timestamp
+	28, // 41: syncr.v1.ListScheduleGroupsResponse.groups:type_name -> syncr.v1.ScheduleGroup
+	28, // 42: syncr.v1.CreateScheduleGroupResponse.group:type_name -> syncr.v1.ScheduleGroup
+	28, // 43: syncr.v1.RenameScheduleGroupResponse.group:type_name -> syncr.v1.ScheduleGroup
+	8,  // 44: syncr.v1.MoveSchedulesResponse.schedules:type_name -> syncr.v1.Schedule
+	10, // 45: syncr.v1.ScheduleService.ListSchedules:input_type -> syncr.v1.ListSchedulesRequest
+	12, // 46: syncr.v1.ScheduleService.GetSchedule:input_type -> syncr.v1.GetScheduleRequest
+	14, // 47: syncr.v1.ScheduleService.CreateSchedule:input_type -> syncr.v1.CreateScheduleRequest
+	16, // 48: syncr.v1.ScheduleService.UpdateSchedule:input_type -> syncr.v1.UpdateScheduleRequest
+	18, // 49: syncr.v1.ScheduleService.SetScheduleEnabled:input_type -> syncr.v1.SetScheduleEnabledRequest
+	20, // 50: syncr.v1.ScheduleService.DeleteSchedule:input_type -> syncr.v1.DeleteScheduleRequest
+	22, // 51: syncr.v1.ScheduleService.RunScheduleNow:input_type -> syncr.v1.RunScheduleNowRequest
+	24, // 52: syncr.v1.ScheduleService.ListScheduleRuns:input_type -> syncr.v1.ListScheduleRunsRequest
+	26, // 53: syncr.v1.ScheduleService.PreviewSchedule:input_type -> syncr.v1.PreviewScheduleRequest
+	29, // 54: syncr.v1.ScheduleService.ListScheduleGroups:input_type -> syncr.v1.ListScheduleGroupsRequest
+	31, // 55: syncr.v1.ScheduleService.CreateScheduleGroup:input_type -> syncr.v1.CreateScheduleGroupRequest
+	33, // 56: syncr.v1.ScheduleService.RenameScheduleGroup:input_type -> syncr.v1.RenameScheduleGroupRequest
+	35, // 57: syncr.v1.ScheduleService.DeleteScheduleGroup:input_type -> syncr.v1.DeleteScheduleGroupRequest
+	37, // 58: syncr.v1.ScheduleService.MoveSchedules:input_type -> syncr.v1.MoveSchedulesRequest
+	11, // 59: syncr.v1.ScheduleService.ListSchedules:output_type -> syncr.v1.ListSchedulesResponse
+	13, // 60: syncr.v1.ScheduleService.GetSchedule:output_type -> syncr.v1.GetScheduleResponse
+	15, // 61: syncr.v1.ScheduleService.CreateSchedule:output_type -> syncr.v1.CreateScheduleResponse
+	17, // 62: syncr.v1.ScheduleService.UpdateSchedule:output_type -> syncr.v1.UpdateScheduleResponse
+	19, // 63: syncr.v1.ScheduleService.SetScheduleEnabled:output_type -> syncr.v1.SetScheduleEnabledResponse
+	21, // 64: syncr.v1.ScheduleService.DeleteSchedule:output_type -> syncr.v1.DeleteScheduleResponse
+	23, // 65: syncr.v1.ScheduleService.RunScheduleNow:output_type -> syncr.v1.RunScheduleNowResponse
+	25, // 66: syncr.v1.ScheduleService.ListScheduleRuns:output_type -> syncr.v1.ListScheduleRunsResponse
+	27, // 67: syncr.v1.ScheduleService.PreviewSchedule:output_type -> syncr.v1.PreviewScheduleResponse
+	30, // 68: syncr.v1.ScheduleService.ListScheduleGroups:output_type -> syncr.v1.ListScheduleGroupsResponse
+	32, // 69: syncr.v1.ScheduleService.CreateScheduleGroup:output_type -> syncr.v1.CreateScheduleGroupResponse
+	34, // 70: syncr.v1.ScheduleService.RenameScheduleGroup:output_type -> syncr.v1.RenameScheduleGroupResponse
+	36, // 71: syncr.v1.ScheduleService.DeleteScheduleGroup:output_type -> syncr.v1.DeleteScheduleGroupResponse
+	38, // 72: syncr.v1.ScheduleService.MoveSchedules:output_type -> syncr.v1.MoveSchedulesResponse
+	59, // [59:73] is the sub-list for method output_type
+	45, // [45:59] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_syncr_v1_schedules_proto_init() }

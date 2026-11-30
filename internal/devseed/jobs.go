@@ -73,7 +73,7 @@ func (s *Seed) seedJob(ctx context.Context, svc *jobs.Service, clk *stepClock, n
 	j, err := svc.Create(ctx, actor, jobs.CreateParams{
 		ID: preset.id, ScheduleID: preset.schedule,
 		WorkerID: workerID, Kind: kind, Definition: enc, RemoteIDs: refs.RemoteIDs, SearchTerms: refs.SearchTerms,
-		RepositoryID: refs.RepositoryID, ConcurrencyKeys: refs.ConcurrencyKeys,
+		RepositoryID: refs.RepositoryID, SourceRepositoryID: refs.SourceRepositoryID, ConcurrencyKeys: refs.ConcurrencyKeys,
 	})
 	if err != nil {
 		return domain.JobID{}, err

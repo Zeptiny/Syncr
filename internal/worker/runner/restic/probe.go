@@ -95,10 +95,17 @@ func (p *Prober) Ls(ctx context.Context, probeID string, remotes []*syncrv1.Remo
 const defaultLsEntries = 2000
 
 // Init creates the repository (init), then reads its config. A repository
-// at the location already fails with ALREADY_EXISTS.
+// at the location already fails with ALREADY_EXISTS. With from_repository,
+// the new repository gets that repository's chunker parameters (init
+// --from-repo --copy-chunker-params, its password in RESTIC_FROM_PASSWORD;
+// restic opens it without a lock, before it creates anything).
 func (p *Prober) Init(ctx context.Context, probeID string, remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticInit) (*syncrv1.ResticRepositoryConfig, error) {
 	repo := op.GetRepository()
-	if _, err := p.run(ctx, kindInit, probeID, remotes, command{repo: repo, verb: "init", noCache: true}); err != nil {
+	cmd := command{repo: repo, verb: "init", noCache: true}
+	if from := op.GetFromRepository(); from != nil {
+		cmd.fromRepo, cmd.args = from, []string{"--copy-chunker-params"}
+	}
+	if _, err := p.run(ctx, kindInit, probeID, remotes, cmd); err != nil {
 		return nil, err
 	}
 	return p.config(ctx, probeID, remotes, repo)

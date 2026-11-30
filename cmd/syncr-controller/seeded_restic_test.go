@@ -46,8 +46,8 @@ func TestRunSeededRestic(t *testing.T) {
 			t.Errorf("repository %q = %v", name, r)
 		}
 	}
-	if len(repos) != 5 {
-		t.Errorf("the admin's repositories = %v, want 5 (alice's and the deleted one are not listed)", len(repos))
+	if len(repos) != 6 {
+		t.Errorf("the admin's repositories = %v, want 6 (alice's and the deleted one are not listed)", len(repos))
 	}
 	photos, old := repos["Photos vault"], repos["Old laptop"]
 	if photos == nil || old == nil {
@@ -235,8 +235,11 @@ func TestRunSeededRestic(t *testing.T) {
 				}
 			}
 		}
-		if j.GetRepository().GetName() != "NAS documents" || j.GetTitle() == "" {
-			t.Errorf("job %s: repository %v, title %q", j.GetId(), j.GetRepository(), j.GetTitle())
+		// The repository's jobs include the copies from it.
+		on := j.GetRepository().GetName() == "NAS documents" ||
+			j.GetKind() == "restic_copy" && j.GetSourceRepository().GetName() == "NAS documents" && j.GetRepository().GetName() == "Offsite B2"
+		if !on || j.GetTitle() == "" {
+			t.Errorf("job %s: repository %v, source %v, title %q", j.GetId(), j.GetRepository(), j.GetSourceRepository(), j.GetTitle())
 		}
 	}
 	if waiting != 1 || running != 1 || detailed < 3 || hookFailed != 1 {

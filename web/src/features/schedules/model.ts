@@ -210,7 +210,7 @@ export function validateSchedule(
   s: ScheduleFormState,
   noChecksum?: NoChecksumLookup,
 ): ScheduleErrors {
-  const e: ScheduleErrors = validateDefinition(s.definition, noChecksum);
+  const e: ScheduleErrors = validateDefinition(s.definition, noChecksum, true);
   if (!s.name.trim()) e.name = "Give the schedule a name.";
   else if (s.name.trim().length > 64) e.name = "Use at most 64 characters.";
   if (!s.cron.trim()) e.cron = "Enter when it runs, or pick a preset.";
@@ -233,7 +233,8 @@ export function validateSchedule(
 /**
  * toScheduleInput builds the API input from the form. os is the target
  * worker's OS when the target is one worker: what it cannot do (VSS off
- * Windows) is left out.
+ * Windows) is left out, and so are one-shot fields (a copy's chosen
+ * snapshots), which schedules refuse.
  */
 export function toScheduleInput(
   s: ScheduleFormState,
@@ -254,7 +255,7 @@ export function toScheduleInput(
     missedRun: missedToProto(s.missed),
     overlap: s.overlap,
     enabled: s.enabled,
-    definition: toDefinition(forWorkerOS(s.definition, os)),
+    definition: toDefinition(forWorkerOS(s.definition, os), true),
     contacts: s.contacts.map((c) => ({ contactId: c.contactId, events: c.events })),
   };
 }
@@ -329,9 +330,17 @@ export function targetLabel(
   return { kind: "worker", text: w?.name ?? "Removed worker", worker: w };
 }
 
-/** asJob shapes a schedule as a job for the job helpers, which read a definition and remotes. */
+/**
+ * asJob shapes a schedule as a job for the job helpers, which read a
+ * definition, remotes and repositories.
+ */
 export function asJob(s: Schedule): Job {
-  return { definition: s.definition, remotes: s.remotes } as Job;
+  return {
+    definition: s.definition,
+    remotes: s.remotes,
+    repository: s.repository,
+    sourceRepository: s.sourceRepository,
+  } as Job;
 }
 
 /** kindOf is the job kind a schedule runs ("" if its definition is unreadable). */
@@ -349,6 +358,8 @@ export function kindOf(s: Schedule): string {
       return "restic_check";
     case "resticPrune":
       return "restic_prune";
+    case "resticCopy":
+      return "restic_copy";
     default:
       return "";
   }

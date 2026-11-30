@@ -321,7 +321,7 @@ func (h *scheduleHandler) input(ctx context.Context, procedure string, m *syncrv
 				return schedules.Input{}, h.fail(ctx, procedure, err)
 			}
 			in.Kind, in.Definition, in.RemoteIDs, in.SearchTerms = kind, encoded, refs.RemoteIDs, refs.SearchTerms
-			in.RepositoryID = refs.RepositoryID
+			in.RepositoryID, in.SourceRepositoryID = refs.RepositoryID, refs.SourceRepositoryID
 			// Kinds only the controller starts (restic_delete_data) and
 			// kinds that cannot be scheduled (restores).
 			if ok, why := h.kinds.UserStartable(kind); !ok {
@@ -413,8 +413,10 @@ func (h *scheduleHandler) protoSchedules(ctx context.Context, actor domain.Actor
 	ids := make([]domain.ScheduleID, 0, len(ss))
 	for _, sc := range ss {
 		ids = append(ids, sc.ID)
-		if !sc.RepositoryID.IsZero() && !slices.Contains(repoIDs, sc.RepositoryID) {
-			repoIDs = append(repoIDs, sc.RepositoryID)
+		for _, id := range []domain.ResticRepoID{sc.RepositoryID, sc.SourceRepositoryID} {
+			if !id.IsZero() && !slices.Contains(repoIDs, id) {
+				repoIDs = append(repoIDs, id)
+			}
 		}
 		for _, id := range sc.RemoteIDs {
 			if !slices.Contains(remoteIDs, id) {

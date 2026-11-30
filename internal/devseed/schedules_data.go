@@ -74,7 +74,7 @@ func demoGroupOf(schedule string) string {
 		return gPhotos
 	case sOffice, sOfficeBackup:
 		return gOffice
-	case sWeekly, sOffsite, sOldNAS, sShared:
+	case sWeekly, sOffsite, sOldNAS, sShared, sOffsiteCopy:
 		return gNAS
 	}
 	return ""

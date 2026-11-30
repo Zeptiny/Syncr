@@ -49,6 +49,12 @@ const kindOptions: KindOption[] = [
     help: "Reclaim the space of data no snapshot uses.",
     icon: kindIcons.restic_prune,
   },
+  {
+    kind: "restic_copy",
+    label: "Copy snapshots",
+    help: "Copy a repository's snapshots into another one, e.g. off site.",
+    icon: kindIcons.restic_copy,
+  },
 ];
 
 /**
@@ -64,7 +70,7 @@ export function KindPicker({
 }: {
   value: string;
   onChange: (kind: string) => void;
-  /** kinds limits the offered kinds (default: all six). */
+  /** kinds limits the offered kinds (default: all of them). */
   kinds?: string[];
   labelId?: string;
 }) {

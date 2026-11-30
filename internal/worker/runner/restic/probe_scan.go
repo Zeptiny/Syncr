@@ -67,7 +67,7 @@ func (p *Prober) runWith(ctx context.Context, probeID string, remotes []*syncrv1
 	if !jobIDPattern.MatchString(probeID) {
 		return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "invalid probe ID %q", probeID)
 	}
-	x.secrets = append([]string{x.cmd.repo.GetPassword()}, remoteSecrets(remotes)...)
+	x.secrets = append([]string{x.cmd.repo.GetPassword(), x.cmd.fromRepo.GetPassword()}, remoteSecrets(remotes)...)
 	x.scratch, x.logID, x.remotes = "probe-"+probeID, probeID, remotes
 	_, s, sc, err := p.e.exec(ctx, x)
 	if err != nil && !runner.Canceled(err) {

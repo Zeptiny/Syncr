@@ -26,6 +26,7 @@ const kindOrder = [
   "restic_forget",
   "restic_check",
   "restic_prune",
+  "restic_copy",
 ];
 
 /**
@@ -84,7 +85,7 @@ export interface ListContext {
 /**
  * searchText is everything a schedule can be found by, lower-cased: its
  * name, description and group, when it runs, what it runs (kind, remotes,
- * paths, repository) and where.
+ * paths, repositories: both of a copy) and where.
  */
 export function searchText(s: Schedule, ctx: ListContext): string {
   const parts: string[] = [s.name, s.description, cronText(s.cron), s.cron, s.timezone];
@@ -96,9 +97,10 @@ export function searchText(s: Schedule, ctx: ListContext): string {
   if (t?.case === "workerLabel") parts.push(t.value);
   for (const r of s.remotes) parts.push(r.name);
   if (s.repository?.name) parts.push(s.repository.name);
+  if (s.sourceRepository?.name) parts.push(s.sourceRepository.name);
   const route = jobRoute(asJob(s));
   if (route) parts.push(route.a.path, route.b.path, route.mode);
-  const restic = resticSummary(s.definition, s.repository, s.remotes);
+  const restic = resticSummary(s.definition, s.repository, s.remotes, s.sourceRepository);
   if (restic) parts.push(restic.title, restic.detail);
   return parts.filter(Boolean).join("\n").toLowerCase();
 }

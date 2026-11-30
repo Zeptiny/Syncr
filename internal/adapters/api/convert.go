@@ -566,6 +566,9 @@ func scheduleToProto(sc schedules.Schedule, refs scheduleRefs) (*syncrv1.Schedul
 	if !sc.RepositoryID.IsZero() {
 		out.Repository = repositoryRefToProto(sc.RepositoryID, refs.repos[sc.RepositoryID])
 	}
+	if !sc.SourceRepositoryID.IsZero() {
+		out.SourceRepository = repositoryRefToProto(sc.SourceRepositoryID, refs.repos[sc.SourceRepositoryID])
+	}
 	def, err := jobkind.Unmarshal(sc.Definition)
 	if err != nil {
 		return out, fmt.Errorf("decode definition of schedule %s: %w", sc.ID, err)

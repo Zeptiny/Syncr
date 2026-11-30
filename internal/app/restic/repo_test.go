@@ -64,14 +64,16 @@ func TestRepoBasics(t *testing.T) {
 	if !errors.Is(restic.ErrUnknownRepository, domain.ErrNotFound) || !errors.Is(restic.ErrRepositoryDeleting, domain.ErrFailedPrecondition) {
 		t.Error("the sentinels do not match their domain errors")
 	}
-	// Every kind that can change snapshots or what the statistics count,
-	// data deletion too; not an unlock, which removes lock files only.
+	// Every kind that can change snapshots or what the statistics count
+	// (a copy those of its destination), data deletion too; not an unlock,
+	// which removes lock files only.
 	wantMutating := []string{
 		restic.KindBackup,
 		"restic_forget",
 		"restic_forget_snapshots",
 		"restic_tag",
 		"restic_prune",
+		restic.KindCopy,
 		"restic_repair_index",
 		restic.KindDeleteData,
 	}

@@ -2,8 +2,8 @@
 
 Syncr runs [restic](https://restic.net/) on your workers: you keep
 **repositories** in Syncr, back folders up into them by hand or on a
-schedule, apply retention, check them, browse their snapshots and restore
-from them. The worker runs the pinned restic (0.19.1) and reaches the
+schedule, apply retention, check them, browse their snapshots, restore
+from them and copy them into a second repository. The worker runs the pinned restic (0.19.1) and reaches the
 storage through rclone, with the remotes you already store in Syncr.
 
 Design records: [repositories](adr/0011-restic-repositories.md),
@@ -11,7 +11,8 @@ Design records: [repositories](adr/0011-restic-repositories.md),
 [concurrency keys](adr/0013-concurrency-keys.md),
 [browser operations](adr/0019-browser-operations.md),
 [backing up a remote](adr/0020-backing-up-a-remote.md),
-[repository maintenance](adr/0025-restic-maintenance.md).
+[repository maintenance](adr/0025-restic-maintenance.md),
+[copying snapshots](adr/0026-restic-copy.md).
 
 ## Repositories
 
@@ -60,6 +61,7 @@ Under **Jobs, Run a job** (or a repository's buttons), and under
 | **Retention** | `restic forget` with a policy: keep the last N, or N hourly, daily, weekly, monthly, yearly snapshots, snapshots with certain tags, or everything within a period such as `1y6m`. With **prune**, the data no snapshot needs any more is removed too. |
 | **Prune** | Removes unneeded data without changing which snapshots exist. |
 | **Check** | Verifies the repository's structure, and reads back a share of the data (0 to 100 %). |
+| **Copy snapshots** | Copies the snapshots of the repository into another of yours (`restic copy`), skipping those the other holds a copy of already: a second copy off site ([below](#copy-snapshots-to-a-second-repository)). Options: only snapshots with certain tags, of a host or of certain paths. |
 | **Restore** | Writes a snapshot, one of its folders or selected items into a folder of the worker. Started by hand only. |
 
 The repository's page and its snapshots start four more, by hand only:
@@ -69,7 +71,7 @@ The repository's page and its snapshots start four more, by hand only:
 under **Run a job** and cannot be scheduled.
 
 **Jobs on one repository run one at a time,** oldest first, whichever
-worker they are on. A job that waits shows *Waiting for repository* and
+worker they are on; a copy counts on both of its repositories. A job that waits shows *Waiting for repository* and
 links to the job ahead of it. A job stuck on an offline worker holds up the
 ones behind it until it times out (15 minutes) or you cancel it; a job that
 hangs while running holds the repository until you cancel it.
@@ -356,8 +358,9 @@ for a worker.
 A repository's page lists its snapshots. Listing needs a worker and takes a
 moment, so Syncr keeps the last list: it is marked out of date after a
 backup, retention, prune, forget, tag, index repair or data deletion job on
-the repository ran, including one that failed or was cancelled part-way (it
-may have changed the snapshots), and **Refresh** lists again. The newest
+the repository ran, or a copy into it, including one that failed or was
+cancelled part-way (it may have changed the snapshots), and **Refresh**
+lists again. The newest
 5000 snapshots are kept.
 
 The list can be narrowed:
@@ -369,8 +372,9 @@ The list can be narrowed:
   snapshot with the one before it in the same group ([below](#compare-two-snapshots)).
 - **Search** finds files in every snapshot ([below](#search-and-file-versions)).
 - **Select** snapshots (the boxes in front of them) to edit their tags or
-  forget them; each row's menu does the same for one
-  ([below](#forget-or-tag-a-snapshot)).
+  forget them ([below](#forget-or-tag-a-snapshot)), or to copy them into
+  another repository ([copies](#copy-snapshots-to-a-second-repository));
+  each row's menu does the same for one.
 
 ### Browsing a snapshot
 
@@ -754,8 +758,8 @@ the size of the latest backup.
   disk is measured by that worker.
 - It is never measured on its own. It is marked **out of date** after a
   job on the repository that may have changed it (a backup, retention,
-  prune, forget, tag, index repair or data deletion, however it ended; not
-  an unlock): measure again.
+  prune, forget, tag, index repair, data deletion or a copy into it,
+  however it ended; not an unlock, nor a copy from it): measure again.
 - Measuring reads the repository's whole index and the folder tree of
   every snapshot, through the worker's cache. Like
   [folder sizes](browsing.md#folder-sizes), it is bounded by
@@ -773,6 +777,195 @@ close. To see the space on the backend, open the repository's folder in
 the remote's [file browser](browsing.md) and **Calculate sizes**. The
 dashboard's repository growth is something else again: what backups wrote.
 
+## Copy snapshots to a second repository
+
+Backups kept on one storage are lost with it: a disk that fails, a NAS that
+burns, an account that is closed. The 3-2-1 rule asks for three copies of
+your data, on two kinds of storage, one of them off site. A **Copy
+snapshots** job puts the snapshots of one of your repositories into
+another (`restic copy`), for example from the NAS's repository into one on
+B2. Each run copies the snapshots the destination has no copy of yet, so a
+schedule keeps the second repository up to date, and either one can be
+restored from.
+
+### Set up a copy
+
+1. **The destination is a repository of its own,** with its own password,
+   on other storage: add it under **Repositories, Add repository** like any
+   other ([above](#repositories)). One you have already works too, and may
+   hold backups of its own beside the copies.
+2. **Copy chunker parameters from** (when you create a new one) gives it
+   the chunker parameters of another repository (`restic init
+   --copy-chunker-params`): choose the source. It matters only when the
+   destination also receives backups of its own: their data then
+   deduplicates with the copied data, which it otherwise stores a second
+   time. Copies from one source deduplicate with each other either way.
+   It cannot be changed later.
+3. **The copy:** **Jobs, Run a job, Copy snapshots**, with the repository
+   to copy **From** and the one to copy **To**. On a repository's page,
+   **Copy, Copy snapshots to…** fills that repository in as the source, and
+   **Copy snapshots from…** as the destination. To repeat it, make it a
+   schedule (**Schedules, New schedule**, or **Copy snapshots** under a
+   repository's schedules), after the source's backups
+   ([below](#the-first-copy)).
+
+![The job form of a copy: the kind Copy snapshots, the worker nas-01, and the copy from NAS documents to Offsite B2](screenshots/copy/01-copy-editor.png)
+
+Both repositories' pages list the copy's jobs and schedules, as *Copy to
+Offsite B2* on the source and *Copy from NAS documents* on the
+destination, and the schedule list shows *NAS documents → Offsite B2*. The
+two must be different restic repositories: one repository connected twice
+(through two remotes) cannot be copied into itself.
+
+### Which worker copies
+
+The two repositories have keys of their own, so restic cannot copy their
+files as they are: the worker **downloads what it copies from the source
+and uploads it to the destination**, decrypting it and encrypting it again
+on the way. Everything a copy moves goes through the worker:
+
+- **Choose a worker near the source,** for example the NAS's own worker
+  for a copy from the NAS to B2: it reads the NAS over the local network,
+  and only the upload goes out. **Copy to…** on chosen snapshots proposes
+  the worker whose host name is the snapshots' host.
+- **A copy from cloud storage is a download** from it, which most
+  providers bill as egress: the first copy downloads the whole repository.
+- **Only what the destination lacks is copied:** restic skips the data the
+  destination holds already, so later copies move what the new snapshots
+  added.
+- A repository on a worker's disk is reached by that worker only, so a
+  copy from or into it runs there.
+- It needs a current worker: the form shows an older one as outdated, and
+  a job sent to it is refused.
+
+### The first copy
+
+**A copy holds both of its repositories until it ends.** restic itself
+would let a backup into the source run beside it (a copy locks neither
+repository exclusively), but Syncr runs one job at a time on each
+repository, and a copy counts on both: every other job on the source or
+the destination waits for it, backups included.
+
+**The first copy moves everything.** It can take hours, or days for a
+large repository on a slow line, and the source's backups wait for it
+meanwhile and run late. Start it by hand when that does not matter, before
+you schedule the copy. Later copies move only what is new and are short.
+
+**Schedule the copy after the source's backups,** for example an hour
+after them. A copy that is due while a backup into the source still runs
+waits for it, then copies what it saved. A schedule cannot start when
+another one's job ends.
+
+While it runs, a copy shows its elapsed time only: restic reports its
+progress per snapshot (the pack files of each), with no total over the
+snapshots it copies.
+
+### Which snapshots are copied
+
+Without filters, every snapshot of the source. **Which snapshots** narrows
+it, as a retention job's options do:
+
+- **Only snapshots tagged**: the snapshots with any of these tags.
+- **Only snapshots of host**.
+- **Only snapshots of the paths**: the snapshots that include every one
+  of these paths, as the snapshot list shows them.
+
+restic applies the same filters to the destination when it looks for the
+copies made before. A copy keeps its snapshot's tags, host and paths, so
+it finds them.
+
+To copy chosen snapshots once, select them in the source's snapshot list
+and choose **Copy to…** (also in a row's menu): the form copies exactly
+those, at most 100, without filters. A schedule cannot name snapshots. A
+chosen snapshot that is gone when the job runs is skipped with a warning;
+when none of them is left, the job fails with `not_found`.
+
+**restic skips a snapshot that the destination holds a copy of:** a
+snapshot copied from it (a copy records the original's ID) with the same
+time, files, host, user, paths, excludes and tags. So:
+
+- **A snapshot whose tags changed after it was copied** (**Edit tags…**,
+  in either repository) is copied again, as one more snapshot of the
+  destination.
+- **A copy that the destination's retention forgot is copied again**
+  ([below](#retention-on-both-sides)).
+- The copies keep their snapshots' time, host, paths and tags, under IDs
+  of their own. A copy of a [snapshot of a remote](#snapshots-of-a-remote)
+  keeps its `syncr-remote:` tag, so the destination shows it as **From
+  *remote*** too, and its retention can pick it by that tag.
+
+### Retention on both sides
+
+A copy forgets nothing: give each repository a **Retention** job of its
+own. The copies keep their host and paths, so a policy groups them as it
+does in the source.
+
+**Keep at least as much in the destination as in the source.** A snapshot
+that the destination's retention forgets is still in the source, so the
+next copy copies it again, and the retention after it forgets it again:
+every round downloads and uploads it once more. Give the destination the
+source's policy or a longer one (an off-site copy often keeps more monthly
+and yearly snapshots), or copy only what it keeps, with a tag the source's
+snapshots carry for that.
+
+A prune of one repository does not touch the other: each frees its space
+with a prune of its own.
+
+### What a copy shows
+
+The job's page has a **Copy result**: how many snapshots were copied, how
+many were skipped (the destination held a copy already), and each copy as
+its snapshot in the source and its new ID in the destination, both opening
+in the snapshot browser. Notifications carry the two counts.
+
+![The result of a copy: 11 snapshots copied and none skipped, each snapshot of NAS documents with the ID of its copy in Offsite B2](screenshots/copy/03-copy-result.png)
+
+- **A copy that fails after it saved snapshots keeps them.** restic saves
+  a snapshot in the destination once its data is there, so they are
+  complete, and the job's page lists them. The next run copies the rest.
+- **The destination's snapshot list and size are out of date** after a
+  copy, however it ended (**Refresh**, **Measure**); the source's are not.
+- **A copy is not a backup:** the destination's page never shows a copy
+  as its last backup, and the dashboard's repository growth (what backups
+  wrote) leaves copies out.
+
+### Locks during a copy
+
+restic locks the source, then the destination, neither exclusively. So a
+copy fails with *Repository locked* (`repository_locked`) only when
+another restic has one of them to itself, such as a prune or a check:
+Syncr's own jobs on either repository wait for their turn, so that is
+restic outside Syncr or a run on a worker that was lost. The worker finds
+which of the two holds the lock and names it first:
+
+```text
+restic copy: repository is locked by another operation (exit code 11): source repository: exclusive lock held by PID 48290 on ada-laptop (user ada), created 2026-11-28 06:41:51 (1m4s ago), storage ID 9d3e7a10; it is not stale, so the worker left it in place
+```
+
+*source or destination repository* means that it could not tell (the
+lock was gone when it looked, or its locks could not be listed). Stale
+locks are removed as for any job ([locks](#locks)), in the repository that
+holds the lock only, or in both when the worker could not tell. Either
+way the worker reads every lock of each repository it would unlock first,
+and leaves them all in place when another user made one on its machine
+less than 30 minutes ago. The failed job's page offers **Remove stale
+locks from *repository*…** for that one (for each of the two when the
+worker could not tell).
+
+When a password does not open its repository, restic does not say which
+of the two it was, so the message names both: update the stored password
+of the repository whose password was changed.
+
+### Deleting a repository that is copied
+
+- **Also delete the backup data**, of either repository, pauses the
+  copy schedules from it and into it and refuses new copies; the deletion
+  waits for the copies already queued. The copies in the destination are
+  snapshots of their own: deleting the source's data does not touch them,
+  and they restore with the destination's password.
+- **Forget only**, of either: its copy schedules pause themselves at their
+  next run, and a copy queued before fails with `repository_unavailable`.
+
 ## Deleting a repository
 
 **Delete** on a repository offers two things.
@@ -787,8 +980,9 @@ that the repository is gone, until you delete or change it.
 backend. It cannot be undone. You must tick the option and type the
 repository's name. Then:
 
-1. The repository is marked *Deleting data*. Its schedules are paused, and
-   new jobs, schedule changes and refreshes on it are refused.
+1. The repository is marked *Deleting data*. Its schedules are paused
+   (copies from it and into it too), and new jobs, schedule changes and
+   refreshes on it are refused.
 2. A **Delete data** job is queued on a worker. It waits for the jobs
    already queued or running on the repository.
 3. The job opens the repository with its password and checks that it is
@@ -855,6 +1049,15 @@ Things to know about backends:
 - A tag gives a snapshot a new ID, and nothing in Syncr follows it: jobs
   queued with the old ID and open pages lose the snapshot
   ([snapshot tags](#snapshot-tags)).
+- **A copy shows no progress**, only its elapsed time, and holds both of
+  its repositories while it runs: a first copy of a large repository
+  delays the source's backups ([the first copy](#the-first-copy)).
+- A schedule cannot start when another one's job ends (a copy after the
+  backup it copies): schedule the copy later, and the repository's queue
+  keeps them in order.
+- Syncr does not compare the retention of a copy's two repositories: a
+  destination that keeps less gets the snapshots it forgot again with
+  every copy ([retention on both sides](#retention-on-both-sides)).
 - A backup of a remote cannot be restored straight back to the remote, and
   schedules of one cannot target a label. On Windows a mirror keeps
   rclone's encoding of names Windows cannot hold (fullwidth look-alikes of

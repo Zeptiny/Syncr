@@ -31,12 +31,19 @@ const (
 	kindRepairIndex     = "restic_repair_index"
 	kindForgetSnapshots = "restic_forget_snapshots"
 	kindTag             = "restic_tag"
+	kindCopy            = "restic_copy"
 	maxSnapshotIDs      = 100
 )
 
 // command is a validated restic invocation derived from a JobSpec operation.
 type command struct {
 	repo *syncrv1.ResticRepository
+	// fromRepo, if set, is the second repository of the command, passed as
+	// --from-repo (after the verb) with its password in
+	// RESTIC_FROM_PASSWORD: a copy's source, or the repository an init
+	// copies the chunker parameters of. No other command gets that
+	// variable.
+	fromRepo *syncrv1.ResticRepository
 	// verb is the restic subcommand.
 	verb string
 	// args are the subcommand's flags and positional arguments. Every flag is
@@ -609,7 +616,7 @@ func planForgetSnapshots(_ *engine, spec *syncrv1.JobSpec) (command, error) {
 		return command{}, noOperation(kindForgetSnapshots)
 	}
 	ids := op.GetSnapshotIds()
-	if err := checkSnapshotIDList(ids); err != nil {
+	if err := checkSnapshotIDList(ids, true); err != nil {
 		return command{}, err
 	}
 	var args []string
@@ -630,7 +637,7 @@ func planTag(_ *engine, spec *syncrv1.JobSpec) (command, error) {
 		return command{}, noOperation(kindTag)
 	}
 	ids := op.GetSnapshotIds()
-	if err := checkSnapshotIDList(ids); err != nil {
+	if err := checkSnapshotIDList(ids, true); err != nil {
 		return command{}, err
 	}
 	addTags, removeTags := op.GetAddTags(), op.GetRemoveTags()
@@ -668,10 +675,66 @@ func planTag(_ *engine, spec *syncrv1.JobSpec) (command, error) {
 	return command{repo: op.GetRepository(), verb: "tag", args: args}, nil
 }
 
-// checkSnapshotIDList checks the snapshot_ids of forget_snapshots and tag:
-// 1 to maxSnapshotIDs distinct full (64-character) snapshot IDs.
-func checkSnapshotIDList(ids []string) error {
-	if len(ids) == 0 {
+// planCopy builds restic copy: the destination as --repo, the source as
+// --from-repo, and the filters or the snapshot IDs, never both (restic
+// copies named snapshots whatever the filters say, but looks for their
+// copies only among the destination's snapshots the filters select).
+// --verbose makes restic print the snapshots it skips (it prints those it
+// saves anyway), which the session reads as text: restic copy has no JSON
+// output.
+func planCopy(_ *engine, spec *syncrv1.JobSpec) (command, error) {
+	op := spec.GetResticCopy()
+	if op == nil {
+		return command{}, noOperation(kindCopy)
+	}
+	if op.GetFromRepository() == nil {
+		return command{}, invalid("copy needs a source repository")
+	}
+	ids := op.GetSnapshotIds()
+	if err := checkSnapshotIDList(ids, false); err != nil {
+		return command{}, err
+	}
+	if len(ids) > 0 && (len(op.GetTags()) > 0 || op.GetHost() != "" || len(op.GetPaths()) > 0) {
+		return command{}, invalid("copy names snapshots and filters: the filters must be empty")
+	}
+	args, err := tagFlags("--tag=", op.GetTags())
+	if err != nil {
+		return command{}, err
+	}
+	if h := op.GetHost(); h != "" {
+		if err := checkText("host", h); err != nil {
+			return command{}, err
+		}
+		args = append(args, "--host="+h)
+	}
+	if len(op.GetPaths()) > maxSnapshotPaths {
+		return command{}, invalid("copy names at most %d paths", maxSnapshotPaths)
+	}
+	for _, p := range op.GetPaths() {
+		if err := checkText("path", p); err != nil {
+			return command{}, err
+		}
+		args = append(args, "--path="+p)
+	}
+	if len(ids) > 0 {
+		args = append(args, "--")
+		args = append(args, ids...)
+	}
+	return command{
+		repo: op.GetRepository(), fromRepo: op.GetFromRepository(),
+		verb: "copy", global: []string{"--verbose"}, args: args,
+	}, nil
+}
+
+// maxSnapshotPaths bounds a copy's --path filter (the controller allows as
+// many as a backup has paths).
+const maxSnapshotPaths = 100
+
+// checkSnapshotIDList checks the snapshot_ids of forget_snapshots, tag
+// (required: at least one) and copy: at most maxSnapshotIDs distinct full
+// (64-character) snapshot IDs.
+func checkSnapshotIDList(ids []string, required bool) error {
+	if required && len(ids) == 0 {
 		return invalid("needs at least one snapshot_id")
 	}
 	if len(ids) > maxSnapshotIDs {
@@ -753,15 +816,21 @@ func (e *engine) resolve(what, path string) (string, error) {
 // repository returns the value of --repo for loc and whether it is served
 // by rclone.
 func (e *engine) repository(remotes []*syncrv1.RemoteDefinition, repo *syncrv1.ResticRepository) (value string, viaRclone bool, err error) {
+	return e.repositoryAs("repository", remotes, repo)
+}
+
+// repositoryAs is repository for the repository what names in errors
+// ("source repository" for --from-repo).
+func (e *engine) repositoryAs(what string, remotes []*syncrv1.RemoteDefinition, repo *syncrv1.ResticRepository) (value string, viaRclone bool, err error) {
 	if repo == nil || repo.GetLocation() == nil {
-		return "", false, invalid("repository location is missing")
+		return "", false, invalid("%s location is missing", what)
 	}
 	if repo.GetPassword() == "" {
-		return "", false, invalid("repository password is missing")
+		return "", false, invalid("%s password is missing", what)
 	}
 	loc := repo.GetLocation()
 	if loc.GetRemote() == "" {
-		path, err := e.resolve("repository path", loc.GetPath())
+		path, err := e.resolve(what+" path", loc.GetPath())
 		if err != nil {
 			return "", false, err
 		}
@@ -772,9 +841,9 @@ func (e *engine) repository(remotes []*syncrv1.RemoteDefinition, repo *syncrv1.R
 		return "", false, invalid("invalid remote alias %q", alias)
 	}
 	if !hasRemote(remotes, alias) {
-		return "", false, invalid("repository remote %q is not defined in the job", alias)
+		return "", false, invalid("%s remote %q is not defined in the job", what, alias)
 	}
-	if err := checkRemotePath(loc.GetPath()); err != nil {
+	if err := checkRemotePath(what, loc.GetPath()); err != nil {
 		return "", false, err
 	}
 	return "rclone:" + alias + ":" + loc.GetPath(), true, nil
@@ -790,10 +859,10 @@ func hasRemote(remotes []*syncrv1.RemoteDefinition, alias string) bool {
 }
 
 // checkRemotePath rejects paths that cannot be part of a repository string.
-func checkRemotePath(path string) error {
+func checkRemotePath(what, path string) error {
 	for _, r := range path {
 		if unicode.IsControl(r) {
-			return invalid("repository path contains a control character")
+			return invalid("%s path contains a control character", what)
 		}
 	}
 	return nil

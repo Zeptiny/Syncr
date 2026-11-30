@@ -495,6 +495,8 @@ func (s *Service) startSpec(ctx context.Context, j jobs.Job, info workers.Info) 
 		return nil, s.failUnbuildable(ctx, j, jobs.CodeInvalidSpec, s.wrongOSMessage(ctx, j, wrongOS), err)
 	case errors.As(err, &missingHooks):
 		return nil, s.failUnbuildable(ctx, j, jobs.CodeInvalidSpec, missingHooks.Message(s.workerName(ctx, j)), err)
+	case errors.Is(err, errSourceRepositoryUnavailable):
+		return nil, s.failUnbuildable(ctx, j, jobs.CodeRepositoryUnavailable, "the repository the job copies from was deleted or is not available to its owner", err)
 	case errors.Is(err, errRepositoryUnavailable):
 		return nil, s.failUnbuildable(ctx, j, jobs.CodeRepositoryUnavailable, "the repository was deleted or is not available to its owner", err)
 	case errors.Is(err, ErrWorkerOutdated):

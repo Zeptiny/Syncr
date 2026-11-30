@@ -5,6 +5,7 @@ import type { Schedule } from "@/gen/syncr/v1/schedules_pb";
 import { kindLabel } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
+import { copyOf } from "../jobs/copy-definition";
 import { jobRoute, resticSummary, type EndpointLabel } from "../jobs/model";
 import { asJob, kindOf } from "./model";
 
@@ -36,8 +37,8 @@ function EndpointShort({ e }: { e: EndpointLabel }) {
 /**
  * ScheduleWhat says in one line what a schedule runs: its kind's icon, then
  * the transfer's or two-way sync's two locations (remotes by name, worker
- * folders by path; the full locations are in the tooltip), or the restic
- * job's summary.
+ * folders by path; the full locations are in the tooltip), a copy's two
+ * repositories, or the restic job's summary.
  */
 export function ScheduleWhat({ schedule, className }: { schedule: Schedule; className?: string }) {
   const kind = kindOf(schedule);
@@ -45,7 +46,13 @@ export function ScheduleWhat({ schedule, className }: { schedule: Schedule; clas
   const route = jobRoute(asJob(schedule));
   const restic = route
     ? undefined
-    : resticSummary(schedule.definition, schedule.repository, schedule.remotes);
+    : resticSummary(
+        schedule.definition,
+        schedule.repository,
+        schedule.remotes,
+        schedule.sourceRepository,
+      );
+  const copy = copyOf(schedule.definition);
   const Arrow = route?.twoWay ? ArrowLeftRight : ArrowRight;
   return (
     <div
@@ -60,6 +67,14 @@ export function ScheduleWhat({ schedule, className }: { schedule: Schedule; clas
           <EndpointShort e={route.a} />
           <Arrow className="size-3 shrink-0" aria-label={route.twoWay ? "and" : "to"} />
           <EndpointShort e={route.b} />
+        </span>
+      ) : copy ? (
+        <span className="flex min-w-0 items-center gap-1.5" title={restic?.title}>
+          <span className="min-w-0 truncate">
+            {schedule.sourceRepository?.name || "A repository"}
+          </span>
+          <ArrowRight className="size-3 shrink-0" aria-label="to" />
+          <span className="min-w-0 truncate">{schedule.repository?.name || "a repository"}</span>
         </span>
       ) : (
         <span className="truncate" title={restic?.title}>

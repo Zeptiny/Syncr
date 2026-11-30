@@ -21,6 +21,7 @@ import { BackendService, RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { ContactService } from "@/gen/syncr/v1/notify_pb";
 import { ScheduleSchema, ScheduleService } from "@/gen/syncr/v1/schedules_pb";
 import { csrfHeader } from "@/lib/transport";
+import * as copyMock from "@/mock/copy";
 import * as hooksMock from "@/mock/hooks";
 import * as m5 from "@/mock/m5";
 import * as maintenanceMock from "@/mock/maintenance";
@@ -75,6 +76,13 @@ export interface M5Options {
    * sizes, and the maintenance history of NAS documents.
    */
   maintenance?: boolean;
+  /**
+   * copy adds the copies of snapshots (mock/copy.ts): workers that run
+   * them, the repository "Offsite B2" with its copies of NAS documents,
+   * the copy jobs and the daily copy schedule. After maintenance, when
+   * both are on.
+   */
+  copy?: boolean;
 }
 
 /**
@@ -106,6 +114,15 @@ export function m5Api(now: number, user: "admin" | "alice" = "admin", opts: M5Op
     const docs = data.repositories.find((r) => r.repo.id === m5.ids.nasDocs)!;
     jobs.push(...maintenanceMock.history(now, docs));
     maintenanceMock.applyStats(data.repositories, now);
+  }
+  if (opts.copy) {
+    copyMock.applyWorkers(workers);
+    const docs = data.repositories.find((r) => r.repo.id === m5.ids.nasDocs)!;
+    const offsite = copyMock.repository(now, docs);
+    data.repositories.push(offsite);
+    const h = copyMock.history(now, docs, offsite);
+    jobs.push(...h.jobs);
+    schedules.push(h.schedule);
   }
   const remotes = fx.remotes(now);
   const me = fx.users(now).find((u) => u.username === user)!;
@@ -164,7 +181,10 @@ export function m5Api(now: number, user: "admin" | "alice" = "admin", opts: M5Op
       router.service(ScheduleService, {
         listSchedules: (req) => ({
           schedules: schedules.filter(
-            (s) => !req.repositoryId || s.repository?.id === req.repositoryId,
+            (s) =>
+              !req.repositoryId ||
+              s.repository?.id === req.repositoryId ||
+              s.sourceRepository?.id === req.repositoryId,
           ),
         }),
         getSchedule: (req) => ({ schedule: schedules.find((s) => s.id === req.scheduleId) }),
@@ -193,7 +213,12 @@ export function m5Api(now: number, user: "admin" | "alice" = "admin", opts: M5Op
       router.service(JobService, {
         listJobs: (req) => ({
           jobs: jobs
-            .filter((j) => !req.repositoryId || j.repository?.id === req.repositoryId)
+            .filter(
+              (j) =>
+                !req.repositoryId ||
+                j.repository?.id === req.repositoryId ||
+                j.sourceRepository?.id === req.repositoryId,
+            )
             .filter((j) => !req.statuses.length || req.statuses.includes(j.status))
             .slice(0, req.pageSize || 50),
         }),
@@ -219,6 +244,7 @@ export function m5Api(now: number, user: "admin" | "alice" = "admin", opts: M5Op
             kind: d?.kind ?? "rclone_transfer",
             title: d?.title ?? "",
             repository: d?.repository,
+            sourceRepository: d?.sourceRepository,
             remotes: d?.remotes ?? [],
             status: JobStatus.QUEUED,
             ownerId: me.id,

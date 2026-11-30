@@ -178,7 +178,7 @@ func (s *Store) withStatsLocked(row resticRow) restic.Repo {
 		}
 	}
 	for _, sc := range s.schedules {
-		if sc.RepositoryID == r.ID {
+		if sc.RepositoryID == r.ID || sc.SourceRepositoryID == r.ID {
 			st.ScheduleCount++
 		}
 	}
@@ -186,7 +186,9 @@ func (s *Store) withStatsLocked(row resticRow) restic.Repo {
 	return r
 }
 
-// changeMarkLocked returns the current ChangeMark of repository id.
+// changeMarkLocked returns the current ChangeMark of repository id. Only
+// the jobs on it count, not the copies from it (SourceRepositoryID): a copy
+// changes no snapshot of its source.
 func (s *Store) changeMarkLocked(id domain.ResticRepoID) restic.ChangeMark {
 	var m restic.ChangeMark
 	for _, j := range s.jobs {
@@ -351,7 +353,7 @@ func (s *Store) MarkDeleting(_ context.Context, id domain.ResticRepoID, jobID do
 	r.Version++
 	s.repos[id] = row
 	for sid, sc := range s.schedules {
-		if sc.RepositoryID != id {
+		if sc.RepositoryID != id && sc.SourceRepositoryID != id {
 			continue
 		}
 		if sc.Enabled {

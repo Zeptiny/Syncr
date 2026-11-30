@@ -37,6 +37,11 @@ type Job struct {
 	// Refs.RepositoryID); zero for other kinds. It never changes; the
 	// repository may have been deleted since (soft delete).
 	RepositoryID domain.ResticRepoID
+	// SourceRepositoryID is the restic repository the job reads snapshots
+	// from (jobkind Refs.SourceRepositoryID: a copy's source; RepositoryID
+	// is its destination); zero for other kinds. It never changes, like
+	// RepositoryID.
+	SourceRepositoryID domain.ResticRepoID
 	// ConcurrencyKeys are set at creation (jobkind Refs.ConcurrencyKeys),
 	// sorted and without duplicates, and never change. A queued job is
 	// started only when no older unfinished job (by CreatedAt, then ID)
@@ -262,6 +267,13 @@ type CreateParams struct {
 	// (jobkind.Refs); zero for none. It must be a live repository of the
 	// actor (RepositoryChecker); its remote is added to RemoteIDs.
 	RepositoryID domain.ResticRepoID
+	// SourceRepositoryID is the repository the definition reads from
+	// (jobkind.Refs: a copy's source); zero for none. It is checked like
+	// RepositoryID, but is never usable while its data is being deleted
+	// (only a deletion job may use a deleting repository, and only as its
+	// RepositoryID); its remote is added to RemoteIDs and its name to the
+	// search text too.
+	SourceRepositoryID domain.ResticRepoID
 	// ConcurrencyKeys are the definition's concurrency keys
 	// (jobkind.Refs): at most MaxConcurrencyKeys, each a
 	// ValidConcurrencyKey. The service sorts and deduplicates them.
@@ -285,7 +297,8 @@ type ListFilter struct {
 	RemoteID domain.RemoteID
 	// ScheduleID keeps only jobs launched by this schedule.
 	ScheduleID domain.ScheduleID
-	// RepositoryID keeps only jobs on this restic repository.
+	// RepositoryID keeps only jobs on this restic repository: those whose
+	// RepositoryID or SourceRepositoryID it is (a copy from it too).
 	RepositoryID domain.ResticRepoID
 	// Kinds keeps only jobs of one of these kinds.
 	Kinds []string

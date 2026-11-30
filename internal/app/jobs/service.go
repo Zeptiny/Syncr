@@ -152,10 +152,11 @@ var ErrRepositoryDeleting = fmt.Errorf("the repository's data is being deleted: 
 
 // Create queues a job of the actor on a worker. The definition's remotes
 // must be live remotes of the actor (ErrUnknownRemote otherwise) and its
-// repository a live repository of the actor (ErrUnknownRepository
-// otherwise; ErrRepositoryDeleting while its data is being deleted, unless
-// p.ID is the deletion's reserved job ID); the repository's remote joins
-// RemoteIDs and its name the search text. The worker must exist and not be
+// repositories live repositories of the actor (ErrUnknownRepository
+// otherwise; ErrRepositoryDeleting while the data of one is being deleted,
+// unless p.ID is the deletion's reserved job ID and the repository its
+// RepositoryID); each repository's remote joins RemoteIDs and its name the
+// search text. The worker must exist and not be
 // removed (ErrUnknownWorker otherwise). The concurrency keys are validated
 // (domain.ErrInvalidArgument), sorted and deduplicated. A preset p.ID is
 // used as the job's ID (ErrAlreadyExists if it is taken); p.ScheduleID
@@ -182,15 +183,27 @@ func (s *Service) Create(ctx context.Context, actor domain.Actor, p CreateParams
 			return Job{}, fmt.Errorf("create job: %w: remote id", domain.ErrInvalidID)
 		}
 	}
-	terms := p.SearchTerms
-	remoteIDs := p.RemoteIDs
-	if !p.RepositoryID.IsZero() {
-		name, remoteID, err := s.usableRepository(ctx, actor.UserID, p.RepositoryID, p.ID)
-		if err != nil {
-			return Job{}, fmt.Errorf("create job: %w", err)
+	terms := slices.Clone(p.SearchTerms)
+	remoteIDs := slices.Clone(p.RemoteIDs)
+	for _, r := range []struct {
+		what  string
+		id    domain.ResticRepoID
+		jobID domain.JobID
+	}{
+		{"repository", p.RepositoryID, p.ID},
+		// A deletion job deletes only its RepositoryID: the source of a
+		// job is never usable while it is deleting.
+		{"source repository", p.SourceRepositoryID, domain.JobID{}},
+	} {
+		if r.id.IsZero() {
+			continue
 		}
-		remoteIDs = append(slices.Clone(remoteIDs), remoteID)
-		terms = append(slices.Clone(terms), name)
+		name, remoteID, err := s.usableRepository(ctx, actor.UserID, r.id, r.jobID)
+		if err != nil {
+			return Job{}, fmt.Errorf("create job: %s: %w", r.what, err)
+		}
+		remoteIDs = append(remoteIDs, remoteID)
+		terms = append(terms, name)
 	}
 	remoteIDs = sortedIDs(remoteIDs)
 	var names map[domain.RemoteID]string
@@ -213,7 +226,7 @@ func (s *Service) Create(ctx context.Context, actor domain.Actor, p CreateParams
 	j := Job{
 		ID: id, WorkerID: p.WorkerID, OwnerID: actor.UserID, ScheduleID: p.ScheduleID, Kind: p.Kind, Status: domain.JobQueued,
 		Definition: slices.Clone(p.Definition), RemoteIDs: remoteIDs, SearchText: searchText(p.Kind, terms, remoteIDs, names),
-		RepositoryID: p.RepositoryID, ConcurrencyKeys: keys,
+		RepositoryID: p.RepositoryID, SourceRepositoryID: p.SourceRepositoryID, ConcurrencyKeys: keys,
 		CreatedAt: now, QueuedAt: now, ExitCode: -1, Version: 1,
 	}
 	if err := s.repo.CreateJob(ctx, j); err != nil {

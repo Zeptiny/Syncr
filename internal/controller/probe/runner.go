@@ -142,13 +142,22 @@ func (r *Runner) Verify(ctx context.Context, owner domain.UserID, t restic.Targe
 	if err := r.allow(owner); err != nil {
 		return restic.VerifyResult{}, fmt.Errorf("%s: %w", what, err)
 	}
-	rs, err := r.repository(ctx, owner, t)
+	var (
+		rs   resolvedRepository
+		from *syncrv1.ResticRepository
+		err  error
+	)
+	if init && t.From != nil {
+		rs, from, err = r.repositoryFrom(ctx, owner, t, *t.From)
+	} else {
+		rs, err = r.repository(ctx, owner, t)
+	}
 	if err != nil {
 		return restic.VerifyResult{}, fmt.Errorf("%s: %w", what, err)
 	}
 	spec := &syncrv1.ProbeSpec{Remotes: rs.defs, Op: &syncrv1.ProbeSpec_ResticConfig{ResticConfig: &syncrv1.ProbeResticConfig{Repository: rs.repo}}}
 	if init {
-		spec.Op = &syncrv1.ProbeSpec_ResticInit{ResticInit: &syncrv1.ProbeResticInit{Repository: rs.repo}}
+		spec.Op = &syncrv1.ProbeSpec_ResticInit{ResticInit: &syncrv1.ProbeResticInit{Repository: rs.repo, FromRepository: from}}
 	}
 	w, res, err := r.onRepository(ctx, owner, t, rs, op, spec, r.cfg.ResticTimeout)
 	if err != nil {
@@ -218,6 +227,10 @@ type resolvedRepository struct {
 	repo    *syncrv1.ResticRepository
 	local   bool
 	secrets []string
+	// features are the link features the probe needs beyond those of its
+	// remotes (an init that copies another repository's chunker
+	// parameters needs link.FeatureResticCopy).
+	features []string
 }
 
 // repository resolves t's remote for owner and locates the repository on
@@ -242,13 +255,45 @@ func (r *Runner) repository(ctx context.Context, owner domain.UserID, t restic.T
 	}, nil
 }
 
+// repositoryFrom is repository for an init that copies the chunker
+// parameters of from (Target.From): both repositories in one spec, on
+// remotes whose aliases do not clash, with the secrets of both. It needs a
+// worker with link.FeatureResticCopy, and one the caller chose when either
+// repository is on a worker's disk.
+func (r *Runner) repositoryFrom(ctx context.Context, owner domain.UserID, t, from restic.Target) (resolvedRepository, *syncrv1.ResticRepository, error) {
+	if t.RemoteID.IsZero() || from.RemoteID.IsZero() {
+		return resolvedRepository{}, nil, fmt.Errorf("remote %w", domain.ErrNotFound)
+	}
+	ids := []domain.RemoteID{t.RemoteID}
+	if from.RemoteID != t.RemoteID {
+		ids = append(ids, from.RemoteID)
+	}
+	rs, err := r.remotes.Resolve(ctx, owner, ids)
+	if err != nil {
+		return resolvedRepository{}, nil, fmt.Errorf("resolve the remotes: %w", err)
+	}
+	defs, repos, err := jobkind.LocateRepositories([]jobkind.Repository{
+		{ID: t.RepositoryID, RemoteID: t.RemoteID, Path: t.Path, Password: t.Password},
+		{ID: from.RepositoryID, RemoteID: from.RemoteID, Path: from.Path, Password: from.Password},
+	}, kindRemotes(rs))
+	if err != nil {
+		return resolvedRepository{}, nil, pathError(err)
+	}
+	return resolvedRepository{
+		defs: defs, repo: repos[0],
+		local:    rs[t.RemoteID].Rclone.Backend == "" || rs[from.RemoteID].Rclone.Backend == "",
+		secrets:  append(secretsOf(rs), t.Password, from.Password),
+		features: []string{link.FeatureResticCopy},
+	}, repos[1], nil
+}
+
 // onRepository picks the worker of a repository probe and runs it with
 // timeout.
 func (r *Runner) onRepository(ctx context.Context, owner domain.UserID, t restic.Target, rs resolvedRepository, op string, spec *syncrv1.ProbeSpec, timeout time.Duration) (workers.Worker, *syncrv1.ProbeResult, error) {
 	w, err := r.worker(ctx, selection{
 		owner: owner, op: op, workerID: t.WorkerID, repositoryID: t.RepositoryID,
 		explicit: cond(rs.local, "choose the worker whose disk holds this repository"),
-		features: jobkind.RemoteFeatures(rs.defs),
+		features: append(jobkind.RemoteFeatures(rs.defs), rs.features...),
 	})
 	if err != nil {
 		return workers.Worker{}, nil, err

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/domain"
@@ -16,9 +17,10 @@ const (
 	repairIndexField     = "definition.restic_repair_index"
 	forgetSnapshotsField = "definition.restic_forget_snapshots"
 	tagField             = "definition.restic_tag"
+	copyField            = "definition.restic_copy"
 
-	// maxSnapshotIDs bounds snapshot_ids on forget_snapshots and tag (a
-	// Windows worker's command line holds them).
+	// maxSnapshotIDs bounds snapshot_ids on forget_snapshots, tag and copy
+	// (a Windows worker's command line holds them).
 	maxSnapshotIDs = 100
 )
 
@@ -457,6 +459,196 @@ func (ResticTag) Summarize(_ *syncrv1.JobDefinition, out *syncrv1.JobOutput) []D
 		ds = append(ds, Detail{"New ID", shortID(cs[0].GetOldSnapshotId()) + " → " + shortID(cs[0].GetNewSnapshotId())})
 	case len(cs) > 1:
 		ds = append(ds, Detail{"New IDs", countOf(int64(len(cs)), "snapshot")})
+	}
+	return ds
+}
+
+// ---------------------------------------------------------------------------
+// Copy
+// ---------------------------------------------------------------------------
+
+// ResticCopy is the "restic_copy" kind: copy snapshots from one of the
+// owner's repositories (the source, Refs.SourceRepositoryID) into another
+// (the destination, Refs.RepositoryID), restic copy --from-repo. restic
+// skips a snapshot the destination already holds a copy of, so a schedule
+// copies only what is new; specific snapshot IDs are one-shot.
+type ResticCopy struct{}
+
+var (
+	_ Kind       = ResticCopy{}
+	_ Keyed      = ResticCopy{}
+	_ Requirer   = ResticCopy{}
+	_ OneShot    = ResticCopy{}
+	_ Labeled    = ResticCopy{}
+	_ Summarizer = ResticCopy{}
+)
+
+// Name implements Kind.
+func (ResticCopy) Name() string { return "restic_copy" }
+
+// Label implements Labeled.
+func (ResticCopy) Label() string { return "Copy snapshots" }
+
+// RequiredFeatures implements Requirer: the Milestone 5 restic specs and
+// restic copy.
+func (ResticCopy) RequiredFeatures() []string {
+	return []string{link.FeatureResticV2, link.FeatureResticCopy}
+}
+
+// OneShotFields implements OneShot: snapshot IDs name what to copy once; a
+// schedule copies what its filters select.
+func (ResticCopy) OneShotFields(def *syncrv1.JobDefinition) []domain.FieldError {
+	if len(def.GetResticCopy().GetSnapshotIds()) > 0 {
+		return []domain.FieldError{{Field: copyField + ".snapshot_ids", Message: oneShotMessage}}
+	}
+	return nil
+}
+
+// ConcurrencyKeys implements Keyed: the keys of both repositories, so that
+// a copy runs neither beside another job on the destination nor beside one
+// that changes the source (a prune, a forget, the deletion of its data).
+func (ResticCopy) ConcurrencyKeys(def *syncrv1.JobDefinition) []string {
+	op := def.GetResticCopy()
+	return append(repositoryKeys(op.GetDestinationRepositoryId()), repositoryKeys(op.GetSourceRepositoryId())...)
+}
+
+// Check implements Kind: the two repository IDs, which must differ, at most
+// 100 unique full 64-hex lowercase snapshot IDs, or the tag, host and path
+// filters. Snapshot IDs come without filters: restic copies the snapshots
+// it names whatever the filters say, but looks for the copies made before
+// only among the destination's snapshots that the filters select, so it
+// would copy some again.
+func (ResticCopy) Check(def *syncrv1.JobDefinition) (Refs, error) {
+	op := def.GetResticCopy()
+	var v domain.Validation
+	if op == nil {
+		v.Add(copyField, "is required")
+		return Refs{}, v.Err()
+	}
+	src := checkRepositoryIDField(&v, copyField+".source_repository_id", op.GetSourceRepositoryId())
+	dst := checkRepositoryIDField(&v, copyField+".destination_repository_id", op.GetDestinationRepositoryId())
+	if !src.IsZero() && src == dst {
+		v.Add(copyField+".destination_repository_id", "must be another repository than the source")
+	}
+	checkFullSnapshotIDs(&v, copyField+".snapshot_ids", op.GetSnapshotIds(), false)
+	if len(op.GetSnapshotIds()) > 0 {
+		const withIDs = "must be empty when snapshot_ids name the snapshots to copy"
+		if len(op.GetTags()) > 0 {
+			v.Add(copyField+".tags", withIDs)
+		}
+		if op.GetHost() != "" {
+			v.Add(copyField+".host", withIDs)
+		}
+		if len(op.GetPaths()) > 0 {
+			v.Add(copyField+".paths", withIDs)
+		}
+	}
+	checkTags(&v, copyField+".tags", op.GetTags())
+	checkHost(&v, copyField+".host", op.GetHost())
+	checkSnapshotPaths(&v, copyField+".paths", op.GetPaths())
+	if err := v.Err(); err != nil {
+		return Refs{}, err
+	}
+	terms := append([]string{"copy"}, op.GetSnapshotIds()...)
+	terms = append(terms, op.GetTags()...)
+	if h := op.GetHost(); h != "" {
+		terms = append(terms, h)
+	}
+	terms = append(terms, op.GetPaths()...)
+	return Refs{RepositoryID: dst, SourceRepositoryID: src, SearchTerms: terms}, nil
+}
+
+// checkSnapshotPaths checks the --path filter of a copy: the paths as the
+// snapshots list them (a Windows snapshot's are Windows paths), so they are
+// only checked for what restic cannot take.
+func checkSnapshotPaths(v *domain.Validation, field string, paths []string) {
+	if len(paths) > maxBackupPaths {
+		v.Add(field, fmt.Sprintf("must have at most %d paths", maxBackupPaths))
+		return
+	}
+	for i, p := range paths {
+		f := fmt.Sprintf("%s[%d]", field, i)
+		switch {
+		case p == "":
+			v.Add(f, "must not be empty")
+		case len(p) > maxLocalPathBytes:
+			v.Add(f, fmt.Sprintf("must be at most %d bytes", maxLocalPathBytes))
+		case !utf8.ValidString(p):
+			v.Add(f, "is not valid UTF-8")
+		case hasControl(p):
+			v.Add(f, "must not contain control characters")
+		}
+	}
+}
+
+// Build implements Kind: both repositories in one spec, the destination as
+// repository and the source as from_repository, on remotes with aliases
+// that do not clash. Two records of one restic repository (the same
+// restic ID) are refused: restic would copy a repository into itself.
+func (k ResticCopy) Build(def *syncrv1.JobDefinition, in Resolved) (*syncrv1.JobSpec, error) {
+	if _, err := k.Check(def); err != nil {
+		return nil, err
+	}
+	d := def.GetResticCopy()
+	dst, err := resolveRepository(k.Name(), d.GetDestinationRepositoryId(), in)
+	if err != nil {
+		return nil, err
+	}
+	src, err := resolveRepository(k.Name(), d.GetSourceRepositoryId(), in)
+	if err != nil {
+		return nil, err
+	}
+	if dst.ResticID != "" && dst.ResticID == src.ResticID {
+		return nil, fmt.Errorf("build %s: %w", k.Name(),
+			invalid(copyField+".destination_repository_id", "is the same restic repository as the source (it has the same repository ID)"))
+	}
+	defs, repos, err := LocateRepositories([]Repository{dst, src}, in.Remotes)
+	if err != nil {
+		return nil, fmt.Errorf("build %s: %w", k.Name(), err)
+	}
+	op := &syncrv1.ResticCopy{
+		Repository:     repos[0],
+		FromRepository: repos[1],
+		SnapshotIds:    slices.Clone(d.GetSnapshotIds()),
+		Tags:           slices.Clone(d.GetTags()),
+		Host:           d.GetHost(),
+		Paths:          slices.Clone(d.GetPaths()),
+	}
+	return &syncrv1.JobSpec{Remotes: defs, Operation: &syncrv1.JobSpec_ResticCopy{ResticCopy: op}}, nil
+}
+
+// Describe implements Kind: "Copy snapshots from NAS to Offsite", or with
+// snapshot IDs "Copy snapshot 1a2b3c4d from NAS to Offsite" and "Copy 3
+// snapshots from NAS to Offsite".
+func (ResticCopy) Describe(def *syncrv1.JobDefinition, names Names) string {
+	op := def.GetResticCopy()
+	what := "snapshots"
+	switch ids := op.GetSnapshotIds(); len(ids) {
+	case 0:
+	case 1:
+		what = "snapshot " + shortID(ids[0])
+	default:
+		what = fmt.Sprintf("%d snapshots", len(ids))
+	}
+	return "Copy " + what + " from " + repositoryName(op.GetSourceRepositoryId(), names) +
+		" to " + repositoryName(op.GetDestinationRepositoryId(), names)
+}
+
+// Summarize implements Summarizer: how many snapshots were copied and
+// skipped and, for one copied, its source and new IDs ("Snapshot:
+// 1a2b3c4d → 5e6f7a8b").
+func (ResticCopy) Summarize(_ *syncrv1.JobDefinition, out *syncrv1.JobOutput) []Detail {
+	o := out.GetResticCopy()
+	if o == nil {
+		return nil
+	}
+	copied := max(int64(o.GetCopiedCount()), int64(len(o.GetCopied())))
+	ds := []Detail{
+		{"Copied", countOf(copied, "snapshot")},
+		{"Skipped", countOf(int64(o.GetSkippedCount()), "snapshot")},
+	}
+	if cs := o.GetCopied(); copied == 1 && len(cs) == 1 {
+		ds = append(ds, Detail{"Snapshot", shortID(cs[0].GetSourceSnapshotId()) + " → " + shortID(cs[0].GetSnapshotId())})
 	}
 	return ds
 }

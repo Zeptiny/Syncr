@@ -1,0 +1,13 @@
+
+snapshot 74f964f0 of [/srv/docs] at 2026-11-29 22:28:51.284208365 -0300 -03 by syncr@nas-01
+  copy started, this may take a while...
+  copy 10 blobs with disk size 3.005 KiB in 2 packfiles
+[0:00] 100.00%  2 / 2 packs copied
+
+snapshot b4bf896d of [/srv/photos] at 2026-11-29 22:28:50.602229578 -0300 -03 by syncr@nas-01
+  copy started, this may take a while...
+  copy 10 blobs with disk size 198.320 KiB in 2 packfiles
+[0:00] 100.00%  2 / 2 packs copied
+
+snapshot c5bca504 saved, copied from source snapshot 74f964f0
+snapshot f4529bb6 saved, copied from source snapshot b4bf896d

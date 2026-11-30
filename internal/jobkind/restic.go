@@ -43,18 +43,20 @@ const unknownRepository = "Unknown repository"
 
 // ResticKinds returns the restic job kinds: restic_backup, restic_forget,
 // restic_prune, restic_check, restic_restore, restic_delete_data,
-// restic_unlock, restic_repair_index, restic_forget_snapshots and restic_tag.
-// Each refers to one of the owner's repositories (Refs.RepositoryID), holds
-// its ResticRepoKey (Keyed) and requires the worker feature
-// link.FeatureResticV2 (restic_delete_data also link.FeatureResticDelete, the
-// day-2 maintenance kinds also link.FeatureResticDay2). A backup with
-// use_fs_snapshot needs a Windows worker (OSBound). restic_restore,
-// restic_delete_data and the day-2 maintenance kinds are Unschedulable;
-// restic_delete_data is SystemOnly.
+// restic_unlock, restic_repair_index, restic_forget_snapshots, restic_tag
+// and restic_copy. Each refers to one of the owner's repositories
+// (Refs.RepositoryID; restic_copy to two, its source in
+// Refs.SourceRepositoryID), holds the ResticRepoKey of each (Keyed) and
+// requires the worker feature link.FeatureResticV2 (restic_delete_data also
+// link.FeatureResticDelete, the day-2 maintenance kinds also
+// link.FeatureResticDay2, restic_copy also link.FeatureResticCopy). A
+// backup with use_fs_snapshot needs a Windows worker (OSBound).
+// restic_restore, restic_delete_data and the day-2 maintenance kinds are
+// Unschedulable; restic_delete_data is SystemOnly.
 func ResticKinds() []Kind {
 	return []Kind{
 		ResticBackup{}, ResticForget{}, ResticPrune{}, ResticCheck{}, ResticRestore{}, ResticDeleteData{},
-		ResticUnlock{}, ResticRepairIndex{}, ResticForgetSnapshots{}, ResticTag{},
+		ResticUnlock{}, ResticRepairIndex{}, ResticForgetSnapshots{}, ResticTag{}, ResticCopy{},
 	}
 }
 
@@ -78,13 +80,19 @@ func repositoryKeys(raw string) []string {
 // checkRepositoryID parses a definition's repository_id, recording a
 // problem on field+".repository_id".
 func checkRepositoryID(v *domain.Validation, field, raw string) domain.ResticRepoID {
+	return checkRepositoryIDField(v, field+".repository_id", raw)
+}
+
+// checkRepositoryIDField parses a repository ID, recording a problem on
+// field.
+func checkRepositoryIDField(v *domain.Validation, field, raw string) domain.ResticRepoID {
 	if raw == "" {
-		v.Add(field+".repository_id", "is required")
+		v.Add(field, "is required")
 		return domain.ResticRepoID{}
 	}
 	id, err := domain.ParseResticRepoID(raw)
 	if err != nil || id.IsZero() {
-		v.Add(field+".repository_id", "is not a valid repository ID")
+		v.Add(field, "is not a valid repository ID")
 		return domain.ResticRepoID{}
 	}
 	return id

@@ -114,11 +114,20 @@ type session struct {
 	tagChanges []*syncrv1.ResticTagChange
 	tagSummary *message
 
-	// forget_snapshots and tag: the snapshot IDs restic did not find
+	// forget_snapshots, tag and copy: the snapshot IDs restic did not find
 	// (stderr Ignoring "<id>": ...), and, for tag, the snapshots whose
 	// tags it could not change, with its reason
 	ignored   []string
 	tagFailed []string
+
+	// copy output: the first maxCopiedSnapshots snapshots restic saved,
+	// how many it saved, and the source snapshots it skipped (copySaved,
+	// copySkipped), each pair of a source snapshot and its copy once
+	// (copySeen)
+	copied      []*syncrv1.ResticCopiedSnapshot
+	copiedCount int32
+	skipped     int32
+	copySeen    map[copyPair]struct{}
 
 	// A prune that stopped at a pack whose size differs from its index
 	// entry: restic's line about the pack (packSizeMismatch), and whether
@@ -171,7 +180,89 @@ func (s *session) stdout(l proc.Line) {
 			s.raw = append(append(s.raw, l.Data...), '\n')
 		}
 	}
+	if s.kind == kindCopy {
+		// restic copy writes text there, with the snapshots' paths, hosts
+		// and user names as they are: no line of it is read as a JSON
+		// message (an exit_error, say), which only standard error carries.
+		s.copyLine(l)
+		if data := bytes.TrimSpace(l.Data); len(data) > 0 {
+			s.keepTail(data)
+		}
+		return
+	}
 	s.line(l)
+}
+
+// copySaved and copySkipped match the lines in which restic 0.19.1's copy
+// (cmd_copy.go, at its default verbosity and with --verbose) says that it
+// saved a snapshot in the destination ("snapshot 9e2db05d saved, copied
+// from source snapshot b6ed2790", copySaveSnapshot) and that it skipped a
+// source snapshot the destination already holds a copy of ("skipping
+// source snapshot 6ef101a7, was already copied to snapshot b5762404",
+// collectAllSnapshots), see testdata/copy.out and copy_skipped.out. They
+// are whole lines on restic's standard output, which copy writes as text
+// even with --json. restic prints a snapshot's paths, host and user name
+// only in its description ("snapshot <id> of [<paths>] at <time> by
+// <user>@<host>", Snapshot.String), which neither matches, but as they are:
+// a line break in one (of a snapshot made outside Syncr: the paths of
+// Syncr's backups have none) starts a line that may look like these.
+// Such a line can change only the counts and pairs this copy reports, of
+// the owner's own source; it never reaches the job's status, its exit
+// message (stdout), or another job. The IDs are short (ID.Str: 8 hex
+// digits).
+var (
+	copySaved   = regexp.MustCompile(`^snapshot ([0-9a-f]{8,64}) saved, copied from source snapshot ([0-9a-f]{8,64})$`)
+	copySkipped = regexp.MustCompile(`^skipping source snapshot ([0-9a-f]{8,64}), was already copied to snapshot ([0-9a-f]{8,64})$`)
+)
+
+// maxCopiedSnapshots bounds the snapshot pairs a copy reports; it counts
+// them all (copiedCount).
+const maxCopiedSnapshots = 1000
+
+// copyPair is a source snapshot and its copy in the destination, as one
+// line of restic copy names them: the snapshot it saved, or the one it
+// found already there. Both IDs are short.
+type copyPair struct{ source, dest string }
+
+// copyLine reads one line of restic copy's standard output: a snapshot it
+// saved or skipped. Each pair of a source snapshot and its copy counts
+// once, so a line repeated exactly counts once, and two source snapshots
+// whose short IDs are the same count twice (their copies differ). A line
+// cut short (proc.Line.Truncated) is none of them.
+func (s *session) copyLine(l proc.Line) {
+	if l.Truncated {
+		return
+	}
+	line := string(bytes.TrimRight(l.Data, " \r"))
+	saved := copySaved.FindStringSubmatch(line)
+	skipped := copySkipped.FindStringSubmatch(line)
+	var pair copyPair
+	switch {
+	case saved != nil:
+		pair = copyPair{source: saved[2], dest: saved[1]}
+	case skipped != nil:
+		pair = copyPair{source: skipped[1], dest: skipped[2]}
+	default:
+		return
+	}
+	if s.copySeen == nil {
+		s.copySeen = make(map[copyPair]struct{})
+	}
+	if _, seen := s.copySeen[pair]; seen {
+		return
+	}
+	s.copySeen[pair] = struct{}{}
+	switch {
+	case saved != nil:
+		if s.copiedCount < math.MaxInt32 {
+			s.copiedCount++
+		}
+		if len(s.copied) < maxCopiedSnapshots {
+			s.copied = append(s.copied, &syncrv1.ResticCopiedSnapshot{SourceSnapshotId: pair.source, SnapshotId: pair.dest})
+		}
+	case s.skipped < math.MaxInt32:
+		s.skipped++
+	}
 }
 
 // stderr handles one line of restic's standard error, which also carries
@@ -180,7 +271,7 @@ func (s *session) stdout(l proc.Line) {
 func (s *session) stderr(l proc.Line) {
 	s.rcloneLine(l.Data)
 	data := bytes.TrimSpace(l.Data)
-	if s.kind == kindForgetSnapshots || s.kind == kindTag {
+	if s.kind == kindForgetSnapshots || s.kind == kindTag || s.kind == kindCopy {
 		if m := ignoringSnapshot.FindSubmatch(data); m != nil {
 			if id := string(m[1]); !slices.Contains(s.ignored, id) {
 				s.ignored = append(s.ignored, id)
@@ -493,8 +584,23 @@ func (s *session) output(spec *syncrv1.JobSpec) (*syncrv1.JobOutput, error) {
 		return s.forgetSnapshotsOutput(spec.GetResticForgetSnapshots())
 	case kindTag:
 		return s.tagOutput(spec.GetResticTag())
+	case kindCopy:
+		if ids := spec.GetResticCopy().GetSnapshotIds(); len(ids) > 0 && s.copiedCount == 0 && s.skipped == 0 && s.noneFound(ids) {
+			return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND,
+				"requested snapshot(s) not found in the source repository: %s", strings.Join(s.ignored, ", "))
+		}
+		return s.copyOutput(), nil
 	}
 	return nil, nil
+}
+
+// copyOutput is what a copy saved and skipped, as far as restic said.
+// Snapshots it did not find among those named are warnings (warnings);
+// none found at all is NOT_FOUND (output).
+func (s *session) copyOutput() *syncrv1.JobOutput {
+	return &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticCopy{ResticCopy: &syncrv1.ResticCopyOutput{
+		Copied: s.copied, CopiedCount: s.copiedCount, SkippedCount: s.skipped,
+	}}}
 }
 
 func (s *session) backupOutput(op *syncrv1.ResticBackup) (*syncrv1.JobOutput, error) {
@@ -671,8 +777,8 @@ func (s *session) noneFound(ids []string) bool {
 	return true
 }
 
-// warnings are the snapshots of a forget_snapshots or tag that restic did
-// not find, and those whose tags it could not change.
+// warnings are the snapshots of a forget_snapshots, tag or copy that
+// restic did not find, and those whose tags it could not change.
 func (s *session) warnings() []string {
 	if len(s.ignored)+len(s.tagFailed) == 0 {
 		return nil

@@ -50,6 +50,7 @@ const formKinds = [
   "restic_forget",
   "restic_check",
   "restic_prune",
+  "restic_copy",
 ] as const;
 
 /** FormKind is a job kind the Run job page and the schedule form offer. */

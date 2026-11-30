@@ -399,6 +399,9 @@ func jobFrom(r db.Job) (jobs.Job, error) {
 	if err := decodeID(&j.RepositoryID, r.RepositoryID); err != nil {
 		return jobs.Job{}, err
 	}
+	if err := decodeID(&j.SourceRepositoryID, r.SourceRepositoryID); err != nil {
+		return jobs.Job{}, err
+	}
 	j.ConcurrencyKeys = nilIfEmpty(r.ConcurrencyKeys)
 	runs, err := decodeHookRuns(r.HookRuns)
 	if err != nil {

@@ -109,6 +109,16 @@ const (
 	// (restic_unlock, restic_repair_index, restic_forget_snapshots,
 	// restic_tag) and the restic_stats probe.
 	FeatureResticDay2 = "restic.day2"
+	// FeatureResticCopy: the worker runs the restic_copy job kind (restic
+	// copy --from-repo, the source's password in RESTIC_FROM_PASSWORD) and
+	// reports ResticCopyOutput, and creates a repository with the chunker
+	// parameters of another (ProbeResticInit.from_repository). An older
+	// worker refuses the kind and would ignore the field, creating a
+	// repository whose data does not deduplicate with the other's, so the
+	// controller sends neither to it: a copy job fails with
+	// WORKER_OUTDATED, and such an init is probed only on a worker with
+	// this feature.
+	FeatureResticCopy = "restic.copy"
 )
 
 // Features returns every link feature this build defines, in a fixed order.
@@ -118,7 +128,7 @@ func Features() []string {
 		FeatureProbe, FeatureResticV2, FeatureResticDelete, FeatureJobTimeLimit, FeatureJobHooks,
 		FeatureRcloneBisync, FeatureResticRestoreSubfolderPaths, FeatureResticRemoteSource, FeatureRcloneCrypt,
 		FeatureRcloneSMB, FeatureRcloneFTP, FeatureRcloneAzureBlob, FeatureRcloneGCS,
-		FeatureResticDay2,
+		FeatureResticDay2, FeatureResticCopy,
 	}
 }
 

@@ -86,7 +86,8 @@ newer worker of the same name.
 
 `kind` is the job's kind: `rclone_transfer`, `rclone_bisync`,
 `restic_backup`, `restic_forget`, `restic_prune`, `restic_check`,
-`restic_restore`, `restic_delete_data`. `error_code` is the lower-case
+`restic_restore`, `restic_copy`, `restic_delete_data`, `restic_unlock`,
+`restic_repair_index`, `restic_forget_snapshots`, `restic_tag`. `error_code` is the lower-case
 code the job pages show in words, for example `execution_failed`,
 `worker_restarted`, `hook_failed`, `time_limit` or `resync_required`.
 

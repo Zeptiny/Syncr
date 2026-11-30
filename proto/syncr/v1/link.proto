@@ -509,7 +509,9 @@ message JobResult {
   // (restic_forget, restic_forget_snapshots) with prune whose prune stopped
   // in its checks before it changed anything (INDEX_REPAIR_NEEDED, or an
   // incomplete index or missing pack files): its forget had removed its
-  // snapshots, and the output lists them.
+  // snapshots, and the output lists them; and a restic_copy that failed (or
+  // was cancelled) after restic had saved snapshots in the destination: the
+  // output lists those.
   JobOutput output = 8;
 
   // Non-fatal problems of an operation that nevertheless succeeded, for
@@ -550,6 +552,7 @@ message JobOutput {
     ResticRepairIndexOutput restic_repair_index = 29;
     ResticForgetOutput restic_forget_snapshots = 30;
     ResticTagOutput restic_tag = 31;
+    ResticCopyOutput restic_copy = 32;
   }
 }
 
@@ -617,11 +620,14 @@ enum JobErrorCode {
   // lock that is not stale yet, or a lock another user made on the worker's
   // host (restic cannot check that user's process, so the worker leaves it).
   // The message names the lock's holder (PID, host, user, when it was
-  // created, storage ID). Retrying later may succeed; restic_unlock with
+  // created, storage ID) and, for restic_copy, which of its two
+  // repositories holds the lock (the source or the destination, found by
+  // the lock's storage ID). Retrying later may succeed; restic_unlock with
   // remove_all removes a lock that is not stale.
   JOB_ERROR_CODE_REPOSITORY_LOCKED = 11;
-  // The restic repository password is wrong (restic exit code 12). Retrying
-  // cannot succeed.
+  // The restic repository password is wrong (restic exit code 12); for
+  // restic_copy, that of the source or of the destination (restic does not
+  // say which). Retrying cannot succeed.
   JOB_ERROR_CODE_WRONG_PASSWORD = 12;
 
   // The job was stopped by a CancelJob command (JobResult status
@@ -898,6 +904,8 @@ message JobSpec {
     ResticForgetSnapshots restic_forget_snapshots = 30;
     // Sent only to workers whose Hello lists the "restic.day2" feature.
     ResticTag restic_tag = 31;
+    // Sent only to workers whose Hello lists the "restic.copy" feature.
+    ResticCopy restic_copy = 32;
   }
 }
 
@@ -2099,6 +2107,65 @@ message ResticTagChange {
   reserved 3 to 9;
 }
 
+// ResticCopy copies snapshots from from_repository into repository
+// (restic copy --from-repo; the source password in RESTIC_FROM_PASSWORD).
+// restic takes a non-exclusive lock in each: a read lock in the source, an
+// append lock in the destination, so an exclusive lock in either (a prune,
+// a forget, a check, an index repair, a tag) makes it fail with
+// REPOSITORY_LOCKED. It
+// skips a source snapshot that the destination already holds a copy of
+// (the same original snapshot with the same time, tree, host, user, paths,
+// excludes and tags), so copying again copies only what is new.
+message ResticCopy {
+  // The destination (written to).
+  ResticRepository repository = 1;
+
+  // The source (read from); a different restic repository.
+  ResticRepository from_repository = 2;
+
+  // Full 64-hex source snapshot IDs to copy (at most 100), never with the
+  // filters (the worker refuses both); empty copies every source snapshot
+  // that matches the filters.
+  repeated string snapshot_ids = 3;
+
+  // --tag, --host and --path filters on the snapshots (restic applies them
+  // to both repositories' snapshots when it looks for copies already made;
+  // --path selects the snapshots that include every path given).
+  repeated string tags = 4;
+  string host = 5;
+  repeated string paths = 6;
+
+  reserved 7 to 19;
+}
+
+// ResticCopyOutput is what a restic copy did, as restic reported it.
+message ResticCopyOutput {
+  // The snapshots it copied, in the order restic saved them: the first
+  // 1000 (copied_count counts them all).
+  repeated ResticCopiedSnapshot copied = 1;
+
+  // The source snapshots it skipped because the destination already holds
+  // a copy of each.
+  int32 skipped_count = 2;
+
+  // How many snapshots it copied.
+  int32 copied_count = 3;
+
+  reserved 4 to 9;
+}
+
+// ResticCopiedSnapshot is one snapshot restic copy saved. The IDs are the
+// short ones (the first 8 hex digits) restic prints.
+message ResticCopiedSnapshot {
+  // The snapshot in the source repository.
+  string source_snapshot_id = 1;
+
+  // The new snapshot in the destination repository.
+  string snapshot_id = 2;
+
+  reserved 3 to 9;
+}
+
 // ---------------------------------------------------------------------------
 // Probes (Milestone 5)
 // ---------------------------------------------------------------------------
@@ -2273,7 +2340,14 @@ message ProbeResticLs {
 message ProbeResticInit {
   ResticRepository repository = 1;
 
-  reserved 2 to 9;
+  // An existing repository whose chunker parameters the new one gets
+  // (restic init --from-repo --copy-chunker-params, its password in
+  // RESTIC_FROM_PASSWORD); unset for restic's own. A wrong password of it
+  // fails with WRONG_PASSWORD, as one of repository would. Sent only to
+  // workers whose Hello lists the "restic.copy" feature.
+  ResticRepository from_repository = 2;
+
+  reserved 3 to 9;
 }
 
 // ProbeResticConfig reads a repository's config (restic --no-lock cat

@@ -26,6 +26,15 @@ import {
   noChecksumNames,
   type NoChecksumLookup,
 } from "./checksums";
+import {
+  copyState,
+  copyWorkerProblem,
+  emptyCopy,
+  toCopy,
+  validateCopy,
+  type CopyErrorKey,
+  type CopyState,
+} from "./copy-definition";
 import { emptyHooks, hooksError, hooksState, toHooks, type HooksState } from "./hooks";
 import { remoteSourceError, type RemoteSourceErrorKey } from "./remote-source";
 import {
@@ -102,8 +111,9 @@ export interface TransferState {
  * DefinitionErrors are the definition's problems, by form section. The
  * first four belong to transfers (and compare, shared with two-way syncs); repository, paths, excludes, policy and
  * readData to the restic kinds, and tags and the RemoteSourceErrorKey ones
- * to backups (of a remote); the BisyncErrorKey ones to two-way syncs;
- * options, timeLimit and hooks to every kind.
+ * to backups (of a remote); the BisyncErrorKey ones to two-way syncs; the
+ * CopyErrorKey ones (tags and paths too) to copies; options, timeLimit and
+ * hooks to every kind.
  */
 export type DefinitionErrors = Partial<
   Record<
@@ -121,7 +131,8 @@ export type DefinitionErrors = Partial<
     | "timeLimit"
     | "hooks"
     | BisyncErrorKey
-    | RemoteSourceErrorKey,
+    | RemoteSourceErrorKey
+    | CopyErrorKey,
     string
   >
 >;
@@ -278,6 +289,31 @@ export function toTransferDefinition(
 }
 
 /**
+ * copyError names the section of a copy's violation (paths look like
+ * definition.restic_copy.snapshot_ids[2]), or undefined for another kind's.
+ */
+function copyError(field: string): CopyErrorKey | undefined {
+  const m = /(?:^|\.)restic_copy\.(\w+)/.exec(field);
+  if (!m) return undefined;
+  switch (m[1]) {
+    case "source_repository_id":
+      return "copySource";
+    case "destination_repository_id":
+      return "copyDestination";
+    case "snapshot_ids":
+      return "snapshots";
+    case "tags":
+      return "tags";
+    case "host":
+      return "host";
+    case "paths":
+      return "paths";
+    default:
+      return undefined;
+  }
+}
+
+/**
  * definitionError places one API violation on a definition section, or
  * returns false when the field is not part of the definition. Paths look
  * like definition.rclone_transfer.source.path,
@@ -309,6 +345,11 @@ export function definitionError(v: FieldViolation, errors: DefinitionErrors): bo
   const remote = remoteSourceError(v);
   if (remote !== undefined) {
     errors[remote] = v.message;
+    return true;
+  }
+  const copy = copyError(f);
+  if (copy !== undefined) {
+    errors[copy] = errors[copy] ? `${errors[copy]} ${v.message}` : v.message;
     return true;
   }
   if (f.includes(".restic_")) {
@@ -343,6 +384,7 @@ export type JobDefinitionState = (
   | { kind: "restic_forget"; retention: RetentionState }
   | { kind: "restic_check"; check: CheckState }
   | { kind: "restic_prune"; prune: PruneState }
+  | { kind: "restic_copy"; copy: CopyState }
 ) & {
   /**
    * timeLimit is JobDefinition.max_runtime as typed: the job is stopped and
@@ -392,6 +434,7 @@ export const editableKinds: EditableKind[] = [
   "restic_forget",
   "restic_check",
   "restic_prune",
+  "restic_copy",
 ];
 
 /** scheduleKinds are the kinds a schedule may run: every editable kind, never a restore. */
@@ -402,7 +445,10 @@ export function isEditableKind(kind: string | undefined): kind is EditableKind {
   return editableKinds.includes(kind as EditableKind);
 }
 
-/** emptyDefinition is a blank definition of a kind, on a repository if given. */
+/**
+ * emptyDefinition is a blank definition of a kind, on a repository if
+ * given (a copy's source).
+ */
 export function emptyDefinition(
   kind: EditableKind = "rclone_transfer",
   repositoryId = "",
@@ -419,12 +465,17 @@ export function emptyDefinition(
       return { kind, check: { ...emptyCheck(), repositoryId }, ...common };
     case "restic_prune":
       return { kind, prune: { ...emptyPrune(), repositoryId }, ...common };
+    case "restic_copy":
+      return { kind, copy: emptyCopy(repositoryId), ...common };
     default:
       return { kind: "rclone_transfer", transfer: emptyTransfer(), ...common };
   }
 }
 
-/** definitionRepositoryId is the repository a definition works on ("" for transfers). */
+/**
+ * definitionRepositoryId is the repository a definition works on ("" for
+ * transfers): a copy's source, which it reads.
+ */
 export function definitionRepositoryId(s: JobDefinitionState): string {
   switch (s.kind) {
     case "restic_backup":
@@ -435,6 +486,8 @@ export function definitionRepositoryId(s: JobDefinitionState): string {
       return s.check.repositoryId;
     case "restic_prune":
       return s.prune.repositoryId;
+    case "restic_copy":
+      return s.copy.sourceRepositoryId;
     default:
       return "";
   }
@@ -480,6 +533,8 @@ export function definitionState(def: JobDefinition | undefined): JobDefinitionSt
       return { kind: "restic_check", check: checkState(op.value), ...common };
     case "resticPrune":
       return { kind: "restic_prune", prune: pruneState(op.value), ...common };
+    case "resticCopy":
+      return { kind: "restic_copy", copy: copyState(op.value), ...common };
     default:
       return { kind: "rclone_transfer", transfer: transferState(def), ...common };
   }
@@ -487,18 +542,24 @@ export function definitionState(def: JobDefinition | undefined): JobDefinitionSt
 
 /**
  * validateDefinition checks what the browser can check before sending.
- * noChecksum, when given, tells the remotes that keep no checksums.
+ * noChecksum, when given, tells the remotes that keep no checksums;
+ * schedule, that it is a schedule's (which never sends one-shot fields).
  */
 export function validateDefinition(
   s: JobDefinitionState,
   noChecksum?: NoChecksumLookup,
+  schedule = false,
 ): DefinitionErrors {
-  const e = validateKind(s, noChecksum);
+  const e = validateKind(s, noChecksum, schedule);
   const limit = validateTimeLimit(s.timeLimit);
   return limit ? { ...e, timeLimit: limit } : e;
 }
 
-function validateKind(s: JobDefinitionState, noChecksum?: NoChecksumLookup): DefinitionErrors {
+function validateKind(
+  s: JobDefinitionState,
+  noChecksum: NoChecksumLookup | undefined,
+  schedule: boolean,
+): DefinitionErrors {
   switch (s.kind) {
     case "rclone_bisync":
       return validateBisync(s.bisync, noChecksum);
@@ -510,23 +571,34 @@ function validateKind(s: JobDefinitionState, noChecksum?: NoChecksumLookup): Def
       return validateCheck(s.check);
     case "restic_prune":
       return validatePrune(s.prune);
+    case "restic_copy":
+      return validateCopy(s.copy, schedule);
     default:
       return validateTransfer(s.transfer, noChecksum);
   }
 }
 
-/** toDefinition builds the JobDefinition the API takes. */
-export function toDefinition(s: JobDefinitionState): MessageInitShape<typeof JobDefinitionSchema> {
+/**
+ * toDefinition builds the JobDefinition the API takes; for a schedule
+ * (schedule) without one-shot fields: a copy's chosen snapshots.
+ */
+export function toDefinition(
+  s: JobDefinitionState,
+  schedule = false,
+): MessageInitShape<typeof JobDefinitionSchema> {
   const maxRuntime = quantityToDuration(s.timeLimit);
   const hooks = toHooks(s.hooks);
   return {
-    ...kindDefinition(s),
+    ...kindDefinition(s, schedule),
     ...(maxRuntime ? { maxRuntime } : {}),
     ...(hooks ? { hooks } : {}),
   };
 }
 
-function kindDefinition(s: JobDefinitionState): MessageInitShape<typeof JobDefinitionSchema> {
+function kindDefinition(
+  s: JobDefinitionState,
+  schedule: boolean,
+): MessageInitShape<typeof JobDefinitionSchema> {
   switch (s.kind) {
     case "rclone_bisync":
       return { operation: { case: "rcloneBisync", value: toBisync(s.bisync) } };
@@ -538,6 +610,8 @@ function kindDefinition(s: JobDefinitionState): MessageInitShape<typeof JobDefin
       return { operation: { case: "resticCheck", value: toCheck(s.check) } };
     case "restic_prune":
       return { operation: { case: "resticPrune", value: toPrune(s.prune) } };
+    case "restic_copy":
+      return { operation: { case: "resticCopy", value: toCopy(s.copy, schedule) } };
     default:
       return toTransferDefinition(s.transfer);
   }
@@ -555,6 +629,7 @@ export function isDryRun(s: JobDefinitionState): boolean {
     case "restic_prune":
       return s.prune.dryRun;
     case "restic_check":
+    case "restic_copy":
       return false;
     default:
       return s.transfer.dryRun;
@@ -575,11 +650,13 @@ export function forWorkerOS(s: JobDefinitionState, os: string | undefined): JobD
  * definitionWorkerProblem returns, for a definition only some workers can
  * run, why a worker cannot ("outdated", "can't mount: /dev/fuse is
  * missing"), for the worker pickers; undefined for every other definition.
- * Today that is a backup of a remote, by its method.
+ * Today that is a backup of a remote, by its method, and a copy (workers
+ * that report restic.copy).
  */
 export function definitionWorkerProblem(
   s: JobDefinitionState,
 ): ((w: Worker) => string | undefined) | undefined {
+  if (s.kind === "restic_copy") return copyWorkerProblem;
   if (s.kind !== "restic_backup" || s.backup.source !== "remote") return undefined;
   const method = s.backup.remote.method;
   return (w) => methodProblem(w, method);

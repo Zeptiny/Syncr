@@ -247,6 +247,7 @@ export function ScheduleFormPage({ initial, schedule, title, description }: Sche
 
         <JobDefinitionEditor
           idPrefix="sched"
+          schedule
           value={s.definition}
           onChange={setDefinition}
           saved={saved}

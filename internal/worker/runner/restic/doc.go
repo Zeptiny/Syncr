@@ -1,8 +1,8 @@
 // Package restic implements the worker runners for the restic job kinds:
 // restic_init, restic_backup, restic_forget, restic_prune, restic_check,
 // restic_restore, restic_snapshots, restic_delete_data, restic_unlock,
-// restic_repair_index, restic_forget_snapshots and restic_tag, and the
-// Prober that answers the restic probe operations (snapshot listings,
+// restic_repair_index, restic_forget_snapshots, restic_tag and restic_copy,
+// and the Prober that answers the restic probe operations (snapshot listings,
 // browsing a snapshot, creating a repository, reading its config and raw
 // statistics, measuring a snapshot's folder, searching and comparing
 // snapshots) with the same engine.
@@ -84,7 +84,10 @@
 //
 // # Secrets
 //
-// The repository password is passed in RESTIC_PASSWORD, never as an argument.
+// The repository password is passed in RESTIC_PASSWORD, never as an argument;
+// the second repository of a copy (its source) or of an init that copies
+// another repository's chunker parameters in RESTIC_FROM_PASSWORD, which no
+// other command gets.
 // An environment variable is preferred over RESTIC_PASSWORD_FILE because the
 // worker keeps no secret on disk (docs/adr/0003): the variable is visible
 // only to the child's own user (/proc/<pid>/environ is mode 0400), whereas a
@@ -124,6 +127,18 @@
 // with INDEX_REPAIR_NEEDED (packSizeMismatch). A forget whose prune stops
 // in its plan's checks keeps the forget's output on the failed job
 // (runner.Result.Kept, session.prunePlanFailed).
+//
+// A copy (restic copy --from-repo) takes a read lock in its source and an
+// append lock in its destination; restic's message of exit 11 does not say
+// which repository it could not lock, so the worker looks the lock's
+// storage ID up in each repository's lock list, names that repository in
+// the message and unlocks only it (both when it finds the lock in
+// neither). restic copy prints no JSON: the session reads the snapshots it
+// saved and skipped from its text lines (copySaved, copySkipped). Its only
+// progress is a text status line per snapshot ("[0:01] 50.00%  1 / 2 packs
+// copied"), which counts pack files and restarts for each snapshot, so a
+// copy reports its elapsed time only. A copy that fails after restic saved
+// snapshots keeps them as its output (runner.Result.Kept).
 //
 // Allowed dependencies: the standard library, internal/link (the remote
 // sources' phases and key format), internal/worker packages and the

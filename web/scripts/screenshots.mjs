@@ -10,8 +10,8 @@
 //   SYNCR_UI_PASSWORD       sign-in password (default syncr-demo-admin)
 //   SYNCR_SCREENSHOT_SET    m6 (default), m5, m4, m3, hooks, bisync, browser,
 //                           remote-backup, crypt, remote-types, dashboard,
-//                           docs, schedules, maintenance or readme: which
-//                           shot list
+//                           docs, schedules, maintenance, copy or readme:
+//                           which shot list
 //   SYNCR_SCREENSHOT_DIR    output directory (default ../docs/screenshots/<set>)
 //   SYNCR_SCREENSHOT_ONLY   comma-separated shot names to take (default all)
 //   SYNCR_SCREENSHOT_MOBILE 1 to also take 390px-wide shots
@@ -49,6 +49,7 @@ const set = [
   "docs",
   "schedules",
   "maintenance",
+  "copy",
   "readme",
 ].includes(process.env.SYNCR_SCREENSHOT_SET)
   ? process.env.SYNCR_SCREENSHOT_SET
@@ -2062,6 +2063,100 @@ async function maintenanceSet(browser) {
   }
 }
 
+// The restic copy shots. They expect the dev seed
+// (internal/devseed/copy_data.go): Offsite B2 holds copies of NAS
+// documents, made on nas-01 by three copies by hand (the first copied every
+// snapshot, the second skipped them all, the third met a lock of ada-laptop
+// in NAS documents) and the Daily offsite copy schedule.
+
+// copyJob opens the copy by hand into Offsite B2 that match accepts, the
+// oldest first.
+async function copyJob(page, match) {
+  const { repos } = await seedIds(page);
+  const { jobs = [] } = await api(page, "JobService/ListJobs", {
+    repositoryId: repos["Offsite B2"],
+    kinds: ["restic_copy"],
+    pageSize: 100,
+  });
+  const job = jobs.toReversed().find((j) => !j.scheduleId && match(j));
+  if (!job) throw new Error("no such copy into Offsite B2");
+  await open(page, `/jobs/${job.id}`, 700);
+}
+
+const copyShots = [
+  [
+    "01-copy-editor",
+    tall,
+    async (p) => {
+      const { repos } = await seedIds(p);
+      await open(p, `/jobs/new?kind=restic_copy&repository=${repos["NAS documents"]}`, 700);
+      await pick(p, /^Worker/, /^nas-01/);
+      await pick(p, /^To$/, /^Offsite B2/);
+      await scrollTo(p, p.getByRole("heading", { name: "What kind of job" }));
+    },
+  ],
+  [
+    "02-copy-menu",
+    tall,
+    async (p) => {
+      await nasDocs(p);
+      await p.locator('button[aria-haspopup="menu"]', { hasText: /^Copy$/ }).click();
+      await p.getByRole("menu").waitFor();
+      await settle(p, 300);
+    },
+  ],
+  [
+    "03-copy-result",
+    {},
+    async (p) => {
+      await copyJob(p, (j) => j.status === "JOB_STATUS_SUCCEEDED");
+      const card = p.getByRole("heading", { name: "Copy result" });
+      await card.waitFor();
+      await scrollTo(p, card, 160);
+    },
+  ],
+  [
+    "04-copy-locked",
+    {},
+    async (p) => {
+      await copyJob(p, (j) => j.error?.code === "JOB_ERROR_CODE_REPOSITORY_LOCKED");
+      await p.getByRole("button", { name: "Remove stale locks from NAS documents…" }).waitFor();
+      await settle(p, 300);
+    },
+  ],
+  ["05-schedules", tall, (p) => schedulesAt(p)],
+  [
+    "06-chunker-params",
+    {},
+    async (p) => {
+      await open(p, "/repositories/new", 600);
+      await p.locator("#repo-name").fill("Offsite archive");
+      await p
+        .locator("#repo-desc")
+        .fill("Copies of the NAS documents, with backups of the office PCs beside them.");
+      await pick(p, /^Copy chunker parameters from/, /^NAS documents/);
+      await pick(p, "Remote", /^Cloudflare R2/);
+      await p.locator("#repo-path").fill("restic/offsite-archive");
+      await settle(p, 300);
+    },
+  ],
+];
+
+// copySet signs in once and reuses the session for every shot.
+async function copySet(browser) {
+  const first = await newPage(browser);
+  await signIn(first);
+  const storageState = await first.context().storageState();
+  await first.context().close();
+  for (const [name, opts, go, full] of copyShots) {
+    if (!wanted(name)) continue;
+    const p = await newPage(browser, { ...opts, storageState });
+    await go(p);
+    await shot(p, name, full ? { full: true } : undefined);
+    await p.context().close();
+  }
+}
+
 // The README shots: one page per feature from the same seeded controller,
 // each in light and dark so the README can follow the reader's theme.
 const readmeShots = [
@@ -2146,6 +2241,10 @@ async function main() {
     }
     if (set === "maintenance") {
       await maintenanceSet(browser);
+      return;
+    }
+    if (set === "copy") {
+      await copySet(browser);
       return;
     }
     if (set === "remote-types") {

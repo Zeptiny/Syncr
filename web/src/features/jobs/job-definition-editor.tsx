@@ -1,5 +1,6 @@
 import { KindPicker } from "@/components/app/kind-picker";
 import { Panel } from "@/components/app/panel";
+import { HelpLink } from "@/features/docs/doc-link";
 import type { Worker } from "@/gen/syncr/v1/api_pb";
 import type { Backend, Remote } from "@/gen/syncr/v1/remotes_pb";
 import type { Repository } from "@/gen/syncr/v1/restic_pb";
@@ -8,6 +9,7 @@ import { BackupEditor } from "./backup-editor";
 import { filtersNeedResync } from "./bisync-definition";
 import { BisyncEditor } from "./bisync-editor";
 import { CheckEditor } from "./check-editor";
+import { CopyEditor } from "./copy-editor";
 import type { HooksTarget } from "./hooks";
 import { HooksPanel } from "./hooks-editor";
 import {
@@ -65,6 +67,11 @@ export interface JobDefinitionEditorProps {
    * filters of the same two-way sync pair need a resync.
    */
   saved?: JobDefinitionState;
+  /**
+   * schedule marks the schedule form: one-shot fields (a copy's chosen
+   * snapshots) are not offered there.
+   */
+  schedule?: boolean;
 }
 
 /**
@@ -90,6 +97,7 @@ export function JobDefinitionEditor({
   kinds = editableKinds,
   onKindChange,
   saved,
+  schedule = false,
 }: JobDefinitionEditorProps) {
   const restic = { errors, repositories, idPrefix: `${idPrefix}-${s.kind}` };
   const target = runTarget ?? { workers: worker?.info ? [worker] : [] };
@@ -105,7 +113,11 @@ export function JobDefinitionEditor({
       ? "A two-way sync keeps its state on the worker that runs it. Its first run on a worker is a resync: it merges both folders and deletes nothing."
       : s.kind === "restic_backup" && s.backup.source === "remote"
         ? "A backup of a remote keeps its mirror or mount folder on the worker that runs it, so it runs on one worker. A run on another worker reads the whole folder again."
-        : undefined;
+        : s.kind === "restic_copy"
+          ? "The worker downloads the snapshots' data from the source and uploads it to the destination: choose one near the source."
+          : undefined;
+  const whereHelp =
+    s.kind === "restic_copy" ? <HelpLink page="restic" anchor="which-worker-copies" /> : undefined;
   return (
     <>
       <Panel title="What kind of job">
@@ -122,7 +134,7 @@ export function JobDefinitionEditor({
         />
       </Panel>
       {where !== undefined && (
-        <Panel title="Where it runs" description={whereNote}>
+        <Panel title="Where it runs" description={whereNote} actions={whereHelp}>
           {where}
         </Panel>
       )}
@@ -140,7 +152,7 @@ export function JobDefinitionEditor({
       ) : (
         <>
           {how !== undefined && (
-            <Panel title="Where it runs" description={whereNote}>
+            <Panel title="Where it runs" description={whereNote} actions={whereHelp}>
               <div className="max-w-md">{how}</div>
             </Panel>
           )}
@@ -188,6 +200,14 @@ export function JobDefinitionEditor({
               {...restic}
               value={s.prune}
               onChange={(prune) => onChange({ ...s, prune })}
+            />
+          )}
+          {s.kind === "restic_copy" && (
+            <CopyEditor
+              {...restic}
+              value={s.copy}
+              onChange={(copy) => onChange({ ...s, copy })}
+              schedule={schedule}
             />
           )}
         </>
