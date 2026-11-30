@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -36,12 +37,29 @@ func (h *harness) holdLock(t *testing.T) *exec.Cmd {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	for deadline := time.Now().Add(30 * time.Second); len(h.locks(t)) == 0; time.Sleep(50 * time.Millisecond) {
+	waitForLock(t, h.repoDir)
+	return cmd
+}
+
+// lockFileName is the name of a lock file restic finished writing: its
+// storage ID. restic's local backend first writes a temporary file (the
+// name, "-tmp-" and a number) and then renames it, so a restic killed
+// before the rename leaves no lock, only that file.
+var lockFileName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// waitForLock returns once the repository in dir holds a lock file that
+// restic finished writing.
+func waitForLock(t testing.TB, dir string) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		entries, _ := os.ReadDir(filepath.Join(dir, "locks"))
+		if slices.ContainsFunc(entries, func(e os.DirEntry) bool { return lockFileName.MatchString(e.Name()) }) {
+			return
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("the holder did not lock the repository")
+			t.Fatalf("restic did not lock %s", dir)
 		}
 	}
-	return cmd
 }
 
 // locks lists the lock files of the harness's repository.

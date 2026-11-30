@@ -234,17 +234,10 @@ func TestIntegrationUnlock(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		locksDir := filepath.Join(h.repoDir, "locks")
-		deadline := time.Now().Add(15 * time.Second)
-		for time.Now().Before(deadline) {
-			entries, _ := os.ReadDir(locksDir)
-			if len(entries) > 0 {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		waitForLock(t, h.repoDir)
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		locksDir := filepath.Join(h.repoDir, "locks")
 		entries, err := os.ReadDir(locksDir)
 		if err != nil || len(entries) == 0 {
 			t.Fatalf("expected stale lock in %s, got %v (err=%v)", locksDir, entries, err)
