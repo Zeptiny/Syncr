@@ -1733,10 +1733,18 @@ export function createM5(d: M5Deps): M5 {
         if (!req.deleteData) {
           if (r.repo.deleting) throw deletingError(r);
           r.deleted = true;
-          for (const j of d.jobs) if (j.repository?.id === r.repo.id) j.repository.deleted = true;
+          // A copy refers to it as its source or its destination: both
+          // count, as on the controller.
+          for (const j of d.jobs) {
+            if (j.repository?.id === r.repo.id) j.repository.deleted = true;
+            if (j.sourceRepository?.id === r.repo.id) j.sourceRepository.deleted = true;
+          }
           for (const s of d.schedules) {
-            if (s.repository?.id !== r.repo.id) continue;
-            s.repository.deleted = true;
+            const dst = s.repository?.id === r.repo.id;
+            const src = s.sourceRepository?.id === r.repo.id;
+            if (!dst && !src) continue;
+            if (dst && s.repository) s.repository.deleted = true;
+            if (src && s.sourceRepository) s.sourceRepository.deleted = true;
             s.enabled = false;
             s.pausedReason = "repository_unavailable";
             s.nextRunAt = undefined;
@@ -1783,8 +1791,10 @@ export function createM5(d: M5Deps): M5 {
         r.repo.deletionRequestedAt = ts(Date.now());
         r.repo.deletionError = "";
         r.repo.deletionOutcome = RepositoryDeletionOutcome.UNSPECIFIED;
+        // The deletion pauses the copies from it too (MarkDeleting).
         for (const s of d.schedules) {
-          if (s.repository?.id !== r.repo.id || !s.enabled) continue;
+          const refers = s.repository?.id === r.repo.id || s.sourceRepository?.id === r.repo.id;
+          if (!refers || !s.enabled) continue;
           s.enabled = false;
           s.pausedReason = "repository_deleting";
           s.nextRunAt = undefined;

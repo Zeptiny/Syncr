@@ -91,7 +91,8 @@ func TestVerifyInitCopyingChunkerParameters(t *testing.T) {
 	const sourcePassword = "source-password-sentinel"
 	older := current()
 	older.Features = slices.DeleteFunc(slices.Clone(older.Features), func(f string) bool { return f == link.FeatureResticCopy })
-	e.workers.add("older", domain.WorkerOnline, older)
+	// First by name, so only the feature keeps the pick from it.
+	archive := e.workers.add("archive", domain.WorkerOnline, older)
 	w := e.workers.add("nas", domain.WorkerOnline, current())
 	dst, src := e.remotes.s3("offsite"), e.remotes.s3("nas")
 	from := &restic.Target{RepositoryID: domain.NewResticRepoID(), RemoteID: src, Path: "restic", Password: sourcePassword}
@@ -128,7 +129,26 @@ func TestVerifyInitCopyingChunkerParameters(t *testing.T) {
 	if _, err := e.runner.Verify(ctx, alice.UserID, target, true); err != nil {
 		t.Errorf("Verify(source on a disk, with the worker) = %v", err)
 	}
+
+	// A chosen worker without restic.copy is refused.
+	from.RemoteID, target.WorkerID = src, archive
+	if _, err := e.runner.Verify(ctx, alice.UserID, target, true); !errors.Is(err, domain.ErrFailedPrecondition) {
+		t.Errorf("Verify(chosen worker without restic.copy) = %v, want ErrFailedPrecondition", err)
+	}
 	e.noSecrets()
+
+	// With no worker that has it, the pick fails and says so.
+	only := newEnv(t)
+	only.transport.answer = configResult
+	only.workers.add("archive", domain.WorkerOnline, older)
+	target = restic.Target{RemoteID: only.remotes.s3("offsite"), Path: "copy", Password: repoPassword,
+		From: &restic.Target{RepositoryID: domain.NewResticRepoID(), RemoteID: only.remotes.s3("nas"), Path: "restic", Password: sourcePassword}}
+	if _, err := only.runner.Verify(ctx, alice.UserID, target, true); !errors.Is(err, probe.ErrNoWorker) || !strings.Contains(err.Error(), link.FeatureResticCopy) {
+		t.Errorf("Verify(no worker with restic.copy) = %v", err)
+	}
+	if n := len(only.transport.ops()); n != 0 {
+		t.Errorf("%d probes sent, want none", n)
+	}
 }
 
 func TestVerifyRefusals(t *testing.T) {

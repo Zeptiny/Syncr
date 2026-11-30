@@ -10,6 +10,7 @@ import { ScheduleService } from "@/gen/syncr/v1/schedules_pb";
 import { fieldViolations } from "@/lib/errors";
 import * as fx from "@/test/fixtures";
 
+import * as copyMock from "./copy";
 import * as m5 from "./m5";
 import * as remoteBackup from "./remote-backup";
 import { createMockTransport } from "./transport";
@@ -217,6 +218,53 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
     expect(
       (await sched.listSchedules({ repositoryId: m5.ids.oldLaptop })).schedules[0],
     ).toMatchObject({ enabled: false, pausedReason: "repository_deleting" });
+  });
+
+  it("treats a copy's source like its destination when the repository is deleted", async () => {
+    // Deleting the data pauses the copies from it (MarkDeleting).
+    let t = await signIn();
+    let restic = createClient(ResticService, t);
+    let sched = createClient(ScheduleService, t);
+    const before = (await sched.getSchedule({ scheduleId: copyMock.ids.schedule })).schedule!;
+    expect(before).toMatchObject({
+      enabled: true,
+      sourceRepository: { id: m5.ids.nasDocs },
+      repository: { id: copyMock.ids.offsite },
+    });
+    await restic.deleteRepository({
+      repositoryId: m5.ids.nasDocs,
+      deleteData: true,
+      confirmName: "NAS documents",
+      workerId: fx.ids.nas,
+    });
+    expect((await sched.getSchedule({ scheduleId: copyMock.ids.schedule })).schedule).toMatchObject(
+      {
+        enabled: false,
+        pausedReason: "repository_deleting",
+        sourceRepository: { id: m5.ids.nasDocs, deleted: false },
+      },
+    );
+
+    // Forgetting it marks the copies' source deleted and pauses their
+    // schedules, as for a destination.
+    t = await signIn();
+    restic = createClient(ResticService, t);
+    sched = createClient(ScheduleService, t);
+    const jobs = createClient(JobService, t);
+    await restic.deleteRepository({ repositoryId: m5.ids.nasDocs });
+    expect((await sched.getSchedule({ scheduleId: copyMock.ids.schedule })).schedule).toMatchObject(
+      {
+        enabled: false,
+        pausedReason: "repository_unavailable",
+        sourceRepository: { id: m5.ids.nasDocs, deleted: true },
+        repository: { id: copyMock.ids.offsite, deleted: false },
+      },
+    );
+    const copy = (await jobs.getJob({ jobId: copyMock.ids.firstCopy })).job!;
+    expect(copy).toMatchObject({
+      sourceRepository: { id: m5.ids.nasDocs, deleted: true },
+      repository: { id: copyMock.ids.offsite, deleted: false },
+    });
   });
 
   it("creates and connects repositories with the API's field errors", async () => {

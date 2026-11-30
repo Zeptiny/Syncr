@@ -943,10 +943,14 @@ restic copy: repository is locked by another operation (exit code 11): source re
 ```
 
 *source or destination repository* means that it could not tell (the
-lock was gone when it looked, or its locks could not be listed). Stale locks are removed as for any job
-([locks](#locks)), in the repository that holds the lock only, and the
-failed job's page offers **Remove stale locks from *repository*…** for
-that one (for each of the two when the worker could not tell).
+lock was gone when it looked, or its locks could not be listed). Stale
+locks are removed as for any job ([locks](#locks)), in the repository that
+holds the lock only, or in both when the worker could not tell. Either
+way the worker reads every lock of each repository it would unlock first,
+and leaves them all in place when another user made one on its machine
+less than 30 minutes ago. The failed job's page offers **Remove stale
+locks from *repository*…** for that one (for each of the two when the
+worker could not tell).
 
 When a password does not open its repository, restic does not say which
 of the two it was, so the message names both: update the stored password

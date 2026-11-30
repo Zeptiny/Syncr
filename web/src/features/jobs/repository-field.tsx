@@ -7,7 +7,8 @@ import type { Repository } from "@/gen/syncr/v1/restic_pb";
 /**
  * RepositoryField is the labelled repository picker of the restic editors.
  * label and help replace "Repository" and its usual explanation (a copy
- * has two: From and To); unavailable refuses some repositories, saying why.
+ * has two: From and To); unavailable refuses some repositories, saying why;
+ * disabled keeps the chosen one (help then says why).
  */
 export function RepositoryField({
   id,
@@ -18,6 +19,7 @@ export function RepositoryField({
   label = "Repository",
   help = "Jobs on the same repository run one after another.",
   unavailable,
+  disabled,
 }: {
   id: string;
   repositories: Repository[];
@@ -27,6 +29,7 @@ export function RepositoryField({
   label?: string;
   help?: React.ReactNode;
   unavailable?: (r: Repository) => string | undefined;
+  disabled?: boolean;
 }) {
   return (
     <FieldShell
@@ -54,6 +57,7 @@ export function RepositoryField({
         onChange={onChange}
         invalid={!!error}
         unavailable={unavailable}
+        disabled={disabled}
         className="bg-card"
       />
     </FieldShell>

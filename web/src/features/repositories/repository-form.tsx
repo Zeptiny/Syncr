@@ -24,6 +24,7 @@ import {
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { FEATURE_RESTIC, hasFeature, isOnline, sortWorkers } from "@/lib/workers";
 
+import { copyWorkerProblem } from "../jobs/copy-definition";
 import { generatePassword, isLocalRepository } from "./model";
 
 /** RepositoryFormState is the new-repository form. */
@@ -82,12 +83,15 @@ export function emptyRepositoryForm(remoteId = "", path = ""): RepositoryFormSta
  * validateRepositoryForm checks what the browser can check before sending.
  * local tells that the remote is a folder on a worker's disk; chunkerFrom,
  * the repository whose chunker parameters a new one copies, which a worker
- * must open too (the one whose disk holds it, if it is on one).
+ * must open too (the one whose disk holds it, if it is on one), and only a
+ * worker with restic.copy can (copyWorkerProblem); worker is the chosen
+ * one, if any.
  */
 export function validateRepositoryForm(
   s: RepositoryFormState,
   local: boolean,
   chunkerFrom?: Repository,
+  worker?: Worker,
 ): RepositoryFormErrors {
   const e: RepositoryFormErrors = {};
   if (!s.name.trim()) e.name = "Give the repository a name.";
@@ -104,6 +108,14 @@ export function validateRepositoryForm(
     !s.workerId
   )
     e.worker = `Choose the worker whose disk holds ${chunkerFrom?.name ?? "the repository whose chunker parameters are copied"}.`;
+  else if (s.mode === RepositoryCreateMode.INIT && s.chunkerFrom && s.workerId && worker) {
+    // Copying chunker parameters needs restic.copy, as copies do.
+    const problem = copyWorkerProblem(worker);
+    if (problem === "outdated")
+      e.worker = `${worker.name} must be upgraded before it can copy chunker parameters. Choose another worker, or upgrade it.`;
+    else if (problem)
+      e.worker = `${worker.name} has not connected yet: Syncr cannot tell whether it can copy chunker parameters. Choose another worker.`;
+  }
   return e;
 }
 
@@ -476,6 +488,7 @@ export function RepositoryForm({
               autoLabel={local || chunkerLocal ? undefined : "Automatic"}
               invalid={!!errors.worker}
               disabled={disabled}
+              unavailable={chunker ? copyWorkerProblem : undefined}
               className="bg-card"
             />
           </FieldShell>

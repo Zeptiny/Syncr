@@ -2,13 +2,17 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import type { RunJobRequest } from "@/gen/syncr/v1/api_pb";
+import { create } from "@bufbuild/protobuf";
+
+import { WorkerSchema, type RunJobRequest } from "@/gen/syncr/v1/api_pb";
 import { RepositoryCreateMode, type CreateRepositoryRequest } from "@/gen/syncr/v1/restic_pb";
 import * as copyMock from "@/mock/copy";
 import * as m5 from "@/mock/m5";
 import * as fx from "@/test/fixtures";
 import { m5Api } from "@/test/m5-api";
 import { renderApp } from "@/test/render";
+
+import { emptyRepositoryForm, validateRepositoryForm } from "./repository-form";
 
 const now = Date.now();
 const short = (id: string) => id.slice(0, 8);
@@ -125,10 +129,18 @@ describe("copies on the repository pages", { timeout: 30_000 }, () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/jobs/new"));
     const list = await screen.findByRole("list", { name: "Snapshots to copy" });
     expect(list).toHaveTextContent(short(snap.id));
-    // Removing it copies every snapshot again, through the filters.
+    // The chosen snapshot is the source's: the source stays.
+    const from = screen.getByRole("combobox", { name: /^From/ });
+    await waitFor(() => expect(from).toHaveTextContent("NAS documents"));
+    expect(from).toBeDisabled();
+    expect(screen.getByText(/The chosen snapshots are from this repository/)).toBeVisible();
+    // Removing it copies every snapshot again, through the filters, from
+    // any source.
     await user.click(screen.getByRole("button", { name: "Copy every snapshot instead" }));
     expect(screen.queryByRole("list", { name: "Snapshots to copy" })).toBeNull();
     expect(screen.getByLabelText(/^Only snapshots tagged/)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /^From/ })).toBeEnabled();
+    expect(screen.getByText("The repository the snapshots are read from.")).toBeVisible();
   });
 });
 
@@ -156,6 +168,74 @@ describe("a new repository's chunker parameters", { timeout: 30_000 }, () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toMatch(/^\/repositories\/7d3a1c9e-/),
     );
+  });
+
+  it("needs a worker with restic.copy: the picker refuses others, and so does the form", async () => {
+    const user = userEvent.setup();
+    const a = api();
+    renderApp(`/repositories/new?remote=${fx.ids.b2}`, a.transport);
+    // A worker chosen before the chunker parameters may lack restic.copy.
+    await user.click(await screen.findByRole("combobox", { name: /^Worker/ }));
+    await user.click(await screen.findByRole("option", { name: /backup-host/ }));
+    await user.click(screen.getByRole("combobox", { name: /^Copy chunker parameters from/ }));
+    await user.click(await screen.findByRole("option", { name: /^NAS documents/ }));
+    await user.type(screen.getByLabelText("Name"), "Second offsite");
+    await user.click(screen.getByRole("button", { name: "Generate" }));
+    await user.click(screen.getByRole("button", { name: "Create repository" }));
+    expect(
+      await screen.findByText(
+        "backup-host must be upgraded before it can copy chunker parameters. Choose another worker, or upgrade it.",
+      ),
+    ).toBeVisible();
+    expect(a.of("CreateRepository")).toHaveLength(0);
+
+    // The picker offers it no more while the parameters are copied.
+    await user.click(screen.getByRole("combobox", { name: /^Worker/ }));
+    const old = await screen.findByRole("option", { name: /backup-host/ });
+    expect(old).toHaveTextContent("outdated");
+    expect(old).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("option", { name: "Automatic" }));
+    await user.click(screen.getByRole("button", { name: "Create repository" }));
+    await waitFor(() => expect(a.of("CreateRepository")).toHaveLength(1));
+    expect(a.of<CreateRepositoryRequest>("CreateRepository")[0].input).toMatchObject({
+      workerId: "",
+      copyChunkerParamsFromRepositoryId: m5.ids.nasDocs,
+    });
+  });
+
+  it("refuses a chosen worker without restic.copy only when the parameters are copied", () => {
+    const ws = m5.workers(now);
+    copyMock.applyWorkers(ws);
+    const old = ws.find((w) => w.id === fx.ids.backupHost)!;
+    const nas = ws.find((w) => w.id === fx.ids.nas)!;
+    const s = {
+      ...emptyRepositoryForm(fx.ids.b2, "restic/second"),
+      name: "Second offsite",
+      password: "pw",
+      confirm: "pw",
+      chunkerFrom: m5.ids.nasDocs,
+    };
+    expect(validateRepositoryForm({ ...s, workerId: old.id }, false, undefined, old).worker).toBe(
+      "backup-host must be upgraded before it can copy chunker parameters. Choose another worker, or upgrade it.",
+    );
+    const fresh = create(WorkerSchema, { id: "w-new", name: "new" });
+    expect(
+      validateRepositoryForm({ ...s, workerId: fresh.id }, false, undefined, fresh).worker,
+    ).toMatch(/^new has not connected yet/);
+    expect(validateRepositoryForm({ ...s, workerId: nas.id }, false, undefined, nas)).toEqual({});
+    expect(validateRepositoryForm({ ...s, workerId: "" }, false)).toEqual({});
+    // Without the parameters, or to connect, any worker will do.
+    expect(
+      validateRepositoryForm({ ...s, chunkerFrom: "", workerId: old.id }, false, undefined, old),
+    ).toEqual({});
+    expect(
+      validateRepositoryForm(
+        { ...s, mode: RepositoryCreateMode.CONNECT, workerId: old.id },
+        false,
+        undefined,
+        old,
+      ),
+    ).toEqual({});
   });
 
   it("is not offered to connect an existing repository", async () => {

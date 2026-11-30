@@ -134,8 +134,9 @@ Schedules may target a label: a copy keeps no state on the worker.
 ### Output read from text
 
 The worker runs `restic --verbose copy` and reads two whole lines of its
-standard output, `copySaved` and `copySkipped`, counting each source
-snapshot once. restic prints paths, hosts and user names only in a
+standard output, `copySaved` and `copySkipped`, counting each pair of a
+source snapshot and its copy once: an exact repeat counts once, and two
+source snapshots that share a short ID count twice. restic prints paths, hosts and user names only in a
 snapshot's description, another line, but as they are: a line break in
 one (a snapshot made outside Syncr) can start a line that looks like
 those two. Such a line changes only the counts and pairs of that copy,
@@ -194,10 +195,13 @@ The worker lists the locks of each (`restic --no-lock list locks`, the
 source first, as restic locks it first), finds the lock's storage ID,
 starts the message with `source repository:` or `destination repository:`
 (`source or destination repository:` when neither lists it), and removes
-stale locks from that repository only, or from both when it cannot tell: a
-plain unlock removes only stale locks, so both is safe. The rest of ADR
-0025 holds (another user's lock on the worker's host is left alone, one
-retry). The UI reads the prefix and offers **Remove stale locks from
+stale locks from that repository only, or from both when it cannot tell.
+The rest of ADR 0025 holds, for each repository it would unlock: every
+lock of it is read first, and the worker leaves the locks of both in
+place when another user made one of them on its host less than 30
+minutes before, or when it cannot tell (the reason names the source or
+the destination); one retry. So unlocking both is as safe as unlocking
+one. The UI reads the prefix and offers **Remove stale locks from
 *name*…** for that repository, or for each.
 
 ### Deletion, schedules and the change mark

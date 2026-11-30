@@ -122,11 +122,12 @@ type session struct {
 
 	// copy output: the first maxCopiedSnapshots snapshots restic saved,
 	// how many it saved, and the source snapshots it skipped (copySaved,
-	// copySkipped), each source snapshot once
+	// copySkipped), each pair of a source snapshot and its copy once
+	// (copySeen)
 	copied      []*syncrv1.ResticCopiedSnapshot
 	copiedCount int32
 	skipped     int32
-	copySeen    map[string]struct{}
+	copySeen    map[copyPair]struct{}
 
 	// A prune that stopped at a pack whose size differs from its index
 	// entry: restic's line about the pack (packSizeMismatch), and whether
@@ -218,9 +219,16 @@ var (
 // them all (copiedCount).
 const maxCopiedSnapshots = 1000
 
+// copyPair is a source snapshot and its copy in the destination, as one
+// line of restic copy names them: the snapshot it saved, or the one it
+// found already there. Both IDs are short.
+type copyPair struct{ source, dest string }
+
 // copyLine reads one line of restic copy's standard output: a snapshot it
-// saved or skipped. Each source snapshot counts once; a line cut short
-// (proc.Line.Truncated) is none of them.
+// saved or skipped. Each pair of a source snapshot and its copy counts
+// once, so a line repeated exactly counts once, and two source snapshots
+// whose short IDs are the same count twice (their copies differ). A line
+// cut short (proc.Line.Truncated) is none of them.
 func (s *session) copyLine(l proc.Line) {
 	if l.Truncated {
 		return
@@ -228,29 +236,29 @@ func (s *session) copyLine(l proc.Line) {
 	line := string(bytes.TrimRight(l.Data, " \r"))
 	saved := copySaved.FindStringSubmatch(line)
 	skipped := copySkipped.FindStringSubmatch(line)
-	var source string
+	var pair copyPair
 	switch {
 	case saved != nil:
-		source = saved[2]
+		pair = copyPair{source: saved[2], dest: saved[1]}
 	case skipped != nil:
-		source = skipped[1]
+		pair = copyPair{source: skipped[1], dest: skipped[2]}
 	default:
 		return
 	}
 	if s.copySeen == nil {
-		s.copySeen = make(map[string]struct{})
+		s.copySeen = make(map[copyPair]struct{})
 	}
-	if _, seen := s.copySeen[source]; seen {
+	if _, seen := s.copySeen[pair]; seen {
 		return
 	}
-	s.copySeen[source] = struct{}{}
+	s.copySeen[pair] = struct{}{}
 	switch {
 	case saved != nil:
 		if s.copiedCount < math.MaxInt32 {
 			s.copiedCount++
 		}
 		if len(s.copied) < maxCopiedSnapshots {
-			s.copied = append(s.copied, &syncrv1.ResticCopiedSnapshot{SourceSnapshotId: source, SnapshotId: saved[1]})
+			s.copied = append(s.copied, &syncrv1.ResticCopiedSnapshot{SourceSnapshotId: pair.source, SnapshotId: pair.dest})
 		}
 	case s.skipped < math.MaxInt32:
 		s.skipped++

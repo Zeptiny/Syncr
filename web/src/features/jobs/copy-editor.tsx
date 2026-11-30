@@ -73,14 +73,21 @@ export function CopyEditor({
       >
         <div className="flex flex-col gap-5">
           <div className="grid items-start gap-x-3 gap-y-5 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+            {/* Chosen snapshots belong to the source: another one would not
+                have them, so it is kept while they are. */}
             <RepositoryField
               id={`${idPrefix}-copy-from`}
               label="From"
-              help="The repository the snapshots are read from."
+              help={
+                oneOff
+                  ? "The chosen snapshots are from this repository. To copy from another one, choose “Copy every snapshot instead” first."
+                  : "The repository the snapshots are read from."
+              }
               repositories={repositories}
               value={s.sourceRepositoryId}
               onChange={(v) => set("sourceRepositoryId", v)}
               error={errors.copySource}
+              disabled={oneOff}
             />
             <ArrowRight className="mt-8 hidden size-4 text-muted-foreground md:block" aria-hidden />
             <RepositoryField

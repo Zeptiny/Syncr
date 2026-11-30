@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/worker/localfs"
@@ -194,7 +195,7 @@ func TestCopyOutput(t *testing.T) {
 		t.Errorf("output of a copy that skipped everything = %v", out)
 	}
 
-	// Lines restic prints elsewhere, or a snapshot reported twice, change
+	// Lines restic prints elsewhere, or a pair reported twice, change
 	// nothing.
 	te.sup.stdout = []string{
 		"snapshot 74f964f0 of [/srv/snapshot 11111111 saved, copied from source snapshot 22222222] at 2026-11-29 by syncr@nas-01",
@@ -210,6 +211,61 @@ func TestCopyOutput(t *testing.T) {
 	}
 	if out := res.Output.GetResticCopy(); out.GetCopiedCount() != 1 || out.GetSkippedCount() != 0 || out.GetCopied()[0].GetSnapshotId() != "c5bca504" {
 		t.Errorf("output = %v", out)
+	}
+}
+
+// TestCopyPairsCountOnce: restic names snapshots by their short IDs, which
+// two snapshots can share. A pair repeated exactly counts once; two source
+// snapshots with the same short ID, saved or skipped with different
+// copies, count twice.
+func TestCopyPairsCountOnce(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name            string
+		stdout          []string
+		copied, skipped int32
+		pairs           [][2]string // source, copy
+	}{
+		{"a saved line twice", []string{
+			"snapshot c5bca504 saved, copied from source snapshot 74f964f0",
+			"snapshot c5bca504 saved, copied from source snapshot 74f964f0",
+		}, 1, 0, [][2]string{{"74f964f0", "c5bca504"}}},
+		{"two saved sources with one short ID", []string{
+			"snapshot c5bca504 saved, copied from source snapshot 74f964f0",
+			"snapshot f4529bb6 saved, copied from source snapshot 74f964f0",
+		}, 2, 0, [][2]string{{"74f964f0", "c5bca504"}, {"74f964f0", "f4529bb6"}}},
+		{"a skipping line twice", []string{
+			"skipping source snapshot 6ef101a7, was already copied to snapshot b5762404",
+			"skipping source snapshot 6ef101a7, was already copied to snapshot b5762404",
+		}, 0, 1, nil},
+		{"two skipped sources with one short ID", []string{
+			"skipping source snapshot 6ef101a7, was already copied to snapshot b5762404",
+			"skipping source snapshot 6ef101a7, was already copied to snapshot 0d9c33e1",
+		}, 0, 2, nil},
+		{"one source saved and skipped with other copies", []string{
+			"skipping source snapshot 6ef101a7, was already copied to snapshot b5762404",
+			"snapshot c5bca504 saved, copied from source snapshot 6ef101a7",
+		}, 1, 1, [][2]string{{"6ef101a7", "c5bca504"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			te := newTestEnv(t)
+			te.sup.stdout = tc.stdout
+			res, _, err := te.run(copySpec())
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := res.Output.GetResticCopy()
+			if out.GetCopiedCount() != tc.copied || out.GetSkippedCount() != tc.skipped || len(out.GetCopied()) != len(tc.pairs) {
+				t.Fatalf("output = %v, want %d copied, %d skipped", out, tc.copied, tc.skipped)
+			}
+			for i, c := range out.GetCopied() {
+				if c.GetSourceSnapshotId() != tc.pairs[i][0] || c.GetSnapshotId() != tc.pairs[i][1] {
+					t.Errorf("copied[%d] = %v, want %v", i, c, tc.pairs[i])
+				}
+			}
+		})
 	}
 }
 
@@ -333,16 +389,24 @@ func TestOnlyTwoRepositoryCommandsGetTheSourcePassword(t *testing.T) {
 // copyLockedThen scripts a copy whose first run cannot lock a repository
 // (restic 0.19.1's exit_error of testdata/lock_live.err, storage ID
 // 8c598602), whose repositories list locks as lists says (by password:
-// testSourcePassword or testPassword), whose unlocks answer unlock, and
-// whose second copy answers again.
-func copyLockedThen(t *testing.T, lists map[string][]string, unlock, again reply) *scriptSupervisor {
+// testSourcePassword or testPassword), each a lock of the worker's own
+// host and user (testdata/cat_lock.out) unless held says otherwise (by
+// lock ID), whose unlocks answer unlock, and whose second copy answers
+// again.
+func copyLockedThen(t *testing.T, lists map[string][]string, held map[string][]string, unlock, again reply) *scriptSupervisor {
 	t.Helper()
 	locked := reply{exit: exitLocked, stderr: fixture(t, "lock_live.err")}
+	mine := fixture(t, "cat_lock.out")
 	copies := 0
 	return &scriptSupervisor{handle: func(c call) reply {
 		switch c.verb {
 		case "list":
 			return reply{stdout: lists[c.env["RESTIC_PASSWORD"]]}
+		case "cat":
+			if lock, ok := held[c.args[len(c.args)-1]]; ok {
+				return reply{stdout: lock}
+			}
+			return reply{stdout: mine}
 		case "unlock":
 			return unlock
 		case "copy":
@@ -358,9 +422,9 @@ func copyLockedThen(t *testing.T, lists map[string][]string, unlock, again reply
 const heldLock = "8c598602aa4cb0b3cc4f2046f8e6d90bd6a8c6ea7c7bdbc41b58d7d4c7ad2e0f"
 
 // TestCopyStaleLock: a copy that meets a lock finds the repository that
-// holds it, unlocks only that one (with its own password, no second
-// repository) and, as unlock removed a lock, runs once more with a
-// warning.
+// holds it, reads every lock of that one and unlocks only it (with its own
+// password, no second repository) and, as unlock removed a lock, runs once
+// more with a warning.
 func TestCopyStaleLock(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -374,26 +438,31 @@ func TestCopyStaleLock(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			sup := copyLockedThen(t, tc.lists, reply{stdout: fixture(t, "unlock.out")}, reply{stdout: fixture(t, "copy.out")})
+			sup := copyLockedThen(t, tc.lists, nil, reply{stdout: fixture(t, "unlock.out")}, reply{stdout: fixture(t, "copy.out")})
 			te := newTestEnv(t, func(c *Config) { c.Supervisor = sup })
 			res, _, err := te.run(copySpec())
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantVerbs := []string{"restic copy", "restic list", "restic unlock", "restic copy"}
+			// lockedRepository lists the source, then the destination
+			// when the source does not hold the lock; the check lists and
+			// reads the locks of the one that does.
+			wantVerbs := []string{"restic copy", "restic list", "restic list", "restic cat", "restic unlock", "restic copy"}
 			if tc.password == testPassword {
-				wantVerbs = []string{"restic copy", "restic list", "restic list", "restic unlock", "restic copy"}
+				wantVerbs = []string{"restic copy", "restic list", "restic list", "restic list", "restic cat", "restic unlock", "restic copy"}
 			}
 			if got := sup.verbs(); !slices.Equal(got, wantVerbs) {
 				t.Fatalf("calls = %q, want %q", got, wantVerbs)
 			}
-			unlock := sup.calls[len(sup.calls)-2]
-			if unlock.env["RESTIC_PASSWORD"] != tc.password || !slices.Contains(unlock.args, tc.repo) ||
-				slices.Contains(unlock.args, "--remove-all") || slices.ContainsFunc(unlock.args, func(a string) bool { return strings.HasPrefix(a, "--from-repo") }) {
-				t.Errorf("unlock = %q, env %v", unlock.args, unlock.env)
-			}
-			if _, ok := unlock.env["RESTIC_FROM_PASSWORD"]; ok {
-				t.Errorf("the unlock got RESTIC_FROM_PASSWORD")
+			n := len(sup.calls)
+			for _, c := range []call{sup.calls[n-4], sup.calls[n-3], sup.calls[n-2]} { // list, cat, unlock
+				if c.env["RESTIC_PASSWORD"] != tc.password || !slices.Contains(c.args, tc.repo) ||
+					slices.Contains(c.args, "--remove-all") || slices.ContainsFunc(c.args, func(a string) bool { return strings.HasPrefix(a, "--from-repo") }) {
+					t.Errorf("%s = %q, env %v", c.verb, c.args, c.env)
+				}
+				if _, ok := c.env["RESTIC_FROM_PASSWORD"]; ok {
+					t.Errorf("the %s got RESTIC_FROM_PASSWORD", c.verb)
+				}
 			}
 			if len(res.Warnings) != 1 || !strings.HasPrefix(res.Warnings[0], "removed 1 stale lock") || res.Output.GetResticCopy().GetCopiedCount() != 2 {
 				t.Errorf("warnings = %q, output %v", res.Warnings, res.Output)
@@ -403,7 +472,8 @@ func TestCopyStaleLock(t *testing.T) {
 }
 
 // TestCopyLockNotStale: the message names the repository that holds the
-// lock, or both when neither lists it (both are then unlocked).
+// lock, or both when neither lists it (both are then checked and
+// unlocked).
 func TestCopyLockNotStale(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -418,7 +488,7 @@ func TestCopyLockNotStale(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			sup := copyLockedThen(t, tc.lists, reply{}, reply{})
+			sup := copyLockedThen(t, tc.lists, nil, reply{}, reply{})
 			te := newTestEnv(t, func(c *Config) { c.Supervisor = sup })
 			_, _, err := te.run(copySpec())
 			mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
@@ -441,22 +511,59 @@ func TestCopyLockNotStale(t *testing.T) {
 	}
 }
 
-// TestCopyLockOfAnotherLocalUser: the guard of the other runners applies,
-// and the message still names the repository.
+// TestCopyLockOfAnotherLocalUser: the guard of the other runners applies
+// to the repository the worker would unlock, and to both when it cannot
+// tell which holds the lock; the message still names the repository.
 func TestCopyLockOfAnotherLocalUser(t *testing.T) {
 	t.Parallel()
-	sup := copyLockedThen(t, map[string][]string{testSourcePassword: {heldLock}}, reply{}, reply{})
-	te := newTestEnv(t, func(c *Config) {
-		c.Supervisor = sup
-		c.whoami = func() (string, string) { return "worker-01", "root" }
-	})
-	_, _, err := te.run(copySpec())
-	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
-	if !strings.Contains(err.Error(), "source repository: lock held by") || !strings.Contains(err.Error(), "by another user") {
-		t.Errorf("error = %q", err)
+	const otherLock = "abababababababababababababababababababababababababababababababab"
+	ada := lockJSON(t, "worker-01", "ada", time.Now())
+	tests := []struct {
+		name  string
+		lists map[string][]string
+		held  map[string][]string
+		// calls before the unlock, and note what the message adds
+		// ("" when the worker unlocks).
+		calls []string
+		note  string
+	}{
+		{"the reported lock, in the source", map[string][]string{testSourcePassword: {heldLock}}, map[string][]string{heldLock: ada},
+			[]string{"restic copy", "restic list", "restic list", "restic cat"},
+			"source repository: lock held by PID 2567758 on worker-01 (user syncr), created 2026-11-22 00:45:02 (just now), storage ID 8c598602; " +
+				"lock 8c598602 of the source repository was made on this worker's machine by user ada less than 30 minutes ago, " +
+				"and the worker cannot check that user's restic process, so the worker left the locks in place"},
+		// The reported lock is gone, so the worker checks both
+		// repositories: the source holds another local user's lock.
+		{"another lock, when the worker cannot tell", map[string][]string{testSourcePassword: {otherLock}}, map[string][]string{otherLock: ada},
+			[]string{"restic copy", "restic list", "restic list", "restic list", "restic cat"},
+			"source or destination repository: lock held by PID 2567758 on worker-01 (user syncr), created 2026-11-22 00:45:02 (just now), storage ID 8c598602; " +
+				"lock abababab of the source repository was made on this worker's machine by user ada less than 30 minutes ago"},
+		{"in the destination, when the worker cannot tell", map[string][]string{testPassword: {otherLock}}, map[string][]string{otherLock: ada},
+			[]string{"restic copy", "restic list", "restic list", "restic list", "restic list", "restic cat"},
+			"lock abababab of the destination repository was made on this worker's machine by user ada less than 30 minutes ago"},
+		// The worker unlocks only the source, so a lock of another user in
+		// the destination does not matter.
+		{"in the other repository", map[string][]string{testSourcePassword: {heldLock}, testPassword: {otherLock}}, map[string][]string{otherLock: ada},
+			[]string{"restic copy", "restic list", "restic list", "restic cat", "restic unlock"}, ""},
 	}
-	if got := sup.verbs(); !slices.Equal(got, []string{"restic copy", "restic list"}) {
-		t.Errorf("calls = %q", got)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sup := copyLockedThen(t, tc.lists, tc.held, reply{}, reply{})
+			te := newTestEnv(t, func(c *Config) { c.Supervisor = sup })
+			_, _, err := te.run(copySpec())
+			mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
+			if got := sup.verbs(); !slices.Equal(got, tc.calls) {
+				t.Errorf("calls = %q, want %q", got, tc.calls)
+			}
+			want := tc.note
+			if want == "" {
+				want = "it is not stale, so the worker left it in place"
+			}
+			if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
+				t.Errorf("error = %q, want %q", err, want)
+			}
+		})
 	}
 }
 
@@ -465,7 +572,7 @@ func TestCopyLockOfAnotherLocalUser(t *testing.T) {
 func TestCopyLockedAgain(t *testing.T) {
 	t.Parallel()
 	again := reply{exit: exitLocked, stderr: fixture(t, "lock_live.err")}
-	sup := copyLockedThen(t, map[string][]string{testSourcePassword: {heldLock}}, reply{stdout: fixture(t, "unlock.out")}, again)
+	sup := copyLockedThen(t, map[string][]string{testSourcePassword: {heldLock}}, nil, reply{stdout: fixture(t, "unlock.out")}, again)
 	te := newTestEnv(t, func(c *Config) { c.Supervisor = sup })
 	res, _, err := te.run(copySpec())
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
