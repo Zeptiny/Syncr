@@ -2,6 +2,7 @@ package jobkind
 
 import (
 	"fmt"
+	"slices"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/domain"
@@ -48,4 +49,40 @@ func LocateRepository(repo Repository, remotes map[domain.RemoteID]Remote) ([]*s
 		return nil, nil, fmt.Errorf("repository %s: %w", repo.ID, err)
 	}
 	return defs, &syncrv1.ResticRepository{Location: loc, Password: repo.Password}, nil
+}
+
+// LocateRepositories is LocateRepository for several repositories of one
+// spec (a copy's destination and source): one set of remote definitions,
+// with the remotes of all of them aliased in the order of repos (then
+// their union members and wrapped remotes, as Locate does), a remote two
+// of them share defined once, and the ResticRepository of each, in the
+// order of repos. The result holds the passwords: it belongs in a spec only
+// and must never be logged.
+func LocateRepositories(repos []Repository, remotes map[domain.RemoteID]Remote) ([]*syncrv1.RemoteDefinition, []*syncrv1.ResticRepository, error) {
+	ids := make([]domain.RemoteID, 0, len(repos))
+	for _, repo := range repos {
+		if repo.RemoteID.IsZero() {
+			return nil, nil, fmt.Errorf("repository %s: %w: no remote", repo.ID, domain.ErrInvalidArgument)
+		}
+		if !slices.Contains(ids, repo.RemoteID) {
+			ids = append(ids, repo.RemoteID)
+		}
+	}
+	rs, err := newSpecRemotes(ids, remotes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("locate repositories: %w", err)
+	}
+	out := make([]*syncrv1.ResticRepository, len(repos))
+	for i, repo := range repos {
+		loc, err := rs.on(rs.remotes[repo.RemoteID], repo.Path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("repository %s: %w", repo.ID, err)
+		}
+		out[i] = &syncrv1.ResticRepository{Location: loc, Password: repo.Password}
+	}
+	defs, err := rs.definitions()
+	if err != nil {
+		return nil, nil, fmt.Errorf("locate repositories: %w", err)
+	}
+	return defs, out, nil
 }

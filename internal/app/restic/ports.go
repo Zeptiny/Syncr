@@ -144,6 +144,11 @@ type Target struct {
 	Password     string
 	// WorkerID is the worker to run on; zero lets the prober pick.
 	WorkerID domain.WorkerID
+	// From is, for Verify with init only, the repository whose chunker
+	// parameters the new one gets (Input.CopyChunkerParamsFrom: restic
+	// init --from-repo --copy-chunker-params); nil for none. Its WorkerID
+	// is not used.
+	From *Target
 }
 
 // VerifyResult is what Prober.Verify found: the repository's config and the

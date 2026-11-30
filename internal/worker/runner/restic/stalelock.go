@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
@@ -45,6 +46,12 @@ import (
 // one, so the worker leaves the locks in place when another user of its
 // own host made one of them, or when it cannot tell.
 //
+// A copy locks two repositories, its source first, and restic's message
+// does not say in which it met the lock. The worker looks for the lock's
+// storage ID among the locks of each (lockedRepository), names that
+// repository in the message, and checks and unlocks only it, or both when
+// it found the lock in neither (every lock of each is checked first).
+//
 // The job fails with REPOSITORY_LOCKED as before when the worker left the
 // locks in place or unlock removed nothing (the message then says why),
 // when unlock failed (the message says how) or when the second run exits
@@ -63,6 +70,13 @@ func (e *engine) execJob(ctx context.Context, x execution) (runner.Result, *sess
 		}
 	}
 	repos := []*syncrv1.ResticRepository{x.cmd.repo}
+	if x.cmd.fromRepo != nil {
+		var where string
+		// A cancellation meanwhile ends the job below, at the check of
+		// the locks.
+		repos, where = e.lockedRepository(ctx, x, s.exitMessage())
+		nameRepository(err, where)
+	}
 	why, cerr := e.unverifiable(ctx, x, repos)
 	switch {
 	case cerr != nil:
@@ -88,14 +102,19 @@ func (e *engine) execJob(ctx context.Context, x execution) (runner.Result, *sess
 	}
 	e.log.Info("removed stale restic locks; running restic again", "job_id", x.logID, "locks", removed)
 	res, s, sc, err = e.exec(ctx, x)
+	if lockFailure(err) && x.cmd.fromRepo != nil && ctx.Err() == nil {
+		_, where := e.lockedRepository(ctx, x, s.exitMessage())
+		nameRepository(err, where)
+	}
 	res.Stats.Elapsed = time.Since(start)
 	res.Warnings = append([]string{staleLocksWarning(removed)}, res.Warnings...)
 	return res, s, sc, err
 }
 
 // unverifiable says why the worker must not run a plain restic unlock on
-// repos (the repository of x), or "" when it may. Its error is ctx's, when
-// it ended meanwhile.
+// repos (the repository of x, or a copy's source, destination or both, as
+// lockedRepository found), or "" when it may. Its error is ctx's, when it
+// ended meanwhile.
 //
 // restic calls a lock made on its own host stale when it cannot reach the
 // lock's process (restic 0.19.1, Lock.processExists): on Unix it sends the
@@ -122,16 +141,21 @@ func (e *engine) unverifiable(ctx context.Context, x execution, repos []*syncrv1
 		return "the worker cannot read its own host name to check the locks", nil
 	}
 	for _, repo := range repos {
+		// of and the name a copy's repository in the reasons.
+		of, the := "", "the repository"
+		if name := repositoryName(x, repo); name != "" {
+			of, the = " of the "+name, "the "+name
+		}
 		s, err := e.aside(ctx, x, listLocks(repo))
 		switch {
 		case runner.Canceled(err):
 			return "", err
 		case err != nil:
-			return "listing the locks failed: " + err.Error(), nil
+			return "listing the locks" + of + " failed: " + err.Error(), nil
 		}
 		ids := lockIDs(s.raw)
 		if len(ids) > maxCheckedLocks || s.rawTruncated {
-			return fmt.Sprintf("the repository has more than %d locks, too many to check", maxCheckedLocks), nil
+			return fmt.Sprintf("%s has more than %d locks, too many to check", the, maxCheckedLocks), nil
 		}
 		for _, id := range ids {
 			s, err := e.aside(ctx, x, command{
@@ -141,19 +165,32 @@ func (e *engine) unverifiable(ctx context.Context, x execution, repos []*syncrv1
 			case runner.Canceled(err):
 				return "", err
 			case err != nil:
-				return fmt.Sprintf("reading lock %s failed: %s", id[:8], err), nil
+				return fmt.Sprintf("reading lock %s%s failed: %s", id[:8], of, err), nil
 			}
 			l, err := parseLockFile(s.raw)
 			if err != nil {
-				return fmt.Sprintf("cannot read lock %s: %s", id[:8], err), nil
+				return fmt.Sprintf("cannot read lock %s%s: %s", id[:8], of, err), nil
 			}
 			if l.Hostname == host && l.Username != user && time.Since(l.Time) <= staleLockAge {
-				return fmt.Sprintf("lock %s was made on this worker's machine by user %s less than 30 minutes ago, "+
-					"and the worker cannot check that user's restic process", id[:8], l.Username), nil
+				return fmt.Sprintf("lock %s%s was made on this worker's machine by user %s less than 30 minutes ago, "+
+					"and the worker cannot check that user's restic process", id[:8], of, l.Username), nil
 			}
 		}
 	}
 	return "", nil
+}
+
+// repositoryName names repo, one of a copy's repositories, in messages:
+// "source repository" or "destination repository"; "" for a job on one
+// repository.
+func repositoryName(x execution, repo *syncrv1.ResticRepository) string {
+	switch {
+	case x.cmd.fromRepo == nil:
+		return ""
+	case repo == x.cmd.fromRepo:
+		return "source repository"
+	}
+	return "destination repository"
 }
 
 // maxCheckedLocks bounds the locks of a repository the worker reads before
@@ -195,10 +232,11 @@ func lockFailure(err error) bool {
 	return ok && ee.ExitCode == exitLocked
 }
 
-// removeStaleLocks runs "restic unlock" on each of repos (the repository
-// of x) as part of x's job (its remotes, secrets, scratch directory and
-// claim) and returns how many locks restic removed. Its error is scrubbed,
-// unless it is ctx's.
+// removeStaleLocks runs "restic unlock" on each of repos (the repository of
+// x, or a copy's source or destination) as part of x's job (its remotes,
+// secrets, scratch directory and claim, the repository's own password, and
+// no second repository) and returns how many locks restic removed. Its
+// error is scrubbed, unless it is ctx's.
 func (e *engine) removeStaleLocks(ctx context.Context, x execution, repos []*syncrv1.ResticRepository) (int, error) {
 	removed := 0
 	for _, repo := range repos {
@@ -231,6 +269,47 @@ func (e *engine) aside(ctx context.Context, x execution, cmd command) (*session,
 // IDs of its lock files (lockIDs).
 func listLocks(repo *syncrv1.ResticRepository) command {
 	return command{repo: repo, verb: "list", global: []string{"--no-lock"}, args: []string{"locks"}, noCache: true, collect: true}
+}
+
+// lockedRepository tells which of a copy's repositories holds the lock of
+// message (the exit_error of exit code 11): the one whose lock files
+// ("restic --no-lock list locks") include the lock's storage ID, the
+// source first, as restic locks it first. It returns the repositories to
+// check and unlock and their name for the failure's message: the source or the
+// destination, or both when the message names no storage ID or neither
+// lists it any more (it was removed meanwhile, or listing failed).
+func (e *engine) lockedRepository(ctx context.Context, x execution, message string) ([]*syncrv1.ResticRepository, string) {
+	both := []*syncrv1.ResticRepository{x.cmd.fromRepo, x.cmd.repo}
+	l, ok := parseLock(message)
+	if !ok || l.storage == "" {
+		return both, "source or destination repository"
+	}
+	for _, r := range []struct {
+		repo *syncrv1.ResticRepository
+		name string
+	}{{x.cmd.fromRepo, "source repository"}, {x.cmd.repo, "destination repository"}} {
+		s, err := e.aside(ctx, x, listLocks(r.repo))
+		if err != nil {
+			if runner.Canceled(err) {
+				break
+			}
+			e.log.Warn("cannot list the locks of a restic repository", "job_id", x.logID, "repository", r.name, "error", err.Error())
+			continue
+		}
+		if slices.ContainsFunc(lockIDs(s.raw), func(id string) bool { return strings.HasPrefix(id, l.storage) }) {
+			return []*syncrv1.ResticRepository{r.repo}, r.name
+		}
+	}
+	return both, "source or destination repository"
+}
+
+// nameRepository starts the message of err, restic's exit 11 of a copy,
+// with the repository that holds the lock, e.g. "source repository: lock
+// held by PID 4242 ...".
+func nameRepository(err error, where string) {
+	if ee, ok := errors.AsType[*ExitError](err); ok && where != "" {
+		ee.Message = where + ": " + ee.Message
+	}
 }
 
 // lockIDs returns the lock file IDs restic list locks printed, one per

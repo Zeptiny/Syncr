@@ -42,6 +42,11 @@ func (s *Store) CreateJob(_ context.Context, j jobs.Job) error {
 			return fmt.Errorf("repository %s of job %s: %w", j.RepositoryID, j.ID, domain.ErrNotFound)
 		}
 	}
+	if !j.SourceRepositoryID.IsZero() {
+		if _, ok := s.repos[j.SourceRepositoryID]; !ok {
+			return fmt.Errorf("source repository %s of job %s: %w", j.SourceRepositoryID, j.ID, domain.ErrNotFound)
+		}
+	}
 	j = cloneJob(j)
 	if len(j.ConcurrencyKeys) == 0 {
 		j.ConcurrencyKeys = nil // the stored empty array reads back as nil
@@ -78,7 +83,8 @@ func (s *Store) UpdateJob(_ context.Context, j jobs.Job) (jobs.Job, error) {
 	next := cloneJob(j)
 	// Immutable fields keep their stored values.
 	next.WorkerID, next.OwnerID, next.Kind, next.Definition, next.CreatedAt = cur.WorkerID, cur.OwnerID, cur.Kind, cur.Definition, cur.CreatedAt
-	next.ScheduleID, next.RepositoryID, next.ConcurrencyKeys = cur.ScheduleID, cur.RepositoryID, cur.ConcurrencyKeys
+	next.ScheduleID, next.RepositoryID, next.SourceRepositoryID = cur.ScheduleID, cur.RepositoryID, cur.SourceRepositoryID
+	next.ConcurrencyKeys = cur.ConcurrencyKeys
 	next.RemoteIDs, next.SearchText = cur.RemoteIDs, cur.SearchText
 	next.Version = cur.Version + 1
 	s.jobs[j.ID] = next
@@ -112,7 +118,7 @@ func matchesJob(j jobs.Job, f jobs.ListFilter) bool {
 		(len(f.Statuses) == 0 || slices.Contains(f.Statuses, j.Status)) &&
 		(f.RemoteID.IsZero() || slices.Contains(j.RemoteIDs, f.RemoteID)) &&
 		(f.ScheduleID.IsZero() || j.ScheduleID == f.ScheduleID) &&
-		(f.RepositoryID.IsZero() || j.RepositoryID == f.RepositoryID) &&
+		(f.RepositoryID.IsZero() || j.RepositoryID == f.RepositoryID || j.SourceRepositoryID == f.RepositoryID) &&
 		(len(f.Kinds) == 0 || slices.Contains(f.Kinds, j.Kind)) &&
 		(f.Query == "" || strings.Contains(j.SearchText, f.Query)) &&
 		(f.CreatedAfter.IsZero() || !j.CreatedAt.Before(f.CreatedAfter)) &&

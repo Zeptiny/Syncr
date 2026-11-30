@@ -15,7 +15,10 @@ const cancelRepositoryOpenRuns = `-- name: CancelRepositoryOpenRuns :exec
 UPDATE schedule_runs SET
     status = 'cancelled', reason = 'repository_deleting', message = '', updated_at = $1::timestamptz
 WHERE status IN ('pending', 'launching')
-  AND schedule_id IN (SELECT sch.id FROM schedules sch WHERE sch.repository_id = $2::uuid)
+  AND schedule_id IN (
+      SELECT sch.id FROM schedules sch
+      WHERE sch.repository_id = $2::uuid OR sch.source_repository_id = $2::uuid
+  )
 `
 
 type CancelRepositoryOpenRunsParams struct {
@@ -265,7 +268,8 @@ LEFT JOIN LATERAL (
     WHERE j.repository_id = r.id AND j.kind = 'restic_check' ORDER BY j.id DESC LIMIT 1
 ) lc ON true
 LEFT JOIN LATERAL (
-    SELECT count(*)::int AS schedule_count FROM schedules sch WHERE sch.repository_id = r.id
+    SELECT count(*)::int AS schedule_count FROM schedules sch
+    WHERE sch.repository_id = r.id OR sch.source_repository_id = r.id
 ) sc ON true
 LEFT JOIN LATERAL (
     SELECT count(*)::bigint AS change_jobs, max(j.finished_at)::timestamptz AS change_finished_at FROM jobs j
@@ -542,7 +546,8 @@ LEFT JOIN LATERAL (
     WHERE j.repository_id = r.id AND j.kind = 'restic_check' ORDER BY j.id DESC LIMIT 1
 ) lc ON true
 LEFT JOIN LATERAL (
-    SELECT count(*)::int AS schedule_count FROM schedules sch WHERE sch.repository_id = r.id
+    SELECT count(*)::int AS schedule_count FROM schedules sch
+    WHERE sch.repository_id = r.id OR sch.source_repository_id = r.id
 ) sc ON true
 LEFT JOIN LATERAL (
     SELECT count(*)::bigint AS change_jobs, max(j.finished_at)::timestamptz AS change_finished_at FROM jobs j
@@ -789,7 +794,7 @@ const pauseRepositorySchedules = `-- name: PauseRepositorySchedules :exec
 UPDATE schedules SET
     enabled = false, next_run_at = NULL, paused_reason = 'repository_deleting',
     updated_at = $1::timestamptz, version = version + 1
-WHERE repository_id = $2::uuid AND enabled
+WHERE (repository_id = $2::uuid OR source_repository_id = $2::uuid) AND enabled
 `
 
 type PauseRepositorySchedulesParams struct {
@@ -798,7 +803,7 @@ type PauseRepositorySchedulesParams struct {
 }
 
 // Pauses the enabled schedules of a repository whose data is being
-// deleted.
+// deleted, those of copies from it included.
 func (q *Queries) PauseRepositorySchedules(ctx context.Context, arg PauseRepositorySchedulesParams) error {
 	_, err := q.db.Exec(ctx, pauseRepositorySchedules, arg.At, arg.ID)
 	return err
@@ -822,8 +827,9 @@ type RepositoryChangeMarkRow struct {
 
 // The repository's change mark (restic.ChangeMark, restic.IsChange): the
 // jobs of kinds (the mutating kinds) on it that ended after a worker had
-// accepted them, and their newest finish (NULL if none). Index
-// jobs_repository_idx.
+// accepted them, and their newest finish (NULL if none). A copy counts for
+// its destination (repository_id) only: it changes no snapshot of its
+// source. Index jobs_repository_idx.
 func (q *Queries) RepositoryChangeMark(ctx context.Context, arg RepositoryChangeMarkParams) (RepositoryChangeMarkRow, error) {
 	row := q.db.QueryRow(ctx, repositoryChangeMark, arg.RepositoryID, arg.Kinds)
 	var i RepositoryChangeMarkRow

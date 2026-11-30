@@ -112,6 +112,46 @@ func TestIntegrationMinIOLifecycle(t *testing.T) {
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED)
 }
 
+// TestIntegrationMinIOCopy copies the snapshots of a repository in a bucket
+// into a repository on the worker's disk, through the real rcloneenv and
+// localfs: the bucket's secret reaches restic only in the environment.
+func TestIntegrationMinIOCopy(t *testing.T) {
+	h := newMinIOHarness(t)
+	src := &syncrv1.ResticRepository{Location: &syncrv1.Location{Remote: "minio", Path: "syncr-restic-it/nas"}, Password: itSourcePassword}
+	dst := &syncrv1.ResticRepository{Location: &syncrv1.Location{Path: h.local("offsite")}, Password: itPassword}
+	for _, repo := range []*syncrv1.ResticRepository{src, dst} {
+		h.mustRun(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticInit{ResticInit: &syncrv1.ResticInit{Repository: repo}}
+		})
+	}
+	data := h.local("photos")
+	writeFile(t, filepath.Join(data, "a.bin"), randomBytes(t, 100_000))
+	for range 2 {
+		h.mustRun(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticBackup{ResticBackup: &syncrv1.ResticBackup{Repository: src, Paths: []string{data}}}
+		})
+	}
+	copyOnce := func() *syncrv1.ResticCopyOutput {
+		t.Helper()
+		res, _ := h.mustRun(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticCopy{ResticCopy: &syncrv1.ResticCopy{Repository: dst, FromRepository: src}}
+		})
+		return res.Output.GetResticCopy()
+	}
+	if out := copyOnce(); out.GetCopiedCount() != 2 || out.GetSkippedCount() != 0 {
+		t.Errorf("copy = %v", out)
+	}
+	if out := copyOnce(); out.GetCopiedCount() != 0 || out.GetSkippedCount() != 2 {
+		t.Errorf("copy again = %v", out)
+	}
+	res, _ := h.mustRun(func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticSnapshots{ResticSnapshots: &syncrv1.ResticSnapshots{Repository: dst}}
+	})
+	if n := len(res.Output.GetResticSnapshots().GetSnapshots()); n != 2 {
+		t.Errorf("%d snapshots in the destination, want 2", n)
+	}
+}
+
 // rclone runs the real rclone against the harness's remotes and returns its
 // standard output. Tests use it to put unrelated objects next to a
 // repository and to see what a deletion left.

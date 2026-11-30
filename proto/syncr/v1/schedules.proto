@@ -277,7 +277,12 @@ message Schedule {
   // See ScheduleInput.
   string group_id = 22;
 
-  reserved 23 to 39;
+  // The restic repository the definition reads snapshots from, for
+  // display: the source of a restic_copy (repository is its destination);
+  // unset for other kinds.
+  JobRepositoryRef source_repository = 23;
+
+  reserved 24 to 39;
 }
 
 // ScheduleRunStatus is where a run is.

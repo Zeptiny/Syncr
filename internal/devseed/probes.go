@@ -110,6 +110,13 @@ func (p *Probes) Probe(ctx context.Context, workerID domain.WorkerID, run *syncr
 			res.Output = &syncrv1.ProbeResult_Usage{Usage: u}
 		}
 	case *syncrv1.ProbeSpec_ResticInit:
+		// The repository whose chunker parameters the new one gets must
+		// open, as restic opens it first.
+		if from := op.ResticInit.GetFromRepository(); from != nil {
+			if _, err = p.open(spec.GetRemotes(), from); err != nil {
+				break
+			}
+		}
 		var c *syncrv1.ResticRepositoryConfig
 		if c, err = p.resticInit(spec.GetRemotes(), op.ResticInit.GetRepository()); err == nil {
 			res.Output = &syncrv1.ProbeResult_RepositoryConfig{RepositoryConfig: c}

@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { createColumnHelper, type Table } from "@tanstack/react-table";
-import { Camera, Eraser, MoreHorizontal, RefreshCw, Tags, X } from "lucide-react";
+import { Camera, Copy, Eraser, MoreHorizontal, RefreshCw, Tags, X } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -51,6 +51,8 @@ import { formatBytes, formatCount, formatDateTime, tsDate } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
 import { cn } from "@/lib/utils";
 
+import { copyDraft } from "../files/job-drafts";
+import { pickCopyWorker } from "../jobs/copy-definition";
 import { MAX_SNAPSHOT_IDS, newestHost } from "./maintenance";
 import { shortId } from "./model";
 import { ForgetSnapshotsDialog, TagSnapshotsDialog } from "./snapshot-dialogs";
@@ -81,11 +83,14 @@ export interface SnapshotsTableProps {
    */
   rowActions?: (snapshot: ResticSnapshot, previous: ResticSnapshot | undefined) => React.ReactNode;
   /**
-   * maintenance adds a selection column and a menu on each row: forget
-   * snapshots and edit their tags, one or many at a time. Both are off
-   * while the repository's data is being deleted.
+   * maintenance adds a selection column and a menu on each row: copy
+   * snapshots into another repository, forget them and edit their tags,
+   * one or many at a time. All are off while the repository's data is
+   * being deleted.
    */
   maintenance?: boolean;
+  /** toolbar adds actions at the end of the table's top row (the repository page's Copy menu). */
+  toolbar?: React.ReactNode;
 }
 
 const ALL = "__all__";
@@ -107,6 +112,8 @@ interface CellCtx {
   locked: boolean;
   onForget: (list: ResticSnapshot[]) => void;
   onTag: (list: ResticSnapshot[]) => void;
+  /** onCopy opens the job form to copy the snapshots into another repository. */
+  onCopy: (list: ResticSnapshot[]) => void;
 }
 
 const CellContext = createContext<CellCtx | null>(null);
@@ -171,7 +178,7 @@ function PathsCell({ snapshot: s }: { snapshot: ResticSnapshot }) {
 
 /** ActionsCell holds the page's row actions and, with maintenance, the row's menu. */
 function ActionsCell({ snapshot: s }: { snapshot: ResticSnapshot }) {
-  const { rowActions, previous, maintenance, locked, onForget, onTag } = useCells();
+  const { rowActions, previous, maintenance, locked, onForget, onTag, onCopy } = useCells();
   return (
     <Stop>
       <span className="inline-flex items-center justify-end gap-0.5">
@@ -188,6 +195,10 @@ function ActionsCell({ snapshot: s }: { snapshot: ResticSnapshot }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={locked} onSelect={() => onCopy([s])}>
+                <Copy aria-hidden />
+                Copy to…
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={locked} onSelect={() => onTag([s])}>
                 <Tags aria-hidden />
                 Edit tags…
@@ -315,6 +326,7 @@ export function SnapshotsTable({
   workers,
   rowActions,
   maintenance = false,
+  toolbar,
 }: SnapshotsTableProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -411,6 +423,23 @@ export function SnapshotsTable({
   const [forgetting, setForgetting] = useState<ResticSnapshot[] | undefined>();
   const [tagging, setTagging] = useState<ResticSnapshot[] | undefined>();
   const locked = repository.deleting;
+  // A copy of chosen snapshots is finished in the job form, on the worker
+  // of their host when it can copy (it made them: near the source).
+  const onCopy = useCallback(
+    (list: ResticSnapshot[]) =>
+      void navigate({
+        to: "/jobs/new",
+        state: (prev) => ({
+          ...prev,
+          jobDraft: copyDraft({
+            sourceRepositoryId: repository.id,
+            snapshotIds: list.map((x) => x.id),
+            workerId: pickCopyWorker(workers, newestHost(list))?.id,
+          }),
+        }),
+      }),
+    [navigate, repository.id, workers],
+  );
   const cellCtx = useMemo<CellCtx>(
     () => ({
       names,
@@ -422,8 +451,9 @@ export function SnapshotsTable({
       locked,
       onForget: setForgetting,
       onTag: setTagging,
+      onCopy,
     }),
-    [names, previous, rowActions, maintenance, selectedIds, select, locked],
+    [names, previous, rowActions, maintenance, selectedIds, select, locked, onCopy],
   );
   const host = useMemo(() => newestHost(all ?? []), [all]);
 
@@ -478,6 +508,7 @@ export function SnapshotsTable({
             data && "Not listed yet"
           )}
         </span>
+        {toolbar}
       </div>
       {!canRefresh && (
         <p className="text-[13px] text-muted-foreground">
@@ -561,6 +592,10 @@ export function SnapshotsTable({
           className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 shadow-sm"
         >
           <span className="mr-1 text-[13px] font-medium">{selected.length} selected</span>
+          <Button size="sm" variant="outline" disabled={locked} onClick={() => onCopy(selected)}>
+            <Copy aria-hidden />
+            Copy to…
+          </Button>
           <Button
             size="sm"
             variant="outline"

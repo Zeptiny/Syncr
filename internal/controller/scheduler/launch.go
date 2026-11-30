@@ -292,7 +292,7 @@ func (s *Scheduler) create(ctx context.Context, p *pass, sc schedules.Schedule, 
 	_, err = s.jobs.Create(ctx, domain.Actor{UserID: sc.OwnerID, Role: domain.RoleUser}, jobs.CreateParams{
 		ID: r.JobID, ScheduleID: sc.ID, WorkerID: r.WorkerID, Kind: kind, Definition: sc.Definition,
 		RemoteIDs: refs.RemoteIDs, SearchTerms: refs.SearchTerms,
-		RepositoryID: refs.RepositoryID, ConcurrencyKeys: refs.ConcurrencyKeys,
+		RepositoryID: refs.RepositoryID, SourceRepositoryID: refs.SourceRepositoryID, ConcurrencyKeys: refs.ConcurrencyKeys,
 	})
 	switch {
 	case err == nil:
@@ -307,7 +307,7 @@ func (s *Scheduler) create(ctx context.Context, p *pass, sc schedules.Schedule, 
 			"the repository's data is being deleted; the schedule cannot run on it", true)
 	case errors.Is(err, jobs.ErrUnknownRepository):
 		return s.end(ctx, r, schedules.RunFailed, schedules.ReasonRepositoryUnavailable,
-			"the job's repository was deleted or is not the owner's; edit the schedule and resume it", true)
+			"a repository of the job was deleted or is not the owner's; edit the schedule and resume it", true)
 	case errors.Is(err, jobs.ErrUnknownRemote):
 		return s.end(ctx, r, schedules.RunFailed, schedules.ReasonRemoteUnavailable,
 			"a remote of the job was deleted or is not the owner's; edit the schedule and resume it", true)

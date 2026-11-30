@@ -102,6 +102,60 @@ func TestRepositoryJobCarriesItsKeys(t *testing.T) {
 	}
 }
 
+// TestCopyJobCarriesBothRepositories: a scheduled copy is created with its
+// destination, its source and both repositories' concurrency keys; a
+// source whose data is being deleted fails the run and pauses the
+// schedule.
+func TestCopyJobCarriesBothRepositories(t *testing.T) {
+	t.Parallel()
+	e, dst := resticEnv(t)
+	var err error
+	if e.kinds, err = jobkind.NewRegistry(jobkind.Transfer{}, backupKind{}, jobkind.ResticCopy{}); err != nil {
+		t.Fatal(err)
+	}
+	remote := e.addRemote("NAS")
+	src := restic.Repo{
+		ID: domain.NewResticRepoID(), OwnerID: e.alice.UserID, Name: "NAS local", RemoteID: remote, Path: "nas",
+		PasswordEnc: []byte("enc"), ResticID: strings.Repeat("cd", 32), FormatVersion: 2, CreatedAt: t0, UpdatedAt: t0, Version: 1,
+	}
+	if err := e.store.CreateRepo(context.Background(), src); err != nil {
+		t.Fatal(err)
+	}
+	e.repos.set(src.ID, remote, nil)
+	w := e.addWorker(worker{name: "nas", online: true, kinds: []string{"restic_copy"}, features: link.Features()})
+	in := e.input("nightly copy", schedules.Target{WorkerID: w})
+	in.Kind = "restic_copy"
+	in.Definition = fmt.Appendf(nil, `{"restic_copy":{"source_repository_id":%q,"destination_repository_id":%q}}`, src.ID, dst)
+	in.RepositoryID, in.SourceRepositoryID = dst, src.ID
+	in.Overlap = schedules.OverlapAllow // the next run launches beside the queued copy
+	sc := e.create(in)
+	e.clock.Set(t0.Add(time.Hour))
+	s := e.newScheduler(nil, nil)
+	e.tick(s)
+
+	js := e.jobsOf(sc.ID)
+	if len(js) != 1 {
+		t.Fatalf("jobs = %+v, want one", js)
+	}
+	keys := []string{jobkind.ResticRepoKey(dst), jobkind.ResticRepoKey(src.ID)}
+	slices.Sort(keys)
+	if j := js[0]; j.RepositoryID != dst || j.SourceRepositoryID != src.ID || !slices.Equal(j.ConcurrencyKeys, keys) || j.Kind != "restic_copy" {
+		t.Errorf("job repository %s, source %s, keys %v, kind %s", j.RepositoryID, j.SourceRepositoryID, j.ConcurrencyKeys, j.Kind)
+	}
+
+	e.repos.set(src.ID, domain.RemoteID{}, fmt.Errorf("the repository's data is being deleted: %w", domain.ErrFailedPrecondition))
+	e.clock.Advance(time.Hour)
+	e.tick(s)
+	if i := slices.IndexFunc(e.runs(sc.ID), func(r schedules.Run) bool {
+		return r.Status == schedules.RunFailed && r.Reason == schedules.ReasonRepositoryDeleting
+	}); i < 0 {
+		t.Errorf("runs = %+v, want one failed with %s", e.runs(sc.ID), schedules.ReasonRepositoryDeleting)
+	}
+	if got := e.schedule(sc.ID); got.Enabled || got.PausedReason != schedules.ReasonRepositoryDeleting {
+		t.Errorf("schedule enabled %v, paused reason %q", got.Enabled, got.PausedReason)
+	}
+}
+
 // TestRepositoryGoneOrDeleting: a launch on a repository that is gone, or
 // whose data is being deleted, fails the run and pauses the schedule.
 func TestRepositoryGoneOrDeleting(t *testing.T) {

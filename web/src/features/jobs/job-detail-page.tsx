@@ -62,6 +62,7 @@ import {
   withoutOneShot,
 } from "./bisync-definition";
 import { BisyncRecovery } from "./bisync-recovery";
+import { copyFilterSummary, copyOf } from "./copy-definition";
 import { isEditableKind } from "./definition";
 import { HookRunsPanel } from "./hook-runs";
 import { hookSummary, hooksState } from "./hooks";
@@ -289,6 +290,7 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
   const terminal = isTerminal(job.status);
   const transfer = transferOf(job);
   const bisync = bisyncOf(job.definition);
+  const copy = copyOf(job.definition);
   const worker = workers.data?.workers.find((w) => w.id === job.workerId);
   // Progress messages carry fresher counters than the last job message.
   const latest = terminal ? undefined : watch.samples.at(-1);
@@ -700,16 +702,31 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
                       ]
                     : [
                         { label: "Kind", value: kindLabel(job.kind) },
-                        ...(job.repository
+                        ...(copy
                           ? [
-                              {
-                                label: "Repository",
-                                value: job.repository.deleted
-                                  ? `${job.repository.name} (removed)`
-                                  : job.repository.name,
-                              },
+                              { label: "From", value: repositoryName(job.sourceRepository) },
+                              { label: "To", value: repositoryName(job.repository) },
+                              copy.snapshotIds.length > 0
+                                ? {
+                                    label: "Snapshots",
+                                    value: `${copy.snapshotIds.length} chosen: ${copy.snapshotIds
+                                      .slice(0, 10)
+                                      .map((id) => id.slice(0, 8))
+                                      .join(", ")}${copy.snapshotIds.length > 10 ? "…" : ""}`,
+                                  }
+                                : {
+                                    label: "Snapshots",
+                                    value: copyFilterSummary(copy)
+                                      ? "Those the filters select that the destination lacks"
+                                      : "Every one the destination lacks",
+                                  },
+                              ...(copy.snapshotIds.length === 0 && copyFilterSummary(copy)
+                                ? [{ label: "Filters", value: copyFilterSummary(copy) }]
+                                : []),
                             ]
-                          : []),
+                          : job.repository
+                            ? [{ label: "Repository", value: repositoryName(job.repository) }]
+                            : []),
                       ]),
                 // A backup of a remote reports the mirror's deletes under
                 // Mirrored, and a maintenance job moves no files: restic's
@@ -746,6 +763,12 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
       />
     </>
   );
+}
+
+/** repositoryName names a job's repository, saying when it was removed. */
+function repositoryName(r: Job["repository"]): string {
+  if (!r) return "–";
+  return r.deleted ? `${r.name} (removed)` : r.name;
 }
 
 /** optionSummary lists the options that differ from rclone's defaults. */

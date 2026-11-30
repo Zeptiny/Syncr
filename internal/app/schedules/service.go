@@ -322,7 +322,7 @@ func inputOf(sc Schedule) Input {
 		Name: sc.Name, Description: sc.Description, GroupID: sc.GroupID, Cron: sc.Cron, Timezone: sc.Timezone,
 		Target: sc.Target, Missed: sc.Missed, Overlap: sc.Overlap, Enabled: true,
 		Kind: sc.Kind, Definition: sc.Definition, RemoteIDs: sc.RemoteIDs, SearchTerms: terms,
-		RepositoryID: sc.RepositoryID, Contacts: sc.Contacts,
+		RepositoryID: sc.RepositoryID, SourceRepositoryID: sc.SourceRepositoryID, Contacts: sc.Contacts,
 	}
 }
 
@@ -346,7 +346,7 @@ func (c checked) apply(sc *Schedule, now time.Time) {
 	sc.Cron, sc.Timezone = c.expr.String(), c.in.Timezone
 	sc.Kind, sc.Definition = c.in.Kind, slices.Clone(c.in.Definition)
 	sc.RemoteIDs, sc.SearchText = c.remoteIDs, strings.Join(c.in.SearchTerms, "\n")
-	sc.RepositoryID = c.in.RepositoryID
+	sc.RepositoryID, sc.SourceRepositoryID = c.in.RepositoryID, c.in.SourceRepositoryID
 	sc.Target = Target{WorkerID: c.in.Target.WorkerID, Label: strings.ToLower(c.in.Target.Label)}
 	sc.Missed = c.in.Missed
 	if sc.Missed.Action == MissedSkip {
@@ -413,16 +413,19 @@ func (s *Service) check(ctx context.Context, owner domain.UserID, in Input) (che
 			return checked{}, err
 		}
 	}
-	// The repository's remote counts as one of the schedule's remotes, as
-	// it does for the jobs it launches: the remote's "used by" list and
-	// the remote filter then include the schedule.
-	remoteIDs := in.RemoteIDs
-	if !in.RepositoryID.IsZero() {
-		remoteID, err := s.checkRepository(ctx, owner, in.RepositoryID)
+	// The repositories' remotes count as the schedule's remotes, as they
+	// do for the jobs it launches: the remote's "used by" list and the
+	// remote filter then include the schedule.
+	remoteIDs := slices.Clone(in.RemoteIDs)
+	for _, id := range []domain.ResticRepoID{in.RepositoryID, in.SourceRepositoryID} {
+		if id.IsZero() {
+			continue
+		}
+		remoteID, err := s.checkRepository(ctx, owner, id)
 		if err != nil {
 			return checked{}, err
 		}
-		remoteIDs = append(slices.Clone(remoteIDs), remoteID)
+		remoteIDs = append(remoteIDs, remoteID)
 	}
 	c.remoteIDs = sortedIDs(remoteIDs)
 	if len(c.remoteIDs) > 0 {

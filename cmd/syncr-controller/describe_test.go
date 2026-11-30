@@ -145,6 +145,10 @@ func TestJobDescriberRestic(t *testing.T) {
 		{"a deleted repository", "restic_backup", backup(gone), nil, "Back up /srv/photos → Retired NAS", "Backup", false},
 		{"a check", "restic_check", []byte(`{"restic_check":{"repository_id":"` + vault.String() + `"}}`), nil, "Check Photos vault", "Check", false},
 		{"a data deletion", "restic_delete_data", []byte(`{"restic_delete_data":{"repository_id":"` + gone.String() + `"}}`), nil, "Retired NAS", "Delete data", false},
+		{"a copy", "restic_copy", []byte(`{"restic_copy":{"source_repository_id":"` + gone.String() + `","destination_repository_id":"` + vault.String() + `"}}`),
+			nil, "Copy snapshots from Retired NAS to Photos vault", "Copy snapshots", false},
+		{"a copy from another user's", "restic_copy", []byte(`{"restic_copy":{"source_repository_id":"` + theirs.String() + `","destination_repository_id":"` + vault.String() + `"}}`),
+			nil, "Copy snapshots from Unknown repository to Photos vault", "Copy snapshots", false},
 	}
 	for _, tt := range tests {
 		got, err := d.DescribeJob(t.Context(), owner, tt.kind, tt.definition, tt.output)

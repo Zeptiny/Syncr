@@ -53,20 +53,34 @@ function JobSummary({ schedule }: { schedule: Schedule }) {
   const t = transferOf(job);
   const bisync = bisyncOf(schedule.definition);
   const route = jobRoute(job);
-  const restic = resticSummary(schedule.definition, schedule.repository, schedule.remotes);
+  const restic = resticSummary(
+    schedule.definition,
+    schedule.repository,
+    schedule.remotes,
+    schedule.sourceRepository,
+  );
+  // A copy reads one repository and writes another: both open.
+  const repos = [schedule.sourceRepository, schedule.repository].filter(
+    (r): r is NonNullable<typeof r> => !!r && !r.deleted,
+  );
   if (restic)
     return (
       <div className="flex min-w-0 flex-col gap-1">
         <span className="font-medium">{restic.title}</span>
         {restic.detail && <span className="text-xs text-muted-foreground">{restic.detail}</span>}
-        {schedule.repository && !schedule.repository.deleted && (
-          <Link
-            to="/repositories/$repositoryId"
-            params={{ repositoryId: schedule.repository.id }}
-            className="w-fit text-xs text-primary hover:underline"
-          >
-            Open {schedule.repository.name}
-          </Link>
+        {repos.length > 0 && (
+          <span className="flex flex-wrap gap-x-3 gap-y-1">
+            {repos.map((r) => (
+              <Link
+                key={r.id}
+                to="/repositories/$repositoryId"
+                params={{ repositoryId: r.id }}
+                className="w-fit text-xs text-primary hover:underline"
+              >
+                Open {r.name}
+              </Link>
+            ))}
+          </span>
         )}
       </div>
     );

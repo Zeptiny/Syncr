@@ -46,6 +46,7 @@ const cases: Record<EditableKind, JobDefinition["operation"]["case"]> = {
   restic_forget: "resticForget",
   restic_check: "resticCheck",
   restic_prune: "resticPrune",
+  restic_copy: "resticCopy",
 };
 
 /** kindOf is the form kind of a definition, or undefined for one no form edits. */
@@ -220,6 +221,32 @@ export function transferDraft(t: DraftTarget): JobDraft | undefined {
       },
     },
     t.workerId,
+  );
+}
+
+/**
+ * copyDraft copies snapshots between two of the user's repositories: from
+ * a source (its chosen snapshots, if any: a one-off copy) or into a
+ * destination, the other one still to choose, on workerId if given.
+ */
+export function copyDraft(p: {
+  sourceRepositoryId?: string;
+  destinationRepositoryId?: string;
+  snapshotIds?: string[];
+  workerId?: string;
+}): JobDraft {
+  return makeJobDraft(
+    {
+      operation: {
+        case: "resticCopy",
+        value: {
+          sourceRepositoryId: p.sourceRepositoryId ?? "",
+          destinationRepositoryId: p.destinationRepositoryId ?? "",
+          snapshotIds: p.snapshotIds ?? [],
+        },
+      },
+    },
+    p.workerId,
   );
 }
 

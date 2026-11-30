@@ -21,6 +21,7 @@ describe("mock transport, milestone 4", () => {
     const { schedules } = await sched.listSchedules({});
     expect(schedules.map((s) => s.name)).toEqual([
       "Archive 2019 yearly check",
+      "Daily offsite copy",
       "Laptop projects",
       "Monthly deep check: photos",
       "Nightly Nextcloud photos backup",

@@ -33,6 +33,12 @@ describe("useResticRefreshOnEnd", () => {
     expect(invalidate).toHaveBeenCalledTimes(1);
   });
 
+  it("refetches after a copy too, even a failed one: the destination may have new snapshots", () => {
+    const { invalidate, rerender } = setup("restic_copy", JobStatus.RUNNING);
+    rerender(JobStatus.FAILED);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves a job first seen finished, and other kinds, alone", () => {
     expect(setup("restic_forget_snapshots", JobStatus.FAILED).invalidate).not.toHaveBeenCalled();
     const transfer = setup("rclone_transfer", JobStatus.RUNNING);

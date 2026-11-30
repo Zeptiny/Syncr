@@ -166,6 +166,13 @@ func (h *resticHandler) CreateRepository(ctx context.Context, req *connect.Reque
 		}
 		in.WorkerID = id
 	}
+	if s := m.GetCopyChunkerParamsFromRepositoryId(); s != "" {
+		id, err := domain.ParseResticRepoID(s)
+		if err != nil || id.IsZero() {
+			v.Add("copy_chunker_params_from_repository_id", "is not a valid repository ID")
+		}
+		in.CopyChunkerParamsFrom = id
+	}
 	if err := v.Err(); err != nil {
 		return nil, h.fail(ctx, procedure, err)
 	}

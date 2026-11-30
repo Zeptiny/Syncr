@@ -4,20 +4,23 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { HelpLink } from "@/features/docs/doc-link";
-import type { Job, Worker } from "@/gen/syncr/v1/api_pb";
+import type { Job, JobRepositoryRef, Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
 
 import type { Recovery } from "../repositories/maintenance";
 import { RepairIndexDialog, UnlockDialog } from "../repositories/maintenance-dialogs";
+import { lockedRepositories } from "./copy-definition";
 
 /**
  * ResticRecovery offers the maintenance a restic job's outcome calls for,
  * on its repository: "Remove stale locks…" after REPOSITORY_LOCKED, "Repair
- * index…" after INDEX_REPAIR_NEEDED or a check that suggests it. Its
- * dialog proposes the job's own worker: a lock that worker's restic left
- * is found stale only there. A job of someone else (canRun false) gets
- * only the help link; the button is off while the repository's data is
- * being deleted.
+ * index…" after INDEX_REPAIR_NEEDED or a check that suggests it. A copy
+ * locks two repositories: it offers to remove the locks of the one the
+ * worker found the lock in ("Remove stale locks from NAS documents…"), or
+ * of either when it could not tell. Its dialog proposes the job's own
+ * worker: a lock that worker's restic left is found stale only there. A
+ * job of someone else (canRun false) gets only the help link; the button
+ * is off while the repository's data is being deleted.
  */
 export function ResticRecovery({
   job,
@@ -30,22 +33,60 @@ export function ResticRecovery({
   canRun: boolean;
   workers?: Worker[];
 }) {
-  const [open, setOpen] = useState(false);
-  const repositoryId = job.repository?.id ?? "";
-  const q = useQuery(
-    ResticService.method.getRepository,
-    { repositoryId },
-    { enabled: canRun && repositoryId !== "" },
-  );
-  const repo = q.data?.repository;
+  const copy = !!job.sourceRepository && action === "unlock";
+  const targets = copy ? lockedRepositories(job) : job.repository ? [job.repository] : [];
   const help = (
-    <HelpLink page="restic" anchor={action === "unlock" ? "locks" : "repair-the-index"} />
+    <HelpLink
+      page="restic"
+      anchor={action === "unlock" ? (copy ? "locks-during-a-copy" : "locks") : "repair-the-index"}
+    />
   );
   if (!canRun) return <div className="mt-3 flex flex-wrap items-center gap-2">{help}</div>;
-  if (!repo) return null;
-  const Dialog = action === "unlock" ? UnlockDialog : RepairIndexDialog;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
+      {targets.map((t) => (
+        <RecoveryButton
+          key={t.id}
+          target={t}
+          job={job}
+          action={action}
+          named={copy}
+          workers={workers}
+        />
+      ))}
+      {help}
+    </div>
+  );
+}
+
+/** RecoveryButton opens the maintenance dialog of one repository, once it is loaded. */
+function RecoveryButton({
+  target,
+  job,
+  action,
+  named,
+  workers,
+}: {
+  target: JobRepositoryRef;
+  job: Job;
+  action: Recovery;
+  /** named puts the repository's name on the button (a copy's two repositories). */
+  named: boolean;
+  workers: Worker[];
+}) {
+  const [open, setOpen] = useState(false);
+  const q = useQuery(ResticService.method.getRepository, { repositoryId: target.id });
+  const repo = q.data?.repository;
+  if (!repo) return null;
+  const Dialog = action === "unlock" ? UnlockDialog : RepairIndexDialog;
+  const label =
+    action === "unlock"
+      ? named
+        ? `Remove stale locks from ${repo.name}…`
+        : "Remove stale locks…"
+      : "Repair index…";
+  return (
+    <>
       <Button
         size="sm"
         variant="outline"
@@ -54,12 +95,13 @@ export function ResticRecovery({
         onClick={() => setOpen(true)}
       >
         {action === "unlock" ? <LockOpen aria-hidden /> : <Wrench aria-hidden />}
-        {action === "unlock" ? "Remove stale locks…" : "Repair index…"}
+        {label}
       </Button>
-      {help}
       {repo.deleting && (
         <span className="text-xs text-muted-foreground">
-          The repository's data is being deleted.
+          {named
+            ? `The data of ${repo.name} is being deleted.`
+            : "The repository's data is being deleted."}
         </span>
       )}
       <Dialog
@@ -69,6 +111,6 @@ export function ResticRecovery({
         workers={workers}
         preferredWorker={job.workerId}
       />
-    </div>
+    </>
   );
 }

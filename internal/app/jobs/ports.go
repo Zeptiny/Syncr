@@ -12,19 +12,21 @@ import (
 // several calls. Errors wrap the domain sentinels named below; anything else
 // is an internal error. Returned values must not alias storage.
 type Repository interface {
-	// CreateJob inserts j with its RemoteIDs, RepositoryID and
-	// ConcurrencyKeys (stored as given), in one transaction (Version is
-	// stored as given, normally 1). ErrAlreadyExists if j.ID is taken;
-	// ErrNotFound if j.WorkerID does not exist or is removed (checked in the
-	// same statement, e.g. INSERT ... SELECT ... WHERE EXISTS (worker not
-	// removed)), or if the owner, one of the remotes, a non-zero
-	// ScheduleID or a non-zero RepositoryID does not exist (foreign keys;
-	// deleted remotes and repositories still exist).
+	// CreateJob inserts j with its RemoteIDs, RepositoryID,
+	// SourceRepositoryID and ConcurrencyKeys (stored as given), in one
+	// transaction (Version is stored as given, normally 1).
+	// ErrAlreadyExists if j.ID is taken; ErrNotFound if j.WorkerID does not
+	// exist or is removed (checked in the same statement, e.g. INSERT ...
+	// SELECT ... WHERE EXISTS (worker not removed)), or if the owner, one of
+	// the remotes, a non-zero ScheduleID, RepositoryID or SourceRepositoryID
+	// does not exist (foreign keys; deleted remotes and repositories still
+	// exist).
 	CreateJob(ctx context.Context, j Job) error
 
 	// GetJob returns a job. ErrNotFound if missing. Every method returning
 	// jobs returns them with their RemoteIDs (sorted by ID), SearchText,
-	// RepositoryID and ConcurrencyKeys (nil when there are none).
+	// RepositoryID, SourceRepositoryID and ConcurrencyKeys (nil when there
+	// are none).
 	GetJob(ctx context.Context, id domain.JobID) (Job, error)
 
 	// UpdateJob is an optimistic, version-checked update: if the stored
@@ -34,7 +36,8 @@ type Repository interface {
 	// Output), sets
 	// Version = j.Version + 1 and returns the stored job. The immutable
 	// fields (ID, WorkerID, OwnerID, Kind, Definition, CreatedAt,
-	// ScheduleID, RepositoryID, ConcurrencyKeys) are never written, nor are
+	// ScheduleID, RepositoryID, SourceRepositoryID, ConcurrencyKeys) are
+	// never written, nor are
 	// RemoteIDs and SearchText.
 	// ErrConflict if the version differs (the caller re-reads and
 	// re-decides), ErrNotFound if missing. SQL: UPDATE jobs SET ...,

@@ -4,24 +4,34 @@ import { FieldShell } from "@/components/app/descriptor-form";
 import { RepositoryPicker } from "@/components/app/repository-picker";
 import type { Repository } from "@/gen/syncr/v1/restic_pb";
 
-/** RepositoryField is the labelled repository picker of the restic editors. */
+/**
+ * RepositoryField is the labelled repository picker of the restic editors.
+ * label and help replace "Repository" and its usual explanation (a copy
+ * has two: From and To); unavailable refuses some repositories, saying why.
+ */
 export function RepositoryField({
   id,
   repositories,
   value,
   onChange,
   error,
+  label = "Repository",
+  help = "Jobs on the same repository run one after another.",
+  unavailable,
 }: {
   id: string;
   repositories: Repository[];
   value: string;
   onChange: (id: string) => void;
   error?: string;
+  label?: string;
+  help?: React.ReactNode;
+  unavailable?: (r: Repository) => string | undefined;
 }) {
   return (
     <FieldShell
       id={id}
-      label="Repository"
+      label={label}
       error={error}
       help={
         repositories.length === 0 ? (
@@ -33,7 +43,7 @@ export function RepositoryField({
             first.
           </>
         ) : (
-          "Jobs on the same repository run one after another."
+          help
         )
       }
     >
@@ -43,6 +53,7 @@ export function RepositoryField({
         value={value}
         onChange={onChange}
         invalid={!!error}
+        unavailable={unavailable}
         className="bg-card"
       />
     </FieldShell>

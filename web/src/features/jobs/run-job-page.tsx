@@ -15,6 +15,7 @@ import {
   WorkerAdminService,
   type Job,
   type RunJobRequestSchema,
+  type Worker,
 } from "@/gen/syncr/v1/api_pb";
 import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
@@ -39,6 +40,7 @@ import {
   type JobDefinitionState,
 } from "./definition";
 import { noChecksumLookup, type NoChecksumLookup } from "./checksums";
+import { copyWorkerProblem } from "./copy-definition";
 import { JobDefinitionEditor } from "./job-definition-editor";
 
 /** RunJobState is the run-job form: a worker and the job definition. */
@@ -61,11 +63,18 @@ export function fromJob(job: Job): RunJobState {
 
 /**
  * validateRunJob checks what the browser can check before sending.
- * noChecksum tells the remotes that keep no checksums.
+ * noChecksum tells the remotes that keep no checksums; worker, when given,
+ * is the chosen worker, which must be able to run a copy.
  */
-export function validateRunJob(s: RunJobState, noChecksum?: NoChecksumLookup): Errors {
+export function validateRunJob(
+  s: RunJobState,
+  noChecksum?: NoChecksumLookup,
+  worker?: Worker,
+): Errors {
   const e: Errors = validateDefinition(s.definition, noChecksum);
   if (!s.workerId) e.worker = "Choose the worker that runs the job.";
+  else if (worker && s.definition.kind === "restic_copy" && copyWorkerProblem(worker))
+    e.worker = `${worker.name} cannot copy snapshots: upgrade it, or choose another worker.`;
   return e;
 }
 
@@ -104,7 +113,7 @@ export interface RunJobPageProps {
 
 /**
  * RunJobPage queues a job on a worker: a transfer, a two-way sync, a
- * backup, a retention run, a check or a prune.
+ * backup, a retention run, a check, a prune or a copy of snapshots.
  */
 export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
   const navigate = useNavigate();
@@ -125,7 +134,11 @@ export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(undefined);
-    const local = validateRunJob(s, noChecksumLookup(remotes.data?.remotes ?? [], backends));
+    const local = validateRunJob(
+      s,
+      noChecksumLookup(remotes.data?.remotes ?? [], backends),
+      worker,
+    );
     setErrors(local);
     if (Object.keys(local).length) return;
     try {

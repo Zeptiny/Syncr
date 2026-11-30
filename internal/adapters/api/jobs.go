@@ -157,6 +157,9 @@ func (h *jobHandler) protoJobs(ctx context.Context, js []jobs.Job) ([]*syncrv1.J
 		if !j.RepositoryID.IsZero() {
 			msg.Repository = repositoryRefToProto(j.RepositoryID, repos[j.RepositoryID])
 		}
+		if !j.SourceRepositoryID.IsZero() {
+			msg.SourceRepository = repositoryRefToProto(j.SourceRepositoryID, repos[j.SourceRepositoryID])
+		}
 		if blocker, ok := waiting[j.ID]; ok {
 			msg.WaitingForJobId = blocker.String()
 		}
@@ -219,8 +222,10 @@ func (h *jobHandler) repositoryRefs(ctx context.Context, js []jobs.Job) (map[dom
 	}
 	var ids []domain.ResticRepoID
 	for _, j := range js {
-		if !j.RepositoryID.IsZero() && !slices.Contains(ids, j.RepositoryID) {
-			ids = append(ids, j.RepositoryID)
+		for _, id := range []domain.ResticRepoID{j.RepositoryID, j.SourceRepositoryID} {
+			if !id.IsZero() && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
 		}
 	}
 	if len(ids) == 0 {
@@ -407,7 +412,7 @@ func (h *jobHandler) RunJob(ctx context.Context, req *connect.Request[syncrv1.Ru
 	}
 	j, err := h.jobs.Create(ctx, actor, jobs.CreateParams{
 		WorkerID: workerID, Kind: kind, Definition: encoded, RemoteIDs: refs.RemoteIDs, SearchTerms: refs.SearchTerms,
-		RepositoryID: refs.RepositoryID, ConcurrencyKeys: refs.ConcurrencyKeys,
+		RepositoryID: refs.RepositoryID, SourceRepositoryID: refs.SourceRepositoryID, ConcurrencyKeys: refs.ConcurrencyKeys,
 	})
 	switch {
 	case errors.Is(err, jobs.ErrUnknownRemote):

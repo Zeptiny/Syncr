@@ -38,6 +38,7 @@ import { UserRole, UserSchema, UserService } from "@/gen/syncr/v1/users_pb";
 import * as fx from "@/test/fixtures";
 
 import * as bisyncMock from "./bisync";
+import * as copyMock from "./copy";
 import { Enrollments } from "./enrollment";
 import * as hooksMock from "./hooks";
 import { registerM4 } from "./m4";
@@ -90,6 +91,7 @@ export function createMockTransport(): Transport {
   applyM7Workers(workers);
   remoteBackupMock.applyWorkers(workers);
   maintenanceMock.applyWorkers(workers);
+  copyMock.applyWorkers(workers);
   workers.push(m6.atticWorker(now));
   const enrollments = new Enrollments(workers);
   let remotes = [...fx.remotes(now), m6.verifiedRemote(now), bisyncMock.r2Remote(now)].sort(
@@ -103,6 +105,14 @@ export function createMockTransport(): Transport {
   const nasDocs = m5data.repositories.find((r) => r.repo.id === m5mock.ids.nasDocs);
   const maintenanceJobs = nasDocs ? maintenanceMock.history(now, nasDocs) : [];
   maintenanceMock.applyStats(m5data.repositories, now);
+  // Offsite B2 holds copies of the NAS documents (after their maintenance).
+  const offsite = nasDocs ? copyMock.repository(now, nasDocs) : undefined;
+  const copies = nasDocs && offsite ? copyMock.history(now, nasDocs, offsite) : undefined;
+  if (offsite && copies) {
+    m5data.repositories.push(offsite);
+    hist.schedules.push(copies.schedule);
+    hist.runs.push(...copies.runs);
+  }
   const fromRemote = remoteBackupMock.history(now, remoteRepo);
   hist.schedules.push(fromRemote.schedule);
   hist.runs.push(...fromRemote.runs);
@@ -123,6 +133,7 @@ export function createMockTransport(): Transport {
     ...fromRemote.jobs,
     remoteBackupMock.runningJob(now),
     ...maintenanceJobs,
+    ...(copies?.jobs ?? []),
   ].sort(
     (a, b) =>
       timestampMs(b.createdAt ?? timestampFromMs(0)) -
@@ -311,6 +322,7 @@ export function createMockTransport(): Transport {
       kind: restic?.kind ?? (twoWay ? bisyncMock.KIND : "rclone_transfer"),
       title: restic?.title ?? twoWay?.title ?? "",
       repository: restic?.repository,
+      sourceRepository: restic?.sourceRepository,
       status: JobStatus.QUEUED,
       ownerId: p.ownerId,
       createdAt: timestampFromMs(Date.now()),
@@ -694,7 +706,12 @@ export function createMockTransport(): Transport {
           if (req.workerId && j.workerId !== req.workerId) return false;
           if (req.scheduleId && j.scheduleId !== req.scheduleId) return false;
           if (req.remoteId && !j.remotes.some((r) => r.id === req.remoteId)) return false;
-          if (req.repositoryId && j.repository?.id !== req.repositoryId) return false;
+          if (
+            req.repositoryId &&
+            j.repository?.id !== req.repositoryId &&
+            j.sourceRepository?.id !== req.repositoryId
+          )
+            return false;
           if (req.kinds.length && !req.kinds.includes(j.kind)) return false;
           const at = timestampMs(j.createdAt ?? timestampFromMs(0));
           if (at < after || at > before) return false;
@@ -704,6 +721,7 @@ export function createMockTransport(): Transport {
               ...j.remotes.map((r) => r.name),
               j.title,
               j.repository?.name ?? "",
+              j.sourceRepository?.name ?? "",
               op?.case === "rcloneTransfer"
                 ? `${op.value.source?.path} ${op.value.destination?.path}`
                 : "",

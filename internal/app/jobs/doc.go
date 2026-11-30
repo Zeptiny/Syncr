@@ -69,7 +69,9 @@
 // (ErrUnknownRepository for another user's or a deleted one;
 // ErrRepositoryDeleting while its data is being deleted, except for the
 // deletion job, created with its reserved ID), adds the repository's remote
-// to RemoteIDs and its name to the search text. Jobs also carry
+// to RemoteIDs and its name to the search text; a copy's source
+// (CreateParams.SourceRepositoryID) is checked the same way, but is never
+// usable while its data is being deleted. Jobs also carry
 // concurrency keys, set at creation and never changed (restic jobs hold
 // "restic-repo:<id>"). A queued job is started only when no older
 // unfinished job (by CreatedAt, then ID) shares one of its keys: the

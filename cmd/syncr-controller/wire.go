@@ -598,8 +598,8 @@ func (d jobDescriber) DescribeJob(ctx context.Context, owner domain.UserID, kind
 				}
 			}
 		}
-		if !refs.RepositoryID.IsZero() && d.repos != nil {
-			rs, err := d.repos.Names(ctx, []domain.ResticRepoID{refs.RepositoryID})
+		if ids := refs.RepositoryIDs(); len(ids) > 0 && d.repos != nil {
+			rs, err := d.repos.Names(ctx, ids)
 			if err != nil {
 				return notifications.JobDescription{}, fmt.Errorf("describe a %s job: %w", kind, err)
 			}

@@ -167,6 +167,10 @@ func kindRemote(id domain.RemoteID, r remotes.Resolved) jobkind.Remote {
 // "repository_unavailable". It matches domain.ErrNotFound.
 var errRepositoryUnavailable = fmt.Errorf("repository unavailable: %w", domain.ErrNotFound)
 
+// errSourceRepositoryUnavailable is errRepositoryUnavailable for the
+// repository a job reads from (a copy's source), which it matches.
+var errSourceRepositoryUnavailable = fmt.Errorf("source %w", errRepositoryUnavailable)
+
 // Specs is the SpecBuilder of a controller: it builds a queued job's spec
 // from its stored definition with the job kinds, the owner's resolved
 // remotes and, for restic jobs, the owner's resolved repository. It holds no state and is safe for concurrent use.
@@ -263,7 +267,8 @@ func (s *Specs) TimeLimitOf(j jobs.Job) time.Duration {
 // remote whose backend needs a feature w lacks (jobkind.BackendFeature); a
 // *MissingHooksError when w does not define a hook the job names; a
 // *SourceMethodError when the job is a backup of a remote and w reported
-// that it cannot use its method; errRepositoryUnavailable when its repository is gone; domain.ErrNotFound
+// that it cannot use its method; errRepositoryUnavailable when its repository is gone
+// (errSourceRepositoryUnavailable, which matches it, for a copy's source); domain.ErrNotFound
 // (from Resolve or the kind) when a remote is missing, deleted or not the
 // owner's; whatever else the Resolves return (domain.ErrFailedPrecondition
 // for credentials or a password that cannot be decrypted, store errors to
@@ -330,25 +335,34 @@ func (s *Specs) Build(ctx context.Context, j jobs.Job, w workers.Info) (*syncrv1
 		}
 	}
 	in := jobkind.Resolved{Remotes: make(map[domain.RemoteID]jobkind.Remote)}
-	remoteIDs := refs.RemoteIDs
-	if id := refs.RepositoryID; !id.IsZero() {
+	remoteIDs := slices.Clone(refs.RemoteIDs)
+	// The repository and, for a copy, the one it reads from: either gone
+	// fails the job with "repository_unavailable".
+	for _, id := range refs.RepositoryIDs() {
+		what, unavailable := "repository", errRepositoryUnavailable
+		if id == refs.SourceRepositoryID {
+			what, unavailable = "source repository", errSourceRepositoryUnavailable
+		}
 		if s.repos == nil {
-			return nil, fmt.Errorf("job %s: repository %s: %w: no repository service is configured", j.ID, id, errRepositoryUnavailable)
+			return nil, fmt.Errorf("job %s: %s %s: %w: no repository service is configured", j.ID, what, id, unavailable)
 		}
 		repo, err := s.repos.Resolve(ctx, j.OwnerID, id)
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
 			// errRepositoryUnavailable first: it also matches ErrNotFound.
-			return nil, fmt.Errorf("job %s: repository %s: %w", j.ID, id, errRepositoryUnavailable)
+			return nil, fmt.Errorf("job %s: %s %s: %w", j.ID, what, id, unavailable)
 		case err != nil:
-			return nil, fmt.Errorf("job %s: resolve its repository: %w", j.ID, err)
+			return nil, fmt.Errorf("job %s: resolve its %s: %w", j.ID, what, err)
+		}
+		if in.Repositories == nil {
+			in.Repositories = make(map[domain.ResticRepoID]jobkind.Repository, 2)
 		}
 		// The requested ID is authoritative.
-		in.Repositories = map[domain.ResticRepoID]jobkind.Repository{id: {
+		in.Repositories[id] = jobkind.Repository{
 			ID: id, RemoteID: repo.RemoteID, Path: repo.Path, Password: repo.Password, ResticID: repo.ResticID,
-		}}
+		}
 		if !slices.Contains(remoteIDs, repo.RemoteID) {
-			remoteIDs = append(slices.Clone(remoteIDs), repo.RemoteID)
+			remoteIDs = append(remoteIDs, repo.RemoteID)
 		}
 	}
 	if len(remoteIDs) > 0 {

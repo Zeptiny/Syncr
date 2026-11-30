@@ -143,7 +143,8 @@ func (h *history) events() ([]event, error) {
 	var out []event
 	ticks := map[time.Time]bool{}
 	downFrom, downUntil := controllerDown(h.now)
-	for _, d := range slices.Concat(demoSchedules(h.now), demoResticSchedules(h.now), demoBisyncSchedules(h.now), demoRemoteBackupSchedules(h.now)) {
+	for _, d := range slices.Concat(demoSchedules(h.now), demoResticSchedules(h.now), demoBisyncSchedules(h.now), demoRemoteBackupSchedules(h.now),
+		demoCopySchedules(h.now)) {
 		e, err := cronexpr.Parse(d.cron, d.timezone)
 		if err != nil {
 			return nil, fmt.Errorf("schedule %q: %w", d.name, err)
@@ -193,7 +194,7 @@ func (h *history) events() ([]event, error) {
 		}})
 	}
 	for i, dj := range slices.Concat(demoJobs(), demoResticJobs(), demoBisyncJobs(h.now), demoRemoteBackupJobs(), demoCryptJobs(), demoRemoteTypesJobs(),
-		demoMaintenanceJobs(h.now)) {
+		demoMaintenanceJobs(h.now), demoCopyJobs(h.now)) {
 		at := h.now.Add(-dj.created)
 		out = append(out, event{at: at, order: orderJob, do: func(ctx context.Context) error {
 			if err := h.manualJob(ctx, dj, at); err != nil {
@@ -234,8 +235,8 @@ func (h *history) create(ctx context.Context, ss *seededSchedule) error {
 	in := schedules.Input{
 		Name: d.name, Description: d.description, Cron: d.cron, Timezone: d.timezone, Missed: d.missed, Overlap: d.overlap,
 		Enabled: true, Kind: kind, Definition: enc, RemoteIDs: refs.RemoteIDs, SearchTerms: refs.SearchTerms,
-		RepositoryID: refs.RepositoryID,
-		Target:       schedules.Target{Label: d.label},
+		RepositoryID: refs.RepositoryID, SourceRepositoryID: refs.SourceRepositoryID,
+		Target: schedules.Target{Label: d.label},
 	}
 	if d.worker != "" {
 		in.Target = schedules.Target{WorkerID: h.s.Workers[d.worker]}

@@ -52,6 +52,7 @@ import type { User } from "@/gen/syncr/v1/users_pb";
 import * as fx from "@/test/fixtures";
 
 import * as bisync from "./bisync";
+import * as copyMock from "./copy";
 import * as maintenance from "./maintenance";
 import * as remoteBackup from "./remote-backup";
 import { next } from "./cron";
@@ -1160,6 +1161,8 @@ export interface M5 {
         kind: string;
         title: string;
         repository: MessageInit<JobRepositoryRef>;
+        /** sourceRepository is a copy's source (repository is its destination). */
+        sourceRepository?: MessageInit<JobRepositoryRef>;
         remotes: { id: string; name: string; backendType: string }[];
       }
     | undefined;
@@ -1181,6 +1184,7 @@ const cases: Record<string, string> = {
   resticCheck: "restic_check",
   resticRestore: "restic_restore",
   resticDeleteData: "restic_delete_data",
+  resticCopy: copyMock.KIND,
   ...maintenance.cases,
 };
 
@@ -1257,7 +1261,10 @@ export function createM5(d: M5Deps): M5 {
     s.latestSnapshotBytes = latest?.summary?.totalBytesProcessed ?? 0n;
     s.snapshotsRefreshedAt = r.refreshedAt === undefined ? undefined : ts(r.refreshedAt);
     s.snapshotsStale = r.stale || r.refreshedAt === undefined;
-    s.scheduleCount = d.schedules.filter((x) => x.repository?.id === r.repo.id).length;
+    // A copy's schedule counts on both of its repositories.
+    s.scheduleCount = d.schedules.filter(
+      (x) => x.repository?.id === r.repo.id || x.sourceRepository?.id === r.repo.id,
+    ).length;
     return r.repo;
   };
 
@@ -1281,15 +1288,18 @@ export function createM5(d: M5Deps): M5 {
     }
   };
 
+  // A job holds the keys of its repositories: a copy, both of them.
+  const keys = (j: Job) =>
+    [j.repository?.id, j.sourceRepository?.id].filter((x): x is string => !!x);
   const blocker = (j: Job): Job | undefined => {
-    const repoId = j.repository?.id;
-    if (!repoId) return undefined;
+    const mine = keys(j);
+    if (!mine.length) return undefined;
     const mineAt = timestampMs(j.createdAt ?? ts(0));
     return d.jobs
       .filter(
         (x) =>
           x.id !== j.id &&
-          x.repository?.id === repoId &&
+          keys(x).some((k) => mine.includes(k)) &&
           active(x.status) &&
           timestampMs(x.createdAt ?? ts(0)) <= mineAt,
       )
@@ -1304,6 +1314,18 @@ export function createM5(d: M5Deps): M5 {
     const op = j.definition?.operation;
     if (!r || !op) return;
     if (maintenance.MUTATING.has(j.kind) && r.repo.stats) r.repo.stats.statsStale = true;
+    // A copy changes its destination (r), never its source.
+    if (
+      copyMock.finish(
+        j,
+        mine().find((x) => x.repo.id === j.sourceRepository?.id),
+        r,
+      )
+    ) {
+      if (r.repo.stats) r.repo.stats.statsStale = true;
+      settle();
+      return;
+    }
     // Unlocking and repairing the index leave the snapshots as they were.
     if (maintenance.finish(j, r)) {
       settle();
@@ -1432,6 +1454,23 @@ export function createM5(d: M5Deps): M5 {
   const describe: M5["describe"] = (def) => {
     const op = def?.operation;
     if (!op?.case || !(op.case in cases) || op.case === "rcloneTransfer") return undefined;
+    if (op.case === "resticCopy") {
+      const repo = (id: string) => repos.find((x) => x.repo.id === id);
+      const name = (id: string) => repo(id)?.repo.name ?? "a repository";
+      const ref = (id: string) => ({ id, name: name(id), deleted: false });
+      const both = [op.value.sourceRepositoryId, op.value.destinationRepositoryId];
+      return {
+        kind: copyMock.KIND,
+        title: copyMock.title(def, name) ?? "",
+        repository: ref(op.value.destinationRepositoryId),
+        sourceRepository: ref(op.value.sourceRepositoryId),
+        remotes: both
+          .map((id) => repo(id)?.repo.remote)
+          .filter((r) => !!r)
+          .filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i)
+          .map((r) => ({ id: r.id, name: r.name, backendType: r.backendType })),
+      };
+    }
     const repoId = (op.value as { repositoryId: string }).repositoryId;
     const r = repos.find((x) => x.repo.id === repoId);
     const name = r?.repo.name ?? "a repository";
@@ -1498,6 +1537,8 @@ export function createM5(d: M5Deps): M5 {
       return [{ field, message: "restores cannot be scheduled" }];
     if (op.case in maintenance.cases && forSchedule)
       return maintenance.check(def, { forSchedule, workers: d.workers });
+    if (op.case === "resticCopy")
+      return copyMock.check(def, { forSchedule, mine: mine(), workers: d.workers, workerId });
     const v: Violation[] = [];
     const repoId = (op.value as { repositoryId: string }).repositoryId;
     const r = mine().find((x) => x.repo.id === repoId);
@@ -1583,6 +1624,26 @@ export function createM5(d: M5Deps): M5 {
             field: "worker_id",
             message: "choose the worker whose disk holds this repository",
           });
+        // The chunker parameters of another repository (restic init
+        // --copy-chunker-params), as the controller checks them.
+        const chunker = "copy_chunker_params_from_repository_id";
+        if (input.copyChunkerParamsFromRepositoryId) {
+          const from = mine().find((r) => r.repo.id === input.copyChunkerParamsFromRepositoryId);
+          if (input.mode !== RepositoryCreateMode.INIT)
+            v.push({
+              field: chunker,
+              message: "can only be set when a new repository is initialized",
+            });
+          else if (!from) v.push({ field: chunker, message: "is not one of your repositories" });
+          else if (from.repo.deleting)
+            v.push({ field: chunker, message: "its data is being deleted" });
+          else if (isLocal(from.repo.remoteId) && !input.workerId)
+            v.push({
+              field: "worker_id",
+              message:
+                "choose the worker whose disk holds the repository whose chunker parameters are copied",
+            });
+        }
         if (v.length) throw d.invalid(v);
         if (!remote) throw d.invalid(v);
         const path = input.path.replace(/^\/+|\/+$/g, "");
@@ -1656,8 +1717,14 @@ export function createM5(d: M5Deps): M5 {
         r.repo.description = req.description.trim();
         r.repo.version++;
         r.repo.updatedAt = ts(Date.now());
-        for (const j of d.jobs) if (j.repository?.id === r.repo.id) j.repository.name = name;
-        for (const s of d.schedules) if (s.repository?.id === r.repo.id) s.repository.name = name;
+        for (const j of d.jobs) {
+          if (j.repository?.id === r.repo.id) j.repository.name = name;
+          if (j.sourceRepository?.id === r.repo.id) j.sourceRepository.name = name;
+        }
+        for (const s of d.schedules) {
+          if (s.repository?.id === r.repo.id) s.repository.name = name;
+          if (s.sourceRepository?.id === r.repo.id) s.sourceRepository.name = name;
+        }
         return { repository: stats(r) };
       },
       deleteRepository: (req) => {

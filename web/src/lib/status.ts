@@ -119,6 +119,7 @@ export const jobKinds: string[] = [
   "restic_repair_index",
   "restic_forget_snapshots",
   "restic_tag",
+  "restic_copy",
 ];
 
 /** isResticKind reports whether a job kind works on a restic repository. */
@@ -153,6 +154,8 @@ export function kindLabel(kind: string): string {
       return "Forget snapshots";
     case "restic_tag":
       return "Tag snapshots";
+    case "restic_copy":
+      return "Copy snapshots";
     default:
       return kind.replaceAll("_", " ");
   }

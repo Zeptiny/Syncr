@@ -31,9 +31,10 @@
 //     recomputes NextRunAt only when Cron, Timezone or Enabled changed.
 //   - A definition on a restic repository (Milestone 5) needs a live
 //     repository of the owner whose data is not being deleted
-//     (RepositoryChecker; ErrUnknownRepository, ErrRepositoryDeleting).
-//     Deleting a repository's data pauses its schedules
-//     (ReasonRepositoryDeleting).
+//     (RepositoryChecker; ErrUnknownRepository, ErrRepositoryDeleting); a
+//     copy's source (Input.SourceRepositoryID) too. Deleting a
+//     repository's data pauses its schedules, the copies from it
+//     included (ReasonRepositoryDeleting).
 //   - Runs that cannot launch for a permanent reason (worker removed,
 //     definition no longer valid, a remote or the repository gone, owner
 //     disabled) fail and pause the schedule with PausedReason set (EndRun

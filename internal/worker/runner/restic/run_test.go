@@ -35,7 +35,7 @@ func TestNewRegistersEveryResticKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"restic_backup", "restic_check", "restic_delete_data", "restic_forget", "restic_forget_snapshots",
+		"restic_backup", "restic_check", "restic_copy", "restic_delete_data", "restic_forget", "restic_forget_snapshots",
 		"restic_init", "restic_prune", "restic_repair_index", "restic_restore", "restic_snapshots", "restic_tag", "restic_unlock",
 	}
 	if got := reg.Kinds(); !slices.Equal(got, want) {

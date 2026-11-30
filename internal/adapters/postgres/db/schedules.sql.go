@@ -99,7 +99,7 @@ const createSchedule = `-- name: CreateSchedule :exec
 INSERT INTO schedules (
     id, owner_id, name, description, cron, timezone, kind, definition, search_text,
     worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason,
-    next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id
+    next_run_at, last_fired_at, created_at, updated_at, version, repository_id, source_repository_id, group_id
 ) VALUES (
     $1::uuid, $2::uuid, $3::text, $4::text,
     $5::text, $6::text, $7::text, $8::jsonb,
@@ -108,34 +108,35 @@ INSERT INTO schedules (
     $15::boolean, $16::text,
     $17::timestamptz, $18::timestamptz,
     $19::timestamptz, $20::timestamptz, $21::bigint,
-    $22::uuid, $23::uuid
+    $22::uuid, $23::uuid, $24::uuid
 )
 `
 
 type CreateScheduleParams struct {
-	ID           pgtype.UUID
-	OwnerID      pgtype.UUID
-	Name         string
-	Description  string
-	Cron         string
-	Timezone     string
-	Kind         string
-	Definition   []byte
-	SearchText   string
-	WorkerID     pgtype.UUID
-	WorkerLabel  *string
-	MissedAction string
-	MaxDelayNs   int64
-	Overlap      string
-	Enabled      bool
-	PausedReason string
-	NextRunAt    pgtype.Timestamptz
-	LastFiredAt  pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	Version      int64
-	RepositoryID pgtype.UUID
-	GroupID      pgtype.UUID
+	ID                 pgtype.UUID
+	OwnerID            pgtype.UUID
+	Name               string
+	Description        string
+	Cron               string
+	Timezone           string
+	Kind               string
+	Definition         []byte
+	SearchText         string
+	WorkerID           pgtype.UUID
+	WorkerLabel        *string
+	MissedAction       string
+	MaxDelayNs         int64
+	Overlap            string
+	Enabled            bool
+	PausedReason       string
+	NextRunAt          pgtype.Timestamptz
+	LastFiredAt        pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	Version            int64
+	RepositoryID       pgtype.UUID
+	SourceRepositoryID pgtype.UUID
+	GroupID            pgtype.UUID
 }
 
 func (q *Queries) CreateSchedule(ctx context.Context, arg CreateScheduleParams) error {
@@ -162,6 +163,7 @@ func (q *Queries) CreateSchedule(ctx context.Context, arg CreateScheduleParams) 
 		arg.UpdatedAt,
 		arg.Version,
 		arg.RepositoryID,
+		arg.SourceRepositoryID,
 		arg.GroupID,
 	)
 	return err
@@ -279,7 +281,7 @@ func (q *Queries) GetRun(ctx context.Context, id pgtype.UUID) (GetRunRow, error)
 }
 
 const getSchedule = `-- name: GetSchedule :one
-SELECT id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id FROM schedules WHERE id = $1::uuid
+SELECT id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id, source_repository_id FROM schedules WHERE id = $1::uuid
 `
 
 func (q *Queries) GetSchedule(ctx context.Context, id pgtype.UUID) (Schedule, error) {
@@ -309,6 +311,7 @@ func (q *Queries) GetSchedule(ctx context.Context, id pgtype.UUID) (Schedule, er
 		&i.Version,
 		&i.RepositoryID,
 		&i.GroupID,
+		&i.SourceRepositoryID,
 	)
 	return i, err
 }
@@ -331,7 +334,7 @@ func (q *Queries) GetScheduleGroup(ctx context.Context, id pgtype.UUID) (Schedul
 }
 
 const getSchedules = `-- name: GetSchedules :many
-SELECT id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id FROM schedules WHERE id = ANY ($1::uuid[]) ORDER BY id
+SELECT id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id, source_repository_id FROM schedules WHERE id = ANY ($1::uuid[]) ORDER BY id
 `
 
 func (q *Queries) GetSchedules(ctx context.Context, ids []pgtype.UUID) ([]Schedule, error) {
@@ -367,6 +370,7 @@ func (q *Queries) GetSchedules(ctx context.Context, ids []pgtype.UUID) ([]Schedu
 			&i.Version,
 			&i.RepositoryID,
 			&i.GroupID,
+			&i.SourceRepositoryID,
 		); err != nil {
 			return nil, err
 		}
@@ -579,7 +583,7 @@ func (q *Queries) LatestRuns(ctx context.Context, scheduleIds []pgtype.UUID) ([]
 }
 
 const listDueSchedules = `-- name: ListDueSchedules :many
-SELECT id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id FROM schedules
+SELECT id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id, source_repository_id FROM schedules
 WHERE enabled AND next_run_at IS NOT NULL AND next_run_at <= $1::timestamptz
 ORDER BY next_run_at, id
 LIMIT $2::bigint
@@ -624,6 +628,7 @@ func (q *Queries) ListDueSchedules(ctx context.Context, arg ListDueSchedulesPara
 			&i.Version,
 			&i.RepositoryID,
 			&i.GroupID,
+			&i.SourceRepositoryID,
 		); err != nil {
 			return nil, err
 		}
@@ -847,7 +852,7 @@ func (q *Queries) ListScheduleRemotes(ctx context.Context, scheduleIds []pgtype.
 }
 
 const listSchedules = `-- name: ListSchedules :many
-SELECT id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id FROM schedules
+SELECT id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id, source_repository_id FROM schedules
 WHERE ($1::uuid IS NULL OR owner_id = $1::uuid)
   AND ($2::uuid IS NULL OR EXISTS (
       SELECT 1 FROM schedule_remotes sr
@@ -857,7 +862,8 @@ WHERE ($1::uuid IS NULL OR owner_id = $1::uuid)
       SELECT 1 FROM schedule_contacts sc
       WHERE sc.schedule_id = schedules.id AND sc.contact_id = $3::uuid
   ))
-  AND ($4::uuid IS NULL OR repository_id = $4::uuid)
+  AND ($4::uuid IS NULL OR repository_id = $4::uuid
+       OR source_repository_id = $4::uuid)
 ORDER BY lower(name) COLLATE "C", id
 `
 
@@ -870,8 +876,9 @@ type ListSchedulesParams struct {
 
 // Every NULL filter matches all schedules. The remote filter matches
 // schedule_remotes_remote_idx, the contact filter
-// schedule_contacts_contact_idx, the repository filter
-// schedules_repository_idx.
+// schedule_contacts_contact_idx, the repository filter (a schedule on the
+// repository or of copies from it) schedules_repository_idx and
+// schedules_source_repository_idx.
 func (q *Queries) ListSchedules(ctx context.Context, arg ListSchedulesParams) ([]Schedule, error) {
 	rows, err := q.db.Query(ctx, listSchedules,
 		arg.OwnerID,
@@ -910,6 +917,7 @@ func (q *Queries) ListSchedules(ctx context.Context, arg ListSchedulesParams) ([
 			&i.Version,
 			&i.RepositoryID,
 			&i.GroupID,
+			&i.SourceRepositoryID,
 		); err != nil {
 			return nil, err
 		}
@@ -1154,7 +1162,7 @@ UPDATE schedules SET
     updated_at = $4::timestamptz,
     version = version + 1
 WHERE id = $5::uuid
-RETURNING id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id
+RETURNING id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id, source_repository_id
 `
 
 type SetScheduleEnabledParams struct {
@@ -1199,6 +1207,7 @@ func (q *Queries) SetScheduleEnabled(ctx context.Context, arg SetScheduleEnabled
 		&i.Version,
 		&i.RepositoryID,
 		&i.GroupID,
+		&i.SourceRepositoryID,
 	)
 	return i, err
 }
@@ -1309,36 +1318,38 @@ UPDATE schedules SET
     enabled = $13::boolean,
     paused_reason = $14::text,
     repository_id = $15::uuid,
-    group_id = $16::uuid,
-    next_run_at = CASE WHEN $17::boolean THEN $18::timestamptz ELSE next_run_at END,
-    updated_at = $19::timestamptz,
+    source_repository_id = $16::uuid,
+    group_id = $17::uuid,
+    next_run_at = CASE WHEN $18::boolean THEN $19::timestamptz ELSE next_run_at END,
+    updated_at = $20::timestamptz,
     version = version + 1
-WHERE id = $20::uuid AND version = $21::bigint
-RETURNING id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id
+WHERE id = $21::uuid AND version = $22::bigint
+RETURNING id, owner_id, name, description, cron, timezone, kind, definition, search_text, worker_id, worker_label, missed_action, max_delay_ns, overlap, enabled, paused_reason, next_run_at, last_fired_at, created_at, updated_at, version, repository_id, group_id, source_repository_id
 `
 
 type UpdateScheduleParams struct {
-	Name            string
-	Description     string
-	Cron            string
-	Timezone        string
-	Kind            string
-	Definition      []byte
-	SearchText      string
-	WorkerID        pgtype.UUID
-	WorkerLabel     *string
-	MissedAction    string
-	MaxDelayNs      int64
-	Overlap         string
-	Enabled         bool
-	PausedReason    string
-	RepositoryID    pgtype.UUID
-	GroupID         pgtype.UUID
-	Reschedule      bool
-	NextRunAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	ID              pgtype.UUID
-	ExpectedVersion int64
+	Name               string
+	Description        string
+	Cron               string
+	Timezone           string
+	Kind               string
+	Definition         []byte
+	SearchText         string
+	WorkerID           pgtype.UUID
+	WorkerLabel        *string
+	MissedAction       string
+	MaxDelayNs         int64
+	Overlap            string
+	Enabled            bool
+	PausedReason       string
+	RepositoryID       pgtype.UUID
+	SourceRepositoryID pgtype.UUID
+	GroupID            pgtype.UUID
+	Reschedule         bool
+	NextRunAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	ID                 pgtype.UUID
+	ExpectedVersion    int64
 }
 
 // The configuration of a schedule locked by LockSchedule. next_run_at is
@@ -1361,6 +1372,7 @@ func (q *Queries) UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) 
 		arg.Enabled,
 		arg.PausedReason,
 		arg.RepositoryID,
+		arg.SourceRepositoryID,
 		arg.GroupID,
 		arg.Reschedule,
 		arg.NextRunAt,
@@ -1393,6 +1405,7 @@ func (q *Queries) UpdateSchedule(ctx context.Context, arg UpdateScheduleParams) 
 		&i.Version,
 		&i.RepositoryID,
 		&i.GroupID,
+		&i.SourceRepositoryID,
 	)
 	return i, err
 }

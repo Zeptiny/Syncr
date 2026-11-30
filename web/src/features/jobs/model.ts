@@ -18,6 +18,7 @@ import { describeRetention } from "@/lib/retention";
 import { errorCodeLabel, isTerminal, transferModeLabel } from "@/lib/status";
 
 import { bisyncOf } from "./bisync-definition";
+import { copyFilterSummary, lockedSides } from "./copy-definition";
 import { remoteSourceTitle } from "./remote-source";
 import { retentionState } from "./restic-definition";
 
@@ -127,13 +128,15 @@ export function overwriteLabel(o: ResticRestoreOverwrite): string {
 
 /**
  * resticSummary describes a restic definition (of a job or a schedule), or
- * returns undefined for a transfer. repo names its repository, and remotes
- * (the job's or schedule's remote refs) the remote a backup reads.
+ * returns undefined for a transfer. repo names its repository, remotes
+ * (the job's or schedule's remote refs) the remote a backup reads, and
+ * source the repository a copy reads (repo is its destination).
  */
 export function resticSummary(
   def: JobDefinition | undefined,
   repo?: JobRepositoryRef,
   remotes: Pick<JobRemoteRef, "id" | "name">[] = [],
+  source?: JobRepositoryRef,
 ): ResticSummary | undefined {
   const op = def?.operation;
   const name = repo?.name || "a repository";
@@ -235,6 +238,18 @@ export function resticSummary(
         detail: parts(d.prune && "prunes afterwards", d.dryRun && "dry run"),
       };
     }
+    case "resticCopy": {
+      // As the controller's titles (Job.title): "Copy snapshots from NAS
+      // documents to Offsite B2".
+      const d = op.value;
+      const what = d.snapshotIds.length > 0 ? snapshotsText(d.snapshotIds) : "snapshots";
+      return {
+        title: `Copy ${what} from ${source?.name || "a repository"} to ${name}`,
+        detail:
+          copyFilterSummary(d) ||
+          (d.snapshotIds.length > 0 ? "chosen snapshots" : "every snapshot it lacks"),
+      };
+    }
     case "resticTag": {
       const d = op.value;
       return {
@@ -263,7 +278,9 @@ export function jobTitle(job: Job): string {
   const t = transferOf(job);
   if (!t)
     return (
-      job.title || resticSummary(job.definition, job.repository, job.remotes)?.title || job.kind
+      job.title ||
+      resticSummary(job.definition, job.repository, job.remotes, job.sourceRepository)?.title ||
+      job.kind
     );
   const name = (e: EndpointLabel) => e.name ?? (e.path || "Worker filesystem");
   return `${name(endpoint(job, t.source))} → ${name(endpoint(job, t.destination))}`;
@@ -296,14 +313,16 @@ export function jobProgress(job: Job): {
 
 /**
  * maintenanceKinds are the restic maintenance kinds (unlock, repair index,
- * forgetting chosen snapshots, tags): they move no data, so their jobs
- * report no transfer counters (hasCounters).
+ * forgetting chosen snapshots, tags) and copies: they report no transfer
+ * counters (hasCounters). A copy's only progress from restic counts pack
+ * files per snapshot, so the worker reports its elapsed time only.
  */
 const maintenanceKinds = new Set([
   "restic_unlock",
   "restic_repair_index",
   "restic_forget_snapshots",
   "restic_tag",
+  "restic_copy",
 ]);
 
 /**
@@ -361,6 +380,20 @@ function secretHint(job: Job, backends: Map<string, Backend>): string | undefine
 }
 
 /**
+ * lockedText names the repository of a copy that held the lock it met:
+ * "the source repository, NAS documents", or both when the worker could
+ * not tell.
+ */
+function lockedText(job: Job): string {
+  const sides = lockedSides(job);
+  const name = (r: JobRepositoryRef | undefined) => (r?.name ? ` (${r.name})` : "");
+  if (sides.length > 1) return "the source or the destination repository";
+  return sides[0] === "source"
+    ? `the source repository${name(job.sourceRepository)}`
+    : `the destination repository${name(job.repository)}`;
+}
+
+/**
  * errorHint says what to do about a job that failed for a reason of its
  * own: a repository locked by a run that is not over, as far as the worker
  * can tell (REPOSITORY_LOCKED), or whose index a prune found damaged
@@ -371,9 +404,14 @@ function secretHint(job: Job, backends: Map<string, Backend>): string | undefine
  */
 export function errorHint(job: Job, backends?: Map<string, Backend>): string | undefined {
   const op = job.definition?.operation;
+  const copy = op?.case === "resticCopy";
   switch (job.error?.code) {
     case JobErrorCode.REPOSITORY_LOCKED:
-      return "Another restic run holds a lock on the repository: restic outside Syncr, a run on another worker whose lock is not stale yet (refreshed in the last 30 minutes), or another user's restic on this job's worker, which the worker cannot check. Wait for it to end, then run the job again. If nothing uses the repository any more, remove its locks: one that is not stale needs “Remove all locks”.";
+      return `Another restic run holds a lock on ${copy ? lockedText(job) : "the repository"}: restic outside Syncr, a run on another worker whose lock is not stale yet (refreshed in the last 30 minutes), or another user's restic on this job's worker, which the worker cannot check. Wait for it to end, then run the job again. If nothing uses the repository any more, remove its locks: one that is not stale needs “Remove all locks”.`;
+    case JobErrorCode.WRONG_PASSWORD:
+      if (copy)
+        return "The stored password of the source or of the destination does not open it: restic does not say which. Set the right one in that repository's settings.";
+      break;
     case JobErrorCode.INDEX_REPAIR_NEEDED:
       return `The prune stopped before it deleted anything: a pack file's size differs from what the repository's index says.${op?.case === "resticPrune" ? "" : " The snapshots were already forgotten."} Repair the index, then prune again; a check afterwards tells whether data is missing.`;
   }

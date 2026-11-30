@@ -12,6 +12,8 @@ import { errorMessage, fieldViolations } from "@/lib/errors";
 import { toNumber, tsDate } from "@/lib/format";
 import { isRemoteTag, REMOTE_TAG_PREFIX } from "@/lib/remote-sources";
 import { cleanTags, MAX_RESTIC_TAGS, tagsProblem } from "@/lib/retention";
+
+import { lockedRepositories } from "../jobs/copy-definition";
 import {
   FEATURE_RESTIC,
   FEATURE_RESTIC_DAY2,
@@ -330,11 +332,14 @@ export type Recovery = "unlock" | "repair";
 
 /**
  * recoveryOf says what a failed restic job calls for: removing locks when
- * the repository was locked (REPOSITORY_LOCKED), repairing the index when a
- * prune found it damaged (INDEX_REPAIR_NEEDED); undefined otherwise, and
- * for a job without a live repository.
+ * the repository was locked (REPOSITORY_LOCKED; for a copy, the one the
+ * message names: lockedRepositories), repairing the index when a prune
+ * found it damaged (INDEX_REPAIR_NEEDED); undefined otherwise, and for a
+ * job without a live repository.
  */
 export function recoveryOf(job: Job): Recovery | undefined {
+  if (job.sourceRepository && job.error?.code === JobErrorCode.REPOSITORY_LOCKED)
+    return lockedRepositories(job).length > 0 ? "unlock" : undefined;
   if (!job.repository || job.repository.deleted) return undefined;
   switch (job.error?.code) {
     case JobErrorCode.REPOSITORY_LOCKED:

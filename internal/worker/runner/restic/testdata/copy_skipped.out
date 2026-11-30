@@ -1,0 +1,6 @@
+
+snapshot b4bf896d of [/srv/photos] at 2026-11-29 22:28:50.602229578 -0300 -03 by syncr@nas-01
+skipping source snapshot b4bf896d, was already copied to snapshot f4529bb6
+
+snapshot 74f964f0 of [/srv/docs] at 2026-11-29 22:28:51.284208365 -0300 -03 by syncr@nas-01
+skipping source snapshot 74f964f0, was already copied to snapshot c5bca504

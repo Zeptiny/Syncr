@@ -44,7 +44,7 @@ func (s *Seed) seedRepositories(ctx context.Context, now time.Time) error {
 			return fmt.Errorf("repository %q: %w", d.name, err)
 		}
 		s.Repositories[d.name] = id
-		if d.count == 0 {
+		if !d.hasSnapshots() {
 			continue
 		}
 		// The change mark is set once the history exists (markSnapshotCaches).
@@ -62,7 +62,7 @@ func (s *Seed) seedRepositories(ctx context.Context, now time.Time) error {
 func (s *Seed) markSnapshotCaches(ctx context.Context, _ time.Time) error {
 	for _, d := range demoRepos() {
 		id, ok := s.Repositories[d.name]
-		if !ok || d.count == 0 {
+		if !ok || !d.hasSnapshots() {
 			continue
 		}
 		r, err := s.d.Store.GetRepoRow(ctx, id)
@@ -116,7 +116,8 @@ func (s *Seed) seedRepoStats(ctx context.Context, now time.Time) error {
 
 // markAt is the change mark of repository id that a refresh at time at
 // would have read: the history's jobs on it that count (restic.IsChange)
-// and ended by then.
+// and ended by then. The copies from it are listed too, and do not count:
+// a copy changes its destination only.
 func (s *Seed) markAt(ctx context.Context, id domain.ResticRepoID, at time.Time) (restic.ChangeMark, error) {
 	js, err := s.d.Store.ListJobs(ctx, jobs.ListFilter{RepositoryID: id, Limit: maxRepoJobs})
 	if err != nil {
@@ -124,7 +125,7 @@ func (s *Seed) markAt(ctx context.Context, id domain.ResticRepoID, at time.Time)
 	}
 	var mark restic.ChangeMark
 	for _, j := range js {
-		if restic.IsChange(j.Kind, j.Status, j.DispatchedAt, j.StartedAt) && !j.FinishedAt.After(at) {
+		if j.RepositoryID == id && restic.IsChange(j.Kind, j.Status, j.DispatchedAt, j.StartedAt) && !j.FinishedAt.After(at) {
 			mark = mark.With(j.FinishedAt)
 		}
 	}

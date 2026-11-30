@@ -69,7 +69,7 @@ var milestone4Tables = []string{"contacts", "schedules", "schedule_remotes", "sc
 var milestone5Tables = []string{"restic_repositories", "restic_snapshots"}
 
 // allVersions are the versions of the embedded migrations.
-var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 
 func columnExists(t *testing.T, s *Store, table, column string) bool {
 	t.Helper()
@@ -910,6 +910,74 @@ func TestMigrateResticStats(t *testing.T) {
 		if columnExists(t, s, "restic_repositories", col) {
 			t.Errorf("down left restic_repositories.%s", col)
 		}
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}
+
+// TestMigrateResticCopy checks migration 00016: jobs and schedules from
+// before it have no source repository, the columns refer to repositories,
+// and down drops the copies with the columns.
+func TestMigrateResticCopy(t *testing.T) {
+	s := openStore(t, createDB(t, true))
+	ctx := t.Context()
+	owner := seedUser(t, s)
+	p, closeDB, err := s.migrationProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.DownTo(ctx, 15); err != nil {
+		t.Fatalf("down to 15: %v", err)
+	}
+	const (
+		remote   = "00000000-0000-7000-8000-000000000601"
+		repo     = "00000000-0000-7000-8000-000000000602"
+		schedule = "00000000-0000-7000-8000-000000000603"
+	)
+	if _, err := s.pool.Exec(ctx, `INSERT INTO remotes (id, owner_id, name, backend_type, options, created_at, updated_at, version)
+		VALUES ($1, $2, 'B2', 'b2', '{}', now(), now(), 1)`, remote, owner.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO restic_repositories (id, owner_id, name, remote_id, path, password_enc, restic_id, created_at, updated_at)
+		VALUES ($1, $2, 'Photos', $3, 'restic', '\x00', $4, now(), now())`, repo, owner.String(), remote, strings.Repeat("ef", 32)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO schedules (id, owner_id, name, cron, timezone, kind, definition, worker_label,
+		missed_action, overlap, enabled, created_at, updated_at, version, repository_id)
+		VALUES ($1, $2, 'Nightly', '0 3 * * *', 'UTC', 'restic_backup', '{}', 'nas', 'skip', 'skip', false, now(), now(), 1, $3)`,
+		schedule, owner.String(), repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	if got := appliedVersions(t, s); !slices.Equal(got, allVersions) {
+		t.Errorf("applied versions = %v, want %v", got, allVersions)
+	}
+	var unset bool
+	if err := s.pool.QueryRow(ctx, `SELECT source_repository_id IS NULL FROM schedules WHERE id = $1`, schedule).Scan(&unset); err != nil || !unset {
+		t.Errorf("a schedule from before the migration has a source repository (%v, %v)", unset, err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE schedules SET source_repository_id = $1 WHERE id = $2`, "00000000-0000-7000-8000-000000000699", schedule); err == nil {
+		t.Error("a source repository that does not exist was accepted")
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE schedules SET source_repository_id = $1 WHERE id = $2`, repo, schedule); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := p.DownTo(ctx, 15); err != nil {
+		t.Fatalf("down to 15: %v", err)
+	}
+	for table, col := range map[string]string{"jobs": "source_repository_id", "schedules": "source_repository_id"} {
+		if columnExists(t, s, table, col) {
+			t.Errorf("down left %s.%s", table, col)
+		}
+	}
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM schedules WHERE id = $1`, schedule).Scan(&n); err != nil || n != 0 {
+		t.Errorf("down kept the copy schedule (%d, %v)", n, err)
 	}
 	if _, err := p.Up(ctx); err != nil {
 		t.Fatalf("up again: %v", err)

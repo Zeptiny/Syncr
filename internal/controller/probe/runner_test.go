@@ -3,6 +3,7 @@ package probe_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,58 @@ func TestVerify(t *testing.T) {
 	target.WorkerID = idle
 	if got, err = e.runner.Verify(ctx, alice.UserID, target, false); err != nil || got.WorkerID != idle {
 		t.Fatalf("explicit = %+v, %v", got, err)
+	}
+	e.noSecrets()
+}
+
+// TestVerifyInitCopyingChunkerParameters: an init that copies another
+// repository's chunker parameters sends both repositories in one spec, on
+// distinct aliases, only to a worker with restic.copy; one on a worker's
+// disk needs the worker chosen.
+func TestVerifyInitCopyingChunkerParameters(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.transport.answer = configResult
+	ctx := context.Background()
+	const sourcePassword = "source-password-sentinel"
+	older := current()
+	older.Features = slices.DeleteFunc(slices.Clone(older.Features), func(f string) bool { return f == link.FeatureResticCopy })
+	e.workers.add("older", domain.WorkerOnline, older)
+	w := e.workers.add("nas", domain.WorkerOnline, current())
+	dst, src := e.remotes.s3("offsite"), e.remotes.s3("nas")
+	from := &restic.Target{RepositoryID: domain.NewResticRepoID(), RemoteID: src, Path: "restic", Password: sourcePassword}
+	target := restic.Target{RemoteID: dst, Path: "copy", Password: repoPassword, From: from}
+
+	got, err := e.runner.Verify(ctx, alice.UserID, target, true)
+	if err != nil || got.WorkerID != w {
+		t.Fatalf("Verify = %+v, %v; want the worker with restic.copy", got, err)
+	}
+	init := e.transport.last(t).probe.GetSpec().GetResticInit()
+	defs := e.transport.last(t).probe.GetSpec().GetRemotes()
+	if init.GetRepository().GetPassword() != repoPassword || init.GetRepository().GetLocation().GetPath() != "offsite/copy" ||
+		init.GetFromRepository().GetPassword() != sourcePassword || init.GetFromRepository().GetLocation().GetPath() != "nas/restic" ||
+		init.GetRepository().GetLocation().GetRemote() == init.GetFromRepository().GetLocation().GetRemote() || len(defs) != 2 {
+		t.Errorf("init = %v, remotes %d", init, len(defs))
+	}
+
+	// A connect never sends the other repository.
+	if _, err := e.runner.Verify(ctx, alice.UserID, target, false); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := e.transport.last(t).probe.GetSpec().GetResticConfig(); cfg == nil || len(e.transport.last(t).probe.GetSpec().GetRemotes()) != 1 {
+		t.Errorf("connect sent %v", e.transport.last(t).probe.GetSpec())
+	}
+
+	// A source on a worker's disk needs the worker.
+	from.RemoteID = e.remotes.local("/srv/backups")
+	_, err = e.runner.Verify(ctx, alice.UserID, target, true)
+	var verr *domain.ValidationError
+	if !errors.As(err, &verr) || verr.Fields[0].Field != "worker_id" {
+		t.Errorf("Verify(source on a disk) = %v", err)
+	}
+	target.WorkerID = w
+	if _, err := e.runner.Verify(ctx, alice.UserID, target, true); err != nil {
+		t.Errorf("Verify(source on a disk, with the worker) = %v", err)
 	}
 	e.noSecrets()
 }

@@ -12,8 +12,9 @@ import { useNow } from "@/hooks/use-now";
 import { formatBytes, formatDuration, percent, tsDate } from "@/lib/format";
 import { isTerminal, kindLabel } from "@/lib/status";
 
+import { copyDirection } from "./copy-definition";
 import { RouteEndpoints } from "./endpoint";
-import { jobElapsed, jobProgress, jobRoute, jobTitle } from "./model";
+import { hasCounters, jobElapsed, jobProgress, jobRoute, jobTitle } from "./model";
 
 const col = createColumnHelper<Job>();
 
@@ -30,6 +31,11 @@ export interface JobsTableProps {
   hideWorker?: boolean;
   /** hideSchedule drops the schedule column (e.g. on a schedule's page). */
   hideSchedule?: boolean;
+  /**
+   * repositoryId is the repository whose page lists the jobs: a copy says
+   * which way it goes ("Copy to Offsite B2", "Copy from NAS documents").
+   */
+  repositoryId?: string;
   empty?: React.ReactNode;
 }
 
@@ -81,7 +87,8 @@ function Transferred({ job }: { job: Job }) {
   const p = jobProgress(job);
   const pct = percent(p.bytes, p.total);
   const active = job.status === JobStatus.RUNNING;
-  if (!job.stats) return <span className="text-muted-foreground">–</span>;
+  // A maintenance job or a copy moves no counted data: nothing to show.
+  if (!job.stats || !hasCounters(job.kind)) return <span className="text-muted-foreground">–</span>;
   return (
     <div className="flex min-w-28 flex-col gap-1">
       <span className="tabular text-[13px]">
@@ -137,6 +144,7 @@ export function JobsTable({
   owners,
   hideWorker,
   hideSchedule,
+  repositoryId,
   empty,
 }: JobsTableProps) {
   const navigate = useNavigate();
@@ -164,8 +172,10 @@ export function JobsTable({
                   {jobTitle(job)}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {kindLabel(job.kind)}
-                  {job.repository?.deleted ? ", repository removed" : ""}
+                  {(repositoryId && copyDirection(job, repositoryId)) || kindLabel(job.kind)}
+                  {job.repository?.deleted || job.sourceRepository?.deleted
+                    ? ", repository removed"
+                    : ""}
                 </span>
               </div>
             );
@@ -230,7 +240,7 @@ export function JobsTable({
         meta: { className: "text-right" },
       }),
     ],
-    [workers, owners, hideWorker, hideSchedule],
+    [workers, owners, hideWorker, hideSchedule, repositoryId],
   );
   return (
     <DataTable

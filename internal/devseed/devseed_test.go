@@ -500,8 +500,8 @@ func TestSeedSchedulesAndNotifications(t *testing.T) {
 	}
 	// The schedules on repositories are checked in TestSeedRestic, the
 	// two-way sync's in TestSeedTwoWaySync, the backup of a remote's in
-	// TestSeedRemoteBackups.
-	if len(s.Schedules) != len(want)+5+1+1 {
+	// TestSeedRemoteBackups, the copy's in TestSeedCopies.
+	if len(s.Schedules) != len(want)+5+1+1+1 {
 		t.Fatalf("schedules = %v", s.Schedules)
 	}
 	missed := map[schedules.MissedAction]bool{}
@@ -666,7 +666,7 @@ func TestSeedScheduleGroups(t *testing.T) {
 		"Nightly photos → B2": "Photos", "Nightly photos backup": "Photos", "Weekly retention: photos": "Photos",
 		"Monthly deep check: photos": "Photos", "Nightly Nextcloud photos backup": "Photos",
 		"Office docs hourly": "Office", "Office documents backup": "Office",
-		"Weekly archive": "NAS", "Offsite mirror": "NAS", "Old NAS sync": "NAS", "Shared folder ⇄ R2": "NAS",
+		"Weekly archive": "NAS", "Offsite mirror": "NAS", "Old NAS sync": "NAS", "Shared folder ⇄ R2": "NAS", "Daily offsite copy": "NAS",
 		"Old laptop weekly backup": "", "Alice's documents": "",
 	}
 	if len(in) != len(s.Schedules) {
@@ -723,7 +723,7 @@ func TestSeedRestic(t *testing.T) {
 			t.Errorf("%s stores its password in the clear", name)
 		}
 	}
-	if _, ok := byName["Retired NAS"]; ok || len(repos) != 5 {
+	if _, ok := byName["Retired NAS"]; ok || len(repos) != 6 {
 		t.Errorf("the admin's live repositories = %v", slices.Collect(maps.Keys(byName)))
 	}
 	if alice, err := e.store.ListRepos(ctx, restic.ListFilter{OwnerID: s.Alice.UserID}); err != nil || len(alice) != 1 || alice[0].Name != "Alice's backups" {

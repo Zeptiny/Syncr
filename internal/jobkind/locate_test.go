@@ -2,6 +2,7 @@ package jobkind_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,6 +118,84 @@ func TestLocateRepository(t *testing.T) {
 	_, _, err = jobkind.LocateRepository(repo, nil)
 	if !errors.Is(err, domain.ErrNotFound) || strings.Contains(err.Error(), "repo-secret") {
 		t.Errorf("LocateRepository(unresolved) = %v", err)
+	}
+}
+
+// TestLocateRepositories: the repositories of one spec share one set of
+// aliases: a remote two of them use (here a union's member) is defined
+// once.
+func TestLocateRepositories(t *testing.T) {
+	t.Parallel()
+	s3 := rid(1)
+	sftp := rid(2)
+	u := rid(3)
+	S3 := s3Remote(s3, "bucket")
+	SFTP := sftpRemote(sftp, "/home/me")
+	U := unionRemote(u, jobkind.Member{RemoteID: s3, Path: "pool", Mode: backend.UnionReadWrite})
+	all := remoteMap(S3, SFTP, U)
+
+	repo1 := jobkind.Repository{ID: domain.NewResticRepoID(), RemoteID: u, Path: "dst", Password: "secret-dst"}
+	repo2 := jobkind.Repository{ID: domain.NewResticRepoID(), RemoteID: s3, Path: "src", Password: "secret-src"}
+	repo3 := jobkind.Repository{ID: domain.NewResticRepoID(), RemoteID: sftp, Path: "other", Password: "secret-other"}
+
+	defs, rrs, err := jobkind.LocateRepositories([]jobkind.Repository{repo1, repo2, repo3}, all)
+	if err != nil {
+		t.Fatalf("LocateRepositories = %v", err)
+	}
+	if len(rrs) != 3 {
+		t.Fatalf("repos len = %d, want 3", len(rrs))
+	}
+	// repo1 (union u) allocates r1 for u and r2 for union member S3;
+	// repo2 reuses S3 (r2) rather than emitting a duplicate RemoteDefinition;
+	// repo3 allocates r3 for SFTP.
+	wantDefs := []*syncrv1.RemoteDefinition{
+		rdef("r1", U, &syncrv1.UnionUpstream{Location: sloc("r2", "bucket/pool"), Mode: syncrv1.UnionUpstreamMode_UNION_UPSTREAM_MODE_READ_WRITE}),
+		rdef("r2", S3),
+		rdef("r3", SFTP),
+	}
+	if len(defs) != len(wantDefs) {
+		t.Fatalf("defs = %v, want %v", defs, wantDefs)
+	}
+	for i := range wantDefs {
+		if !proto.Equal(defs[i], wantDefs[i]) {
+			t.Errorf("defs[%d] = %v, want %v", i, defs[i], wantDefs[i])
+		}
+	}
+	if !proto.Equal(rrs[0], &syncrv1.ResticRepository{Location: sloc("r1", "dst"), Password: "secret-dst"}) {
+		t.Errorf("rrs[0] = %v", rrs[0])
+	}
+	if !proto.Equal(rrs[1], &syncrv1.ResticRepository{Location: sloc("r2", "bucket/src"), Password: "secret-src"}) {
+		t.Errorf("rrs[1] = %v", rrs[1])
+	}
+	if !proto.Equal(rrs[2], &syncrv1.ResticRepository{Location: sloc("r3", "/home/me/other"), Password: "secret-other"}) {
+		t.Errorf("rrs[2] = %v", rrs[2])
+	}
+
+	_, _, err = jobkind.LocateRepositories([]jobkind.Repository{repo2}, nil)
+	if !errors.Is(err, domain.ErrNotFound) || strings.Contains(err.Error(), "secret-src") {
+		t.Errorf("LocateRepositories(unresolved) = %v", err)
+	}
+}
+
+func TestRefsRepositoryIDs(t *testing.T) {
+	t.Parallel()
+	a, b := domain.NewResticRepoID(), domain.NewResticRepoID()
+	tests := []struct {
+		name string
+		refs jobkind.Refs
+		want []domain.ResticRepoID
+	}{
+		{name: "empty", refs: jobkind.Refs{}, want: nil},
+		{name: "single", refs: jobkind.Refs{RepositoryID: a}, want: []domain.ResticRepoID{a}},
+		{name: "source only", refs: jobkind.Refs{SourceRepositoryID: b}, want: []domain.ResticRepoID{b}},
+		{name: "both distinct", refs: jobkind.Refs{RepositoryID: a, SourceRepositoryID: b}, want: []domain.ResticRepoID{a, b}},
+		{name: "same id deduplicated", refs: jobkind.Refs{RepositoryID: a, SourceRepositoryID: a}, want: []domain.ResticRepoID{a}},
+	}
+	for _, tt := range tests {
+		got := tt.refs.RepositoryIDs()
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: RepositoryIDs = %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }
 

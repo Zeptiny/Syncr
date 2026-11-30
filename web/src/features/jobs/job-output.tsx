@@ -4,13 +4,15 @@ import { Archive, ArrowRight, CircleCheck, CircleSlash, TriangleAlert } from "lu
 import { KeyValueList } from "@/components/app/key-value-list";
 import { Panel } from "@/components/app/panel";
 import { ShortId } from "@/components/app/short-id";
-import type { Job } from "@/gen/syncr/v1/api_pb";
+import { HelpLink } from "@/features/docs/doc-link";
+import { JobStatus, type Job, type JobRepositoryRef } from "@/gen/syncr/v1/api_pb";
 import {
   BisyncResyncReason,
   ResticRemoteSourceMethod,
   type RcloneBisyncOutput,
   type ResticBackupOutput,
   type ResticCheckOutput,
+  type ResticCopyOutput,
   type ResticDeleteDataOutput,
   type ResticForgetOutput,
   type ResticRepairIndexOutput,
@@ -360,6 +362,131 @@ export function TagCard({ out, job }: { out: ResticTagOutput; job: Job }) {
   );
 }
 
+/** SnapshotLink opens a snapshot (by its short ID) in a live repository's browser, or shows the ID. */
+function SnapshotLink({
+  repo,
+  id,
+  label,
+  className,
+}: {
+  repo: JobRepositoryRef | undefined;
+  id: string;
+  label: string;
+  className?: string;
+}) {
+  if (!repo || repo.deleted)
+    return (
+      <span className={cn("rounded bg-muted px-1.5 py-0.5", className)}>
+        <ShortId id={id} />
+      </span>
+    );
+  return (
+    <Link
+      to="/repositories/$repositoryId/snapshots/$snapshotId"
+      params={{ repositoryId: repo.id, snapshotId: id }}
+      className={cn(
+        "rounded bg-muted px-1.5 py-0.5 font-mono text-[12.5px] font-medium text-primary hover:underline",
+        className,
+      )}
+      title={`${id} in ${repo.name}`}
+      aria-label={label}
+    >
+      {id.slice(0, 8)}
+    </Link>
+  );
+}
+
+/**
+ * CopyCard shows what a copy of snapshots did: how many it copied into the
+ * destination and how many it skipped (the destination already held a
+ * copy), and each copy's source snapshot and new ID, both opening in the
+ * snapshot browser of their repository (by the short IDs restic reports,
+ * which the browser accepts). A copy that failed may still have saved
+ * some: they are complete snapshots.
+ */
+export function CopyCard({ out, job }: { out: ResticCopyOutput; job: Job }) {
+  const src = job.sourceRepository;
+  const dst = job.repository;
+  const copied = Math.max(out.copiedCount, out.copied.length);
+  const failed = job.status !== JobStatus.SUCCEEDED;
+  const more = copied - Math.min(out.copied.length, 60);
+  return (
+    <Panel
+      title="Copy result"
+      actions={
+        <>
+          {dst && !dst.deleted && (
+            <Link
+              to="/repositories/$repositoryId"
+              params={{ repositoryId: dst.id }}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:underline"
+            >
+              <Archive className="size-3.5" aria-hidden />
+              Snapshots of {dst.name}
+            </Link>
+          )}
+          <HelpLink page="restic" anchor="what-a-copy-shows" />
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          <Figure
+            label="Copied"
+            value={formatCount(copied)}
+            sub={copied === 1 ? "snapshot" : "snapshots"}
+          />
+          <Figure
+            label="Skipped"
+            value={formatCount(out.skippedCount)}
+            sub="already in the destination"
+          />
+        </div>
+        <p className="text-[13px] leading-5 text-muted-foreground">
+          {failed
+            ? copied > 0
+              ? `The copy stopped, after it had saved ${copied === 1 ? "this snapshot" : "these snapshots"} in ${dst?.name ?? "the destination"}: ${copied === 1 ? "it is" : "they are"} complete. Run it again to copy the rest.`
+              : "The copy stopped before it saved a snapshot."
+            : copied > 0
+              ? `Each copy is a new snapshot of ${dst?.name ?? "the destination"}, with its own ID.`
+              : out.skippedCount > 0
+                ? "The destination already held a copy of every snapshot: nothing was copied."
+                : "No snapshot was there to copy."}
+        </p>
+        {out.copied.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs text-muted-foreground">Copied snapshots</span>
+            <ul className="flex flex-col gap-1" aria-label="Copied snapshots">
+              {out.copied.slice(0, 60).map((c) => (
+                <li
+                  key={c.sourceSnapshotId + c.snapshotId}
+                  className="flex flex-wrap items-center gap-2 text-[13px]"
+                >
+                  <SnapshotLink
+                    repo={src}
+                    id={c.sourceSnapshotId}
+                    label={`Browse snapshot ${c.sourceSnapshotId.slice(0, 8)} in ${src?.name ?? "the source"}`}
+                    className="text-muted-foreground"
+                  />
+                  <ArrowRight className="size-3.5 text-muted-foreground" aria-label="copied as" />
+                  <SnapshotLink
+                    repo={dst}
+                    id={c.snapshotId}
+                    label={`Browse snapshot ${c.snapshotId.slice(0, 8)} in ${dst?.name ?? "the destination"}`}
+                  />
+                </li>
+              ))}
+              {more > 0 && (
+                <li className="text-[13px] text-muted-foreground">and {formatCount(more)} more</li>
+              )}
+            </ul>
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 /**
  * CheckCard shows what a check found. action is what to do about restic's
  * suggestion to repair the index (the job page's Repair index).
@@ -561,6 +688,7 @@ const covered = new Set<string | undefined>([
   "resticRepairIndex",
   "resticForgetSnapshots",
   "resticTag",
+  "resticCopy",
 ]);
 
 /**
@@ -589,6 +717,7 @@ export function JobOutputCards({ job, checkAction }: { job: Job; checkAction?: R
       {out?.case === "resticUnlock" && <UnlockCard out={out.value} job={job} />}
       {out?.case === "resticRepairIndex" && <RepairIndexCard out={out.value} />}
       {out?.case === "resticTag" && <TagCard out={out.value} job={job} />}
+      {out?.case === "resticCopy" && <CopyCard out={out.value} job={job} />}
       {summary && (
         <Panel title="Summary">
           <KeyValueList items={job.details.map((d) => ({ label: d.label, value: d.value }))} />
@@ -630,9 +759,10 @@ export function PhaseChip({ phase, steps }: { phase: string; steps: number }) {
  * ends. phase is the live phase of a backup of a remote, shown while it runs.
  */
 export function ResticBand({ job, worker, phase }: { job: Job; worker?: string; phase?: string }) {
-  const summary = resticSummary(job.definition, job.repository, job.remotes);
+  const summary = resticSummary(job.definition, job.repository, job.remotes, job.sourceRepository);
   const src = remoteSourceOf(job.definition);
   const repo = job.repository;
+  const from = job.sourceRepository;
   if (!summary) return null;
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3.5">
@@ -648,21 +778,35 @@ export function ResticBand({ job, worker, phase }: { job: Job; worker?: string; 
       {phase && src && (
         <PhaseChip phase={phase} steps={src.method === ResticRemoteSourceMethod.MOUNT ? 1 : 2} />
       )}
-      {repo &&
-        (repo.deleted ? (
-          <span className="text-[13px] text-muted-foreground">
-            {repo.name} <span className="text-xs">(repository removed)</span>
-          </span>
-        ) : (
-          <Link
-            to="/repositories/$repositoryId"
-            params={{ repositoryId: repo.id }}
-            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:underline"
-          >
-            <Archive className="size-3.5" aria-hidden />
-            {repo.name}
-          </Link>
-        ))}
+      {from ? (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <RepositoryLink repo={from} />
+          <ArrowRight className="size-3.5 text-muted-foreground" aria-label="to" />
+          {repo && <RepositoryLink repo={repo} />}
+        </span>
+      ) : (
+        repo && <RepositoryLink repo={repo} />
+      )}
     </div>
+  );
+}
+
+/** RepositoryLink opens a job's repository, or names it once it is removed. */
+export function RepositoryLink({ repo }: { repo: JobRepositoryRef }) {
+  if (repo.deleted)
+    return (
+      <span className="text-[13px] text-muted-foreground">
+        {repo.name} <span className="text-xs">(repository removed)</span>
+      </span>
+    );
+  return (
+    <Link
+      to="/repositories/$repositoryId"
+      params={{ repositoryId: repo.id }}
+      className="inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:underline"
+    >
+      <Archive className="size-3.5" aria-hidden />
+      {repo.name}
+    </Link>
   );
 }

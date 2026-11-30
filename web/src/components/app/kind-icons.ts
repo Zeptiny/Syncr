@@ -2,6 +2,7 @@ import {
   ArrowRightLeft,
   Archive,
   CalendarClock,
+  Copy,
   Eraser,
   FolderSync,
   LockOpen,
@@ -28,6 +29,7 @@ export const kindIcons: Record<string, LucideIcon> = {
   restic_repair_index: Wrench,
   restic_forget_snapshots: Eraser,
   restic_tag: Tags,
+  restic_copy: Copy,
 };
 
 /** otherKindIcon stands for a kind without an icon of its own. */

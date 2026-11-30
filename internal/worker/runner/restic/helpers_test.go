@@ -196,6 +196,8 @@ func kindOf(spec *syncrv1.JobSpec) string {
 		return kindForgetSnapshots
 	case *syncrv1.JobSpec_ResticTag:
 		return kindTag
+	case *syncrv1.JobSpec_ResticCopy:
+		return kindCopy
 	}
 	return ""
 }

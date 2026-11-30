@@ -34,11 +34,13 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
   const backends = useBackendMap();
   const remotes = useQuery(RemoteService.method.listRemotes, {});
   const workers = useQuery(WorkerAdminService.method.listWorkers, {});
+  const repositories = useQuery(ResticService.method.listRepositories, {});
   const create = useMutation(ResticService.method.createRepository);
   const [s, setS] = useState<RepositoryFormState>(() => emptyRepositoryForm(remote, path));
   const [errors, setErrors] = useState<RepositoryFormErrors>({});
   const [formError, setFormError] = useState<string | undefined>();
   const remoteList = remotes.data?.remotes ?? [];
+  const repositoryList = repositories.data?.repositories ?? [];
   const workerList = workers.data?.workers ?? [];
   const init = s.mode === RepositoryCreateMode.INIT;
   const workerName = workerList.find((w) => w.id === s.workerId)?.name;
@@ -52,6 +54,7 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
         remoteList.find((r) => r.id === s.remoteId),
         backends,
       ),
+      repositoryList.find((r) => r.id === s.chunkerFrom),
     );
     setErrors(local);
     if (Object.keys(local).length) {
@@ -94,6 +97,7 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
           remotes={remoteList}
           backends={backends}
           workers={workerList}
+          repositories={repositoryList}
           disabled={create.isPending}
         />
         {formError && (

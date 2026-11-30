@@ -29,11 +29,13 @@ func (m Mode) Valid() bool { return m == ModeInit || m == ModeConnect }
 
 // MutatingKinds returns the job kinds that can change a repository's
 // snapshots or what its statistics count: backup, forget,
-// forget_snapshots, tag, prune, repair_index and the deletion of its data.
-// A job of these kinds changes the snapshot cache's and repo stats'
-// ChangeMark when it ends after a worker accepted it, however it ended: a
-// failed forget or prune may have removed snapshots, a backup may have
-// saved its snapshot before it failed, and a failed or cancelled data
+// forget_snapshots, tag, prune, copy, repair_index and the deletion of its
+// data. A job of these kinds changes the snapshot cache's and repo stats'
+// ChangeMark of its repository (its RepositoryID: a copy's destination,
+// never its source, whose snapshots it only reads) when it ends after a
+// worker accepted it, however it ended: a failed forget or prune may have
+// removed snapshots, a backup may have saved its snapshot and a copy some
+// of its snapshots before it failed, and a failed or cancelled data
 // deletion has usually removed snapshots/ first (IsChange). An unlock
 // removes lock files only, which neither counts.
 func MutatingKinds() []string {
@@ -43,6 +45,7 @@ func MutatingKinds() []string {
 		"restic_forget_snapshots",
 		"restic_tag",
 		"restic_prune",
+		KindCopy,
 		"restic_repair_index",
 		KindDeleteData,
 	}
@@ -89,11 +92,13 @@ func (m ChangeMark) With(finishedAt time.Time) ChangeMark {
 }
 
 // Job kinds the repository statistics name (RepoStats.LastBackup,
-// LastCheck) and the deletion job's kind.
+// LastCheck), the deletion job's kind and the copy's, whose source is a
+// second repository (jobs.Job.SourceRepositoryID).
 const (
 	KindBackup     = "restic_backup"
 	KindCheck      = "restic_check"
 	KindDeleteData = "restic_delete_data"
+	KindCopy       = "restic_copy"
 )
 
 // Repo is a stored restic repository.
@@ -178,8 +183,8 @@ type RepoStats struct {
 	// none.
 	LastBackup JobRef
 	LastCheck  JobRef
-	// ScheduleCount counts the schedules whose RepositoryID is the
-	// repository.
+	// ScheduleCount counts the schedules whose RepositoryID or
+	// SourceRepositoryID is the repository (copies from it too).
 	ScheduleCount int
 
 	// RawSizeBytes, UncompressedSizeBytes and BlobCount are the last
@@ -230,6 +235,11 @@ type Input struct {
 	// WorkerID is the worker to initialize or verify on; optional, but
 	// required for a remote on a worker's local filesystem.
 	WorkerID domain.WorkerID
+	// CopyChunkerParamsFrom, ModeInit only, is a live repository of the
+	// actor whose data is not being deleted; the new repository gets its
+	// chunker parameters (restic init --copy-chunker-params), so that
+	// snapshots copied between the two deduplicate. Zero for restic's own.
+	CopyChunkerParamsFrom domain.ResticRepoID
 }
 
 // Update changes a repository. Password "" keeps the stored one; a new one

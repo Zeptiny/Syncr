@@ -140,7 +140,7 @@ func jobErrorCode(e *ExitError) syncrv1.JobErrorCode {
 }
 
 // secretsOf lists the secret values of a job spec: the repository password
-// and the secret options of every remote.
+// (both of a copy's) and the secret options of every remote.
 func secretsOf(spec *syncrv1.JobSpec) []string {
 	var out []string
 	for _, repo := range []interface{ GetPassword() string }{
@@ -156,6 +156,8 @@ func secretsOf(spec *syncrv1.JobSpec) []string {
 		spec.GetResticRepairIndex().GetRepository(),
 		spec.GetResticForgetSnapshots().GetRepository(),
 		spec.GetResticTag().GetRepository(),
+		spec.GetResticCopy().GetRepository(),
+		spec.GetResticCopy().GetFromRepository(),
 	} {
 		out = append(out, repo.GetPassword())
 	}

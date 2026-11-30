@@ -51,6 +51,7 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
       "NAS documents",
       "Nextcloud photos",
       "Office laptop",
+      "Offsite B2",
       "Old laptop",
       "Photos vault",
     ]);
@@ -67,7 +68,8 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
     const failed = repositories.find((r) => r.id === m5.ids.archive2019)!;
     expect(failed.deleting).toBe(false);
     expect(failed.deletionError).toMatch(/^deleting the data failed: /);
-    expect((await restic.listRepositories({ remoteId: fx.ids.b2 })).repositories).toHaveLength(1);
+    // Photos vault and the copies' Offsite B2.
+    expect((await restic.listRepositories({ remoteId: fx.ids.b2 })).repositories).toHaveLength(2);
 
     const snaps = await restic.listSnapshots({ repositoryId: m5.ids.photosVault });
     expect(snaps.snapshots).toHaveLength(30);
@@ -329,8 +331,8 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
     const jobs = createClient(JobService, t);
     const workers = await createClient(WorkerAdminService, t).listWorkers({});
     const nas = workers.workers.find((w) => w.id === fx.ids.nas)!;
-    // The hooks, two-way sync, browser, remote-backup and maintenance mocks
-    // add their features to the up-to-date workers.
+    // The hooks, two-way sync, browser, remote-backup, maintenance and copy
+    // mocks add their features to the up-to-date workers.
     expect(nas.info?.features).toEqual([
       "probe",
       "restic.v2",
@@ -340,6 +342,7 @@ describe("mock transport, milestone 5", { timeout: 20_000 }, () => {
       "restic.restore_subfolder_paths",
       "restic.remote_source",
       "restic.day2",
+      "restic.copy",
     ]);
     // Milestone 6 adds sftp_host_keys to the seven probe operations of m5,
     // milestone 7 its five scans (sizes, search, compare), and the

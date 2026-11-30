@@ -119,8 +119,14 @@ type Created struct {
 // Create validates in, initializes (ModeInit) or verifies (ModeConnect)
 // the repository on a worker and stores it for actor.
 //
+// With in.CopyChunkerParamsFrom (ModeInit only), the new repository gets
+// the chunker parameters of that repository of actor, which must be live
+// and not deleting; the worker opens it with its stored password, which,
+// like the new one, appears in no error.
+//
 // Errors: a *domain.ValidationError on "name", "description", "remote_id",
-// "path", "password", "mode" or "worker_id" (also for what the worker
+// "path", "password", "mode", "worker_id" or
+// "copy_chunker_params_from_repository_id" (also for what the worker
 // found: a wrong password, no repository at the location, a repository
 // that already exists, a location outside the worker's folders);
 // ErrNameTaken, ErrLocationTaken or ErrSameRepository; and the Prober's
@@ -141,6 +147,9 @@ func (s *Service) Create(ctx context.Context, actor domain.Actor, in Input) (Cre
 		v.Add("mode", "must be init or connect")
 	} else {
 		addFields(&v, checkPassword(in.Mode, in.Password))
+		if !in.CopyChunkerParamsFrom.IsZero() && in.Mode != ModeInit {
+			v.Add(chunkerField, "can only be set when a new repository is initialized")
+		}
 	}
 	local, objectStore := false, false
 	if in.RemoteID.IsZero() {
@@ -189,10 +198,19 @@ func (s *Service) Create(ctx context.Context, actor domain.Actor, in Input) (Cre
 	if err := checkOverlap(mine, in.RemoteID, path); err != nil {
 		return Created{}, fmt.Errorf("%s: %w", op, err)
 	}
+	target := Target{RemoteID: in.RemoteID, Path: path, Password: in.Password, WorkerID: in.WorkerID}
+	var fromPassword string
+	if !in.CopyChunkerParamsFrom.IsZero() {
+		from, err := s.chunkerSource(ctx, actor.UserID, in.CopyChunkerParamsFrom, !in.WorkerID.IsZero())
+		if err != nil {
+			return Created{}, fmt.Errorf("%s: %w", op, err)
+		}
+		target.From, fromPassword = &from, from.Password
+	}
 
-	res, err := s.prober.Verify(ctx, actor.UserID, Target{RemoteID: in.RemoteID, Path: path, Password: in.Password, WorkerID: in.WorkerID}, in.Mode == ModeInit)
+	res, err := s.prober.Verify(ctx, actor.UserID, target, in.Mode == ModeInit)
 	if err != nil {
-		return Created{}, fmt.Errorf("%s: %w", op, verifyError(in.Mode, err, in.Password, objectStore))
+		return Created{}, fmt.Errorf("%s: %w", op, verifyError(in.Mode, err, objectStore, target.From != nil, in.Password, fromPassword))
 	}
 	if !hex64Pattern.MatchString(res.ResticID) {
 		return Created{}, fmt.Errorf("%s: %w: the worker reported an invalid repository ID", op, domain.ErrUnavailable)
@@ -318,7 +336,7 @@ func (s *Service) Update(ctx context.Context, actor domain.Actor, id domain.Rest
 		}, false)
 		if err != nil {
 			objectStore := isRepositoryNotFound(err) && s.objectStore(ctx, actor.UserID, cur.RemoteID)
-			return Repo{}, fmt.Errorf("%s %s: %w", op, id, verifyError(ModeConnect, err, u.Password, objectStore))
+			return Repo{}, fmt.Errorf("%s %s: %w", op, id, verifyError(ModeConnect, err, objectStore, false, u.Password))
 		}
 		if res.ResticID != cur.ResticID {
 			return Repo{}, fmt.Errorf("%s %s: %w: the location now holds a different restic repository than the one stored", op, id, domain.ErrFailedPrecondition)
@@ -770,17 +788,78 @@ func verifyErrorFields(mode Mode, pe *ProbeError, objectStore bool) error {
 }
 
 // verifyError maps an error of Prober.Verify: a *ProbeError through
-// verifyErrorFields, anything else unchanged; the password never appears
-// in the result. The prober scrubs what workers report; this is the last
-// line of defense for a password a worker echoed.
-func verifyError(mode Mode, err error, password string, objectStore bool) error {
+// verifyErrorFields (fromChunker: an init that copies another
+// repository's chunker parameters, chunkerFields), anything else
+// unchanged; none of the passwords appear in the result. The prober scrubs
+// what workers report; this is the last line of defense for a password a
+// worker echoed.
+func verifyError(mode Mode, err error, objectStore, fromChunker bool, passwords ...string) error {
 	var pe *ProbeError
 	if errors.As(err, &pe) {
 		clean := *pe
-		clean.Message = redact.Scrub(pe.Message, password)
+		clean.Message = scrubAll(pe.Message, passwords)
+		if fromChunker {
+			if ferr := chunkerFields(&clean); ferr != nil {
+				return ferr
+			}
+		}
 		return verifyErrorFields(mode, &clean, objectStore)
 	}
-	return scrubError(err, password)
+	return scrubError(err, passwords...)
+}
+
+// chunkerField is the Create field of Input.CopyChunkerParamsFrom.
+const chunkerField = "copy_chunker_params_from_repository_id"
+
+// chunkerFields maps what a worker found of the repository an init copies
+// the chunker parameters of: restic opens it before it creates anything,
+// and a password can only be wrong for it (the new repository's password
+// is new), as only it can be missing. nil for anything else.
+func chunkerFields(pe *ProbeError) error {
+	switch pe.Code {
+	case codeWrongPassword:
+		return fieldError(chunkerField, "its stored password does not open it; update the repository's password first")
+	case codeRepositoryNotFound:
+		return fieldError(chunkerField, "no restic repository was found at its location")
+	}
+	return nil
+}
+
+// chunkerSource returns the Target.From of a Create that copies the
+// chunker parameters of repository id of owner: a live repository whose
+// data is not being deleted (field errors on chunkerField otherwise), with
+// its stored password. A repository on a worker's disk needs the worker
+// chosen (workerChosen, or a field error on "worker_id").
+func (s *Service) chunkerSource(ctx context.Context, owner domain.UserID, id domain.ResticRepoID, workerChosen bool) (Target, error) {
+	src, err := s.owned(ctx, owner, id)
+	switch {
+	case errors.Is(err, ErrUnknownRepository):
+		return Target{}, fieldError(chunkerField, "is not one of your repositories")
+	case err != nil:
+		return Target{}, err
+	case src.Deleting:
+		return Target{}, fieldError(chunkerField, "its data is being deleted")
+	}
+	if !workerChosen && s.localRemote(ctx, owner, src.RemoteID) {
+		return Target{}, fieldError("worker_id", "choose the worker whose disk holds the repository whose chunker parameters are copied")
+	}
+	password, err := s.open(src)
+	if err != nil {
+		return Target{}, fmt.Errorf("copy the chunker parameters of repository %s: %w", id, err)
+	}
+	return Target{RepositoryID: src.ID, RemoteID: src.RemoteID, Path: src.Path, Password: password}, nil
+}
+
+// localRemote reports whether owner's remote is on a worker's local
+// filesystem; false when that cannot be told (the prober then asks for a
+// worker itself).
+func (s *Service) localRemote(ctx context.Context, owner domain.UserID, remoteID domain.RemoteID) bool {
+	typeID, err := s.remotes.RemoteType(ctx, owner, remoteID)
+	if err != nil {
+		return false
+	}
+	typ, ok := s.backends.Get(typeID)
+	return ok && typ.Capabilities().Local
 }
 
 // isRepositoryNotFound reports whether err is the worker's report that a
@@ -801,12 +880,12 @@ func (s *Service) objectStore(ctx context.Context, owner domain.UserID, remoteID
 	return ok && typ.Capabilities().ObjectStore
 }
 
-// scrubError returns err unless its message contains secret (in any form
-// redact.Scrub replaces); then an error of the same domain class with the
-// scrubbed message.
-func scrubError(err error, secret string) error {
+// scrubError returns err unless its message contains one of secrets (in
+// any form redact.Scrub replaces); then an error of the same domain class
+// with the scrubbed message.
+func scrubError(err error, secrets ...string) error {
 	msg := err.Error()
-	clean := redact.Scrub(msg, secret)
+	clean := scrubAll(msg, secrets)
 	if clean == msg {
 		return err
 	}
@@ -819,6 +898,16 @@ func scrubError(err error, secret string) error {
 		}
 	}
 	return errors.New(clean)
+}
+
+// scrubAll is redact.Scrub for each non-empty secret of secrets.
+func scrubAll(s string, secrets []string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			s = redact.Scrub(s, secret)
+		}
+	}
+	return s
 }
 
 // stale reports whether l's cache may be out of date: it was never

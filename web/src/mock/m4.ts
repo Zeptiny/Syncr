@@ -273,6 +273,7 @@ export function registerM4(router: ConnectRouter, d: M4Deps): void {
       pausedReason: input.enabled ? "" : (base.pausedReason ?? ""),
       definition: input.definition,
       repository: restic?.repository,
+      sourceRepository: restic?.sourceRepository,
       remotes: restic
         ? restic.remotes
         : [...new Set(ids)].map((rid) => {
@@ -353,7 +354,12 @@ export function registerM4(router: ConnectRouter, d: M4Deps): void {
         schedules: schedules
           .filter((s) => !req.remoteId || s.remotes.some((r) => r.id === req.remoteId))
           .filter((s) => !req.contactId || s.contacts.some((c) => c.contactId === req.contactId))
-          .filter((s) => !req.repositoryId || s.repository?.id === req.repositoryId)
+          .filter(
+            (s) =>
+              !req.repositoryId ||
+              s.repository?.id === req.repositoryId ||
+              s.sourceRepository?.id === req.repositoryId,
+          )
           .map(withLastRun)
           .sort((a, b) => a.name.localeCompare(b.name)),
       };

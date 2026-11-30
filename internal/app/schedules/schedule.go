@@ -39,6 +39,11 @@ type Schedule struct {
 	// since (runs then fail with ReasonRepositoryUnavailable and pause the
 	// schedule).
 	RepositoryID domain.ResticRepoID
+	// SourceRepositoryID is the restic repository the definition reads
+	// snapshots from (jobkind.Refs: a copy's source); zero for other kinds.
+	// It was checked like RepositoryID and fails and pauses runs the same
+	// way.
+	SourceRepositoryID domain.ResticRepoID
 
 	// Target is where the jobs run.
 	Target Target
@@ -305,6 +310,11 @@ type Input struct {
 	// zero for none. It must be a live repository of the actor whose data
 	// is not being deleted.
 	RepositoryID domain.ResticRepoID
+	// SourceRepositoryID is the definition's source repository
+	// (jobkind.Refs: a copy's); zero for none. It must be usable like
+	// RepositoryID, and its remote counts among the schedule's remotes
+	// too.
+	SourceRepositoryID domain.ResticRepoID
 
 	// Contacts must be the actor's contacts, each once.
 	Contacts []ContactLink
@@ -319,7 +329,8 @@ type ListFilter struct {
 	RemoteID domain.RemoteID
 	// ContactID keeps only schedules linked to this contact.
 	ContactID domain.ContactID
-	// RepositoryID keeps only schedules whose RepositoryID is it.
+	// RepositoryID keeps only schedules whose RepositoryID or
+	// SourceRepositoryID is it (copies from it too).
 	RepositoryID domain.ResticRepoID
 }
 
