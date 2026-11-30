@@ -159,6 +159,11 @@ func (p *Probes) Probe(ctx context.Context, workerID domain.WorkerID, run *syncr
 		if d, err = p.resticDiff(spec.GetRemotes(), op.ResticDiff); err == nil {
 			res.Output, res.Elapsed = &syncrv1.ProbeResult_Diff{Diff: d}, scanElapsed(run, true)
 		}
+	case *syncrv1.ProbeSpec_ResticStats:
+		var r probeRepo
+		if r, err = p.open(spec.GetRemotes(), op.ResticStats.GetRepository()); err == nil {
+			res.Output, res.Elapsed = &syncrv1.ProbeResult_ResticStats{ResticStats: statsOutput(r, p.seedStart())}, scanElapsed(run, true)
+		}
 	default:
 		err = failf(syncrv1.JobErrorCode_JOB_ERROR_CODE_UNSUPPORTED_KIND, "the demo does not answer this probe")
 	}

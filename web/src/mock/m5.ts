@@ -52,6 +52,7 @@ import type { User } from "@/gen/syncr/v1/users_pb";
 import * as fx from "@/test/fixtures";
 
 import * as bisync from "./bisync";
+import * as maintenance from "./maintenance";
 import * as remoteBackup from "./remote-backup";
 import { next } from "./cron";
 
@@ -817,19 +818,18 @@ export function data(now: number): M5Data {
             JobErrorCode.EXECUTION_FAILED,
             "the check found 2 error(s); restic suggests repairing the index",
           ],
-      output: ok
-        ? {
-            case: "resticCheck",
-            value: {
-              $typeName: "syncr.v1.ResticCheckOutput",
-              numErrors: 0n,
-              suggestRepairIndex: false,
-              suggestPrune: false,
-              brokenPacks: [],
-              readDataPercent: pct,
-            },
-          }
-        : undefined,
+      // The failed check's summary suggests repairing the index.
+      output: {
+        case: "resticCheck",
+        value: {
+          $typeName: "syncr.v1.ResticCheckOutput",
+          numErrors: ok ? 0n : 2n,
+          suggestRepairIndex: !ok,
+          suggestPrune: false,
+          brokenPacks: [],
+          readDataPercent: pct,
+        },
+      },
       details: ok
         ? [
             ["Errors", "none"],
@@ -1181,6 +1181,7 @@ const cases: Record<string, string> = {
   resticCheck: "restic_check",
   resticRestore: "restic_restore",
   resticDeleteData: "restic_delete_data",
+  ...maintenance.cases,
 };
 
 /** restoreWhat names what a restore takes, as the controller's titles do. */
@@ -1302,6 +1303,12 @@ export function createM5(d: M5Deps): M5 {
     const r = repos.find((x) => x.repo.id === j.repository?.id);
     const op = j.definition?.operation;
     if (!r || !op) return;
+    if (maintenance.MUTATING.has(j.kind) && r.repo.stats) r.repo.stats.statsStale = true;
+    // Unlocking and repairing the index leave the snapshots as they were.
+    if (maintenance.finish(j, r)) {
+      settle();
+      return;
+    }
     r.stale = true;
     if (op.case === "resticBackup" && op.value.remoteSource) {
       const host = d.workers.find((w) => w.id === j.workerId)?.info?.hostname ?? "worker";
@@ -1450,6 +1457,8 @@ export function createM5(d: M5Deps): M5 {
       case "resticDeleteData":
         title = `Delete the data of ${name}`;
         break;
+      default:
+        title = maintenance.title(def, name) ?? title;
     }
     return {
       kind: cases[op.case],
@@ -1487,6 +1496,8 @@ export function createM5(d: M5Deps): M5 {
       return [{ field, message: "is started by deleting the repository" }];
     if (op.case === "resticRestore" && forSchedule)
       return [{ field, message: "restores cannot be scheduled" }];
+    if (op.case in maintenance.cases && forSchedule)
+      return maintenance.check(def, { forSchedule, workers: d.workers });
     const v: Violation[] = [];
     const repoId = (op.value as { repositoryId: string }).repositoryId;
     const r = mine().find((x) => x.repo.id === repoId);
@@ -1522,6 +1533,7 @@ export function createM5(d: M5Deps): M5 {
           p.keepTags.length > 0);
       if (!any) v.push({ field: `${field}.policy`, message: "set at least one keep rule" });
     }
+    v.push(...maintenance.check(def, { forSchedule, workers: d.workers, workerId }));
     if (op.case === "resticRestore") {
       if (!op.value.target)
         v.push({ field: `${field}.target`, message: "choose the folder to restore into" });

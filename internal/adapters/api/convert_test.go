@@ -455,6 +455,7 @@ func TestRepositoryToProto(t *testing.T) {
 	t.Parallel()
 	id, remote, job := domain.NewResticRepoID(), domain.NewRemoteID(), domain.NewJobID()
 	backup, check := domain.NewJobID(), domain.NewJobID()
+	rawBytes, uncompressed, blobs := int64(2774), int64(4190), int64(10)
 	r := restic.Repo{
 		ID: id, OwnerID: domain.NewUserID(), Name: "Photos vault", Description: "family", RemoteID: remote, Path: "restic/photos",
 		PasswordEnc: []byte("never shown"), ResticID: "abc", FormatVersion: 2,
@@ -466,6 +467,8 @@ func TestRepositoryToProto(t *testing.T) {
 			LastBackup:    restic.JobRef{ID: backup, Status: domain.JobSucceeded, CreatedAt: convT0, FinishedAt: convT0.Add(2 * time.Minute)},
 			LastCheck:     restic.JobRef{ID: check, Status: domain.JobRunning, CreatedAt: convT0},
 			ScheduleCount: 2,
+			RawSizeBytes:  &rawBytes, UncompressedSizeBytes: &uncompressed, BlobCount: &blobs,
+			StatsRefreshedAt: convT0.Add(3 * time.Minute), StatsMark: restic.ChangeMark{Jobs: 2, LastFinishedAt: convT0},
 		},
 	}
 	got := repositoryToProto(r, remotes.Ref{ID: remote, Name: "B2 offsite", Type: "b2", Deleted: true})
@@ -480,10 +483,17 @@ func TestRepositoryToProto(t *testing.T) {
 			LastBackup:    &syncrv1.RepositoryJobRef{JobId: backup.String(), Status: syncrv1.JobStatus_JOB_STATUS_SUCCEEDED, CreatedAt: ts(convT0), FinishedAt: ts(convT0.Add(2 * time.Minute))},
 			LastCheck:     &syncrv1.RepositoryJobRef{JobId: check.String(), Status: syncrv1.JobStatus_JOB_STATUS_RUNNING, CreatedAt: ts(convT0)},
 			ScheduleCount: 2,
+			RawSizeBytes:  proto.Int64(2774), UncompressedSizeBytes: proto.Int64(4190), BlobCount: proto.Int64(10),
+			StatsRefreshedAt: ts(convT0.Add(3 * time.Minute)),
 		},
 	}
 	if !proto.Equal(got, want) {
 		t.Errorf("repositoryToProto =\n%v\nwant\n%v", got, want)
+	}
+	// The message has its own copies of the figures.
+	*got.Stats.RawSizeBytes = 1
+	if rawBytes != 2774 {
+		t.Error("repositoryToProto shares the repository's raw size")
 	}
 	// The message has no field that could carry the password.
 	fields := got.ProtoReflect().Descriptor().Fields()
@@ -517,6 +527,10 @@ func TestRepositoryToProto(t *testing.T) {
 	if plain.GetDeletionJobId() != "" || plain.GetDeletionRequestedAt() != nil || plain.GetStats().GetLastBackup() != nil ||
 		plain.GetStats().GetLastCheck() != nil || !plain.GetStats().GetSnapshotsStale() || plain.GetRemote().GetId() != remote.String() {
 		t.Errorf("a plain repository = %v", plain)
+	}
+	if st := plain.GetStats(); st.RawSizeBytes != nil || st.UncompressedSizeBytes != nil || st.BlobCount != nil ||
+		st.GetStatsRefreshedAt() != nil || !st.GetStatsStale() {
+		t.Errorf("a never measured repository's stats = %v, want none and stale", st)
 	}
 	if got := repositoryModeFromProto(syncrv1.RepositoryCreateMode_REPOSITORY_CREATE_MODE_INIT); got != restic.ModeInit {
 		t.Errorf("mode INIT = %q", got)

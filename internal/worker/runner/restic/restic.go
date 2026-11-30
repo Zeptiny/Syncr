@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -103,6 +105,10 @@ type Config struct {
 
 	// Logger receives diagnostics (never secrets). Nil discards them.
 	Logger *slog.Logger
+
+	// whoami returns the host name and user name the worker's restic
+	// writes into its locks (localIdentity; tests replace it).
+	whoami func() (host, user string)
 }
 
 // New returns one runner per restic job kind, ready for runner.Registry.Register.
@@ -122,8 +128,11 @@ func New(cfg Config) ([]runner.Runner, error) {
 		{kindCheck, planCheck},
 		{kindRestore, planRestore},
 		{kindSnapshots, planSnapshots},
+		{kindRepairIndex, planRepairIndex},
+		{kindForgetSnapshots, planForgetSnapshots},
+		{kindTag, planTag},
 	}
-	runners := make([]runner.Runner, 0, len(kinds)+1)
+	runners := make([]runner.Runner, 0, len(kinds)+2)
 	for _, k := range kinds {
 		kr := &kindRunner{e: e, kind: k.kind, plan: k.plan}
 		if k.kind == kindBackup {
@@ -132,7 +141,7 @@ func New(cfg Config) ([]runner.Runner, error) {
 		}
 		runners = append(runners, kr)
 	}
-	runners = append(runners, &deleteRunner{e: e})
+	runners = append(runners, &deleteRunner{e: e}, &unlockRunner{e: e})
 	return runners, nil
 }
 
@@ -147,11 +156,25 @@ func newEngine(cfg Config) (*engine, error) {
 	if cfg.Claims == nil {
 		cfg.Claims = &localfs.Claims{}
 	}
+	if cfg.whoami == nil {
+		cfg.whoami = localIdentity
+	}
 	e := &engine{cfg: cfg, goos: runtime.GOOS, log: cfg.Logger, rcloneOpts: rcloneOpts}
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
 	}
 	return e, nil
+}
+
+// localIdentity is the host name and user name restic gives the locks it
+// makes on this worker (restic.NewLock: os.Hostname, user.Current), "" for
+// what it cannot read.
+func localIdentity() (host, username string) {
+	host, _ = os.Hostname()
+	if u, err := user.Current(); err == nil {
+		username = u.Username
+	}
+	return host, username
 }
 
 // engine is the state shared by the per-kind runners and the Prober:
@@ -191,16 +214,28 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	}
 	claim := r.e.cfg.Claims.Take(r.kind)
 	defer claim.Release()
-	res, s, sc, err := r.e.exec(ctx, execution{
+	res, s, sc, err := r.e.execJob(ctx, execution{
 		kind: r.kind, scratch: "restic-" + job.ID, logID: job.ID,
 		remotes: job.Spec.GetRemotes(), cmd: cmd, emit: emit, secrets: secrets, claim: claim,
 	})
 	if err == nil && res.Output == nil {
 		var out *syncrv1.JobOutput
 		if out, err = s.output(job.Spec); err != nil {
-			err = runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "restic %s: %w", cmd.verb, err)
+			if _, ok := errors.AsType[*runner.Error](err); !ok {
+				err = runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "restic %s: %w", cmd.verb, err)
+			}
+		} else {
+			res.Warnings = append(res.Warnings, s.warnings()...)
 		}
 		res.Output = out
+	}
+	if err != nil && (r.kind == kindForget || r.kind == kindForgetSnapshots) && s.prunePlanFailed() {
+		// The forget removed its snapshots before the prune stopped in its
+		// checks: what it removed stands, and the job reports it.
+		if out, oerr := s.output(job.Spec); oerr == nil {
+			res.Output, res.Kept = out, true
+			res.Warnings = append(res.Warnings, s.warnings()...)
+		}
 	}
 	if err != nil && !runner.Canceled(err) {
 		err = sc.Error(err)
@@ -210,6 +245,78 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	}
 	res.Warnings = runner.LimitWarnings(res.Warnings)
 	return res, err
+}
+
+// unlockRunner executes restic_unlock: runs restic unlock [--remove-all],
+// which says how many locks it removed (removedLocks), then lists the
+// locks that remain. Counting the locks before and after instead would
+// hide a removal behind a lock another restic took meanwhile.
+type unlockRunner struct{ e *engine }
+
+// Kind implements runner.Runner.
+func (r *unlockRunner) Kind() string { return kindUnlock }
+
+// Run implements runner.Runner.
+func (r *unlockRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) (runner.Result, error) {
+	start := time.Now()
+	res := runner.Result{ExitCode: -1}
+	if job.Spec == nil {
+		return res, invalid("job has no spec")
+	}
+	if !jobIDPattern.MatchString(job.ID) {
+		return res, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "invalid job ID %q", job.ID)
+	}
+	secrets := secretsOf(job.Spec)
+	cmd, err := planUnlock(r.e, job.Spec)
+	if err != nil {
+		return res, scrub.New(secrets).Error(err)
+	}
+	if _, _, err := r.e.repository(job.Spec.GetRemotes(), cmd.repo); err != nil {
+		return res, scrub.New(secrets).Error(err)
+	}
+	claim := r.e.cfg.Claims.Take(kindUnlock)
+	defer claim.Release()
+	scratch, cleanup, err := r.e.scratchDir("restic-"+job.ID, job.ID)
+	if err != nil {
+		return res, scrub.New(secrets).Error(err)
+	}
+	defer cleanup()
+
+	runStep := func(c command) (runner.Result, *session, error) {
+		stepRes, s, sc, stepErr := r.e.exec(ctx, execution{
+			kind: kindUnlock, dir: scratch, logID: job.ID,
+			remotes: job.Spec.GetRemotes(), cmd: c, emit: emit, secrets: secrets, claim: claim,
+		})
+		if stepErr != nil && !runner.Canceled(stepErr) {
+			stepErr = sc.Error(stepErr)
+		}
+		return stepRes, s, stepErr
+	}
+	unlockRes, sUnlock, err := runStep(cmd)
+	if err != nil {
+		unlockRes.Stats.Elapsed = time.Since(start)
+		return unlockRes, err
+	}
+	removed := removedLocks(sUnlock.raw)
+
+	afterRes, sAfter, err := runStep(listLocks(cmd.repo))
+	if err != nil {
+		afterRes.Stats.Elapsed = time.Since(start)
+		return afterRes, err
+	}
+	remaining := len(lockIDs(sAfter.raw))
+
+	res = afterRes
+	res.Stats.Elapsed = time.Since(start)
+	res.Output = &syncrv1.JobOutput{
+		Output: &syncrv1.JobOutput_ResticUnlock{
+			ResticUnlock: &syncrv1.ResticUnlockOutput{
+				RemovedLocks:   int32(min(max(removed, 0), math.MaxInt32)),
+				RemainingLocks: int32(min(remaining, math.MaxInt32)),
+			},
+		},
+	}
+	return res, nil
 }
 
 // execution is one restic invocation: a planned command with what it needs
@@ -293,7 +400,9 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 	if viaRclone {
 		argv = append(argv, e.rcloneOpts...)
 	}
-	argv = append(argv, "--json")
+	if !cmd.plain {
+		argv = append(argv, "--json")
+	}
 	if e.cfg.CacheDir == "" || cmd.noCache {
 		argv = append(argv, "--no-cache")
 	}
@@ -430,7 +539,18 @@ func (e *engine) exitFailure(res runner.Result, kind, verb string, code int, s *
 		}
 	}
 	// detail is scrubbed whole before it is shortened.
-	return res, failure(verb, code, s.sc.Clip(s.detail(), maxFailureDetail))
+	detail := s.detail()
+	switch {
+	case code == exitLocked:
+		// Who holds the lock, in one line.
+		if holder, ok := lockHolder(s.exitMessage()); ok {
+			detail = holder
+		}
+	case code == exitFatal && s.indexRepairNeeded(verb):
+		e := &ExitError{Verb: verb, ExitCode: code, Message: s.sc.Clip(s.indexRepairDetail(), maxFailureDetail)}
+		return res, runner.Fail(syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED, e)
+	}
+	return res, failure(verb, code, s.sc.Clip(detail, maxFailureDetail))
 }
 
 // incompleteWarnings describes a backup that exited with code 3: how many

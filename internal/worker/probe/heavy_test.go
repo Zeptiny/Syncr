@@ -16,6 +16,7 @@ import (
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/link"
 	"github.com/Zeptiny/Syncr/internal/worker/localfs"
+	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
 // gateTools is fakeTools whose restic Find runs until gate is closed
@@ -175,7 +176,7 @@ func TestHeavySlot(t *testing.T) {
 		go func() { done <- e.Probe(t.Context(), withTimeout(probeOf("restic_find", 0), 45*time.Second)) }()
 		synctest.Wait()
 
-		for _, op := range []string{"restic_find", "restic_diff", "restic_measure", "measure_remote"} {
+		for _, op := range []string{"restic_find", "restic_diff", "restic_measure", "measure_remote", "restic_stats"} {
 			res := e.Probe(t.Context(), probeOf(op, 0))
 			mustFail(t, res, syncrv1.JobErrorCode_JOB_ERROR_CODE_BUSY)
 			if !link.IsHeavyBusy(res.GetError().GetMessage()) {
@@ -432,4 +433,60 @@ func TestLocalMeasurementConversion(t *testing.T) {
 	for range 2 {
 		mustFail(t, e.Probe(t.Context(), probeOf("measure_local", 0)), syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL)
 	}
+}
+
+// statsTools answers restic_stats after runFor, or, like restic.Prober,
+// fails with TIMEOUT when its context's deadline passes first.
+type statsTools struct {
+	*fakeTools
+	deadline time.Duration
+	runFor   time.Duration
+}
+
+// statsTimeout is what statsTools says at its deadline.
+const statsTimeout = "restic stats did not finish in time, so the worker stopped it (it has no partial answer)"
+
+func (s *statsTools) Stats(ctx context.Context, _ string, _ []*syncrv1.RemoteDefinition, _ *syncrv1.ProbeResticStats) (*syncrv1.ResticStatsOutput, error) {
+	if d, ok := ctx.Deadline(); ok {
+		s.deadline = time.Until(d)
+	}
+	select {
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_TIMEOUT, "%s", statsTimeout)
+		}
+		return nil, context.Cause(ctx)
+	case <-time.After(s.runFor):
+	}
+	return &syncrv1.ResticStatsOutput{TotalSizeBytes: 123, SnapshotsCount: 1}, nil
+}
+
+// TestStatsStopsAtTheSoftDeadline: restic_stats holds a heavy slot and gets
+// the soft deadline of the heavy operations. It has no partial answer, so
+// at that deadline it fails with TIMEOUT and its own message, before the
+// probe's timeout (in time to reach the controller), not with the probe's
+// generic one.
+func TestStatsStopsAtTheSoftDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		tools := &statsTools{fakeTools: &fakeTools{}, runFor: 17 * time.Second}
+		e, err := New(Config{Restic: tools})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := e.Probe(t.Context(), withTimeout(probeOf("restic_stats", 0), 20*time.Second))
+		if res.GetStatus() != syncrv1.ProbeStatus_PROBE_STATUS_OK || res.GetResticStats().GetTotalSizeBytes() != 123 {
+			t.Errorf("stats finishing before the soft deadline = %v", res)
+		}
+		if want := 20*time.Second - SoftMargin(20*time.Second); tools.deadline != want {
+			t.Errorf("stats deadline = %v, want the soft deadline %v", tools.deadline, want)
+		}
+
+		tools.runFor = 19 * time.Second
+		res = e.Probe(t.Context(), withTimeout(probeOf("restic_stats", 0), 20*time.Second))
+		mustFail(t, res, syncrv1.JobErrorCode_JOB_ERROR_CODE_TIMEOUT)
+		if res.GetError().GetMessage() != statsTimeout || res.GetElapsed().AsDuration() != 18*time.Second || res.GetOutput() != nil {
+			t.Errorf("stats past the soft deadline = %v", res)
+		}
+	})
 }

@@ -72,6 +72,7 @@ type apiProber struct {
 	measurement restic.Measurement
 	found       restic.FindResult
 	comparison  restic.Comparison
+	stats       restic.StatsSnapshot
 	scans       []string
 }
 
@@ -183,6 +184,15 @@ func (p *apiProber) Diff(_ context.Context, _ domain.UserID, t restic.Target, fr
 	c := p.comparison
 	c.WorkerID, c.WorkerName = p.worker, "worker"
 	return c, nil
+}
+
+func (p *apiProber) Stats(_ context.Context, _ domain.UserID, t restic.Target) (restic.StatsResult, error) {
+	if err := p.scan(t, "stats"); err != nil {
+		return restic.StatsResult{}, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return restic.StatsResult{Stats: p.stats, WorkerID: p.worker, WorkerName: "worker"}, nil
 }
 
 // apiDeletions is the restic.Deletions of the API tests: it picks the
@@ -759,6 +769,7 @@ func TestProbeProcedures(t *testing.T) {
 		syncrv1connect.ProbeServiceMeasureWorkerFolderProcedure, syncrv1connect.ProbeServiceMeasureRemoteFolderProcedure,
 		syncrv1connect.ProbeServiceGetRemoteUsageProcedure, syncrv1connect.ResticServiceMeasureSnapshotFolderProcedure,
 		syncrv1connect.ResticServiceFindInRepositoryProcedure, syncrv1connect.ResticServiceCompareSnapshotsProcedure,
+		syncrv1connect.ResticServiceRefreshRepositoryStatsProcedure,
 	}
 	for _, p := range slow {
 		if !probeProcedure(p) {

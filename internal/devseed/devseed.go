@@ -202,6 +202,7 @@ func Run(ctx context.Context, d Deps) (*Seed, error) {
 		{"contacts", s.seedContacts},
 		{"history", s.seedHistory},
 		{"snapshot marks", s.markSnapshotCaches},
+		{"repository sizes", s.seedRepoStats},
 	}
 	for _, step := range steps {
 		if err := step.fn(ctx, now); err != nil {

@@ -64,9 +64,19 @@ func TestRepoBasics(t *testing.T) {
 	if !errors.Is(restic.ErrUnknownRepository, domain.ErrNotFound) || !errors.Is(restic.ErrRepositoryDeleting, domain.ErrFailedPrecondition) {
 		t.Error("the sentinels do not match their domain errors")
 	}
-	// Every kind that can remove or add snapshots, the data deletion too.
-	if got := restic.MutatingKinds(); !slices.Equal(got, []string{restic.KindBackup, "restic_forget", "restic_prune", restic.KindDeleteData}) {
-		t.Errorf("MutatingKinds = %q", got)
+	// Every kind that can change snapshots or what the statistics count,
+	// data deletion too; not an unlock, which removes lock files only.
+	wantMutating := []string{
+		restic.KindBackup,
+		"restic_forget",
+		"restic_forget_snapshots",
+		"restic_tag",
+		"restic_prune",
+		"restic_repair_index",
+		restic.KindDeleteData,
+	}
+	if got := restic.MutatingKinds(); !slices.Equal(got, wantMutating) {
+		t.Errorf("MutatingKinds = %q, want %q", got, wantMutating)
 	}
 	pe := &restic.ProbeError{Code: "wrong_password", Message: "the password is wrong"}
 	if pe.Error() != "wrong_password: the password is wrong" || (&restic.ProbeError{Code: "timeout"}).Error() != "timeout" {

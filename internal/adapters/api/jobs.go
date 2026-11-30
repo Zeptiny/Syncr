@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -294,6 +295,29 @@ func wrongWorkerOS(ctx context.Context, kinds *jobkind.Registry, ws WorkerNames,
 	return req, w.Info.OS, true
 }
 
+// outdatedWorker returns, as a field error on "worker_id", that the chosen
+// worker is known to lack a link feature that jobs of kind need
+// (jobkind Registry.RequiredFeatures, e.g. restic.day2 for the restic
+// maintenance kinds): it must be upgraded, and the dispatcher would fail
+// the job with worker_outdated. Like wrongWorkerOS, this is an early answer
+// from the worker's latest Hello: a worker that has not reported yet, or
+// cannot be read, passes, and the dispatcher checks the worker's current
+// process before it sends the job.
+func outdatedWorker(ctx context.Context, kinds *jobkind.Registry, ws WorkerNames, id domain.WorkerID, kind string) (domain.FieldError, bool) {
+	required := kinds.RequiredFeatures(kind)
+	if ws == nil || id.IsZero() || len(required) == 0 {
+		return domain.FieldError{}, false
+	}
+	w, err := ws.Get(ctx, id)
+	if err != nil || workerInfoToProto(w.Info) == nil || w.Info.HasFeatures(required...) {
+		return domain.FieldError{}, false
+	}
+	return domain.FieldError{
+		Field:   "worker_id",
+		Message: fmt.Sprintf("worker %q must be upgraded to run %s jobs", w.Name, strings.ToLower(kinds.Label(kind))),
+	}, true
+}
+
 // unrunnableHooks returns, as field errors, why the chosen worker is known
 // not to run the hooks def names (JobDefinition.hooks): it is too old to run
 // hooks at all ("definition.hooks"), or it does not define some of them
@@ -358,6 +382,9 @@ func (h *jobHandler) RunJob(ctx context.Context, req *connect.Request[syncrv1.Ru
 	}
 	if req, goos, wrong := wrongWorkerOS(ctx, h.kinds, h.workers, workerID, def); wrong {
 		return nil, invalidField(req.Field, req.FieldMessage()+"; this worker runs "+goos)
+	}
+	if fe, outdated := outdatedWorker(ctx, h.kinds, h.workers, workerID, kind); outdated {
+		return nil, h.fail(ctx, procedure, &domain.ValidationError{Fields: []domain.FieldError{fe}})
 	}
 	if fields := unrunnableHooks(ctx, h.workers, workerID, def); len(fields) > 0 {
 		return nil, h.fail(ctx, procedure, &domain.ValidationError{Fields: fields})

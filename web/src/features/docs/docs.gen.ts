@@ -169,7 +169,13 @@ export interface DocAnchors {
     | "restore"
     | "search-and-file-versions"
     | "compare-two-snapshots"
+    | "forget-or-tag-a-snapshot"
+    | "snapshot-tags"
     | "browsing-and-testing"
+    | "repository-maintenance"
+    | "locks"
+    | "repair-the-index"
+    | "repository-size"
     | "deleting-a-repository"
     | "limits-and-known-gaps";
   "schedules":

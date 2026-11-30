@@ -862,7 +862,7 @@ func shortSnapshotID(id string) string {
 // backs up "." (phase "backup"), and adds the remote source's stats to the
 // output.
 func (rs *remoteRun) backup(ctx context.Context, dir string) (runner.Result, error) {
-	res, s, sc, err := rs.e.exec(ctx, execution{
+	res, s, sc, err := rs.e.execJob(ctx, execution{
 		kind: kindBackup, dir: rs.scratch, workdir: dir, logID: rs.job.ID,
 		remotes: rs.job.Spec.GetRemotes(), cmd: rs.plan.backup, emit: rs.phase(link.ProgressPhaseBackup), secrets: rs.secrets,
 		claim: rs.claim,

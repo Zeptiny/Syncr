@@ -2,11 +2,14 @@ import { useQuery } from "@connectrpc/connect-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArchiveRestore,
+  Eraser,
   FolderDown,
   GitCompareArrows,
   Layers,
   ListChecks,
+  MoreHorizontal,
   Search,
+  Tags,
   Undo2,
 } from "lucide-react";
 import { useState } from "react";
@@ -23,6 +26,13 @@ import { Panel } from "@/components/app/panel";
 import { RelativeTime } from "@/components/app/relative-time";
 import { ShortId } from "@/components/app/short-id";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { ProbeEntryType, type ProbeEntry, type ResticSnapshot } from "@/gen/syncr/v1/link_pb";
@@ -38,6 +48,7 @@ import { DeletingBadge } from "./repositories-page";
 import { FileVersionsSheet } from "./file-versions-sheet";
 import { isLocalRepository, type RestoreWhat } from "./model";
 import { RestoreSheet, type RestoreSheetProps } from "./restore-sheet";
+import { ForgetSnapshotsDialog, TagSnapshotsDialog } from "./snapshot-dialogs";
 import { runScan } from "./scan-run";
 import { olderFirst } from "./scans";
 import type { SnapshotSearch } from "./search";
@@ -53,7 +64,8 @@ import { SnapshotSwitcher } from "./snapshot-switcher";
  * and of items back to their original location (each row's menu and the
  * selection). The switcher moves to another snapshot and keeps the open
  * folder. A snapshot of a remote is named after its remote, and is never
- * restored to an original location: it has none on any worker.
+ * restored to an original location: it has none on any worker. The
+ * snapshot's menu edits its tags or forgets it.
  */
 export function SnapshotBrowserPage({
   repositoryId,
@@ -82,6 +94,7 @@ export function SnapshotBrowserPage({
   >();
   const setRestore = (what: RestoreWhat | undefined) => setRestoring(what ? { what } : undefined);
   const [versionsOf, setVersionsOf] = useState<ProbeEntry | undefined>();
+  const [changing, setChanging] = useState<"tags" | "forget" | undefined>();
   const waiting = isLocalRepository(repoQ.data?.repository) && !worker;
   const measure = useFolderMeasure(source, path, { enabled: !!repoQ.data && !waiting });
 
@@ -229,6 +242,31 @@ export function SnapshotBrowserPage({
                 Search
               </Link>
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" aria-label="Snapshot actions">
+                  <MoreHorizontal aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  disabled={locked || !snapshot}
+                  onSelect={() => setChanging("tags")}
+                >
+                  <Tags aria-hidden />
+                  Edit tags…
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={locked || !snapshot}
+                  onSelect={() => setChanging("forget")}
+                >
+                  <Eraser aria-hidden />
+                  Forget snapshot…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button disabled={locked} onClick={() => setRestore({ mode: "snapshot" })}>
               <ArchiveRestore aria-hidden />
               Restore whole snapshot
@@ -386,6 +424,30 @@ export function SnapshotBrowserPage({
           });
         }}
       />
+      {snapshot && (
+        <>
+          <TagSnapshotsDialog
+            open={changing === "tags"}
+            onOpenChange={(o) => !o && setChanging(undefined)}
+            repository={repo}
+            workers={workers.data?.workers ?? []}
+            preferredWorker={worker}
+            host={snapshot.host}
+            snapshots={[snapshot]}
+            names={names}
+          />
+          <ForgetSnapshotsDialog
+            open={changing === "forget"}
+            onOpenChange={(o) => !o && setChanging(undefined)}
+            repository={repo}
+            workers={workers.data?.workers ?? []}
+            preferredWorker={worker}
+            host={snapshot.host}
+            snapshots={[snapshot]}
+            names={names}
+          />
+        </>
+      )}
       {restoring && (
         <RestoreSheet
           open

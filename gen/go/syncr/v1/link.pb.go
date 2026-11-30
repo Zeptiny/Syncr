@@ -170,8 +170,15 @@ const (
 	// code 10). Run restic_init first or fix the location.
 	JobErrorCode_JOB_ERROR_CODE_REPOSITORY_NOT_FOUND JobErrorCode = 10
 	// The restic repository is locked by another operation (restic exit code
-	// 11). The controller serializes jobs per repository, so this means a stale
-	// lock or a client outside Syncr; retrying later may succeed.
+	// 11). The controller serializes jobs per repository, and a job that meets
+	// a stale lock (restic unlock removes it: not refreshed for 30 minutes, or
+	// left on the worker's host by a process that is gone) removes it and runs
+	// restic again once, so this means a client outside Syncr, another host's
+	// lock that is not stale yet, or a lock another user made on the worker's
+	// host (restic cannot check that user's process, so the worker leaves it).
+	// The message names the lock's holder (PID, host, user, when it was
+	// created, storage ID). Retrying later may succeed; restic_unlock with
+	// remove_all removes a lock that is not stale.
 	JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED JobErrorCode = 11
 	// The restic repository password is wrong (restic exit code 12). Retrying
 	// cannot succeed.
@@ -267,6 +274,17 @@ const (
 	// Status FAILED. ResticBackupRemoteSource.allow_empty backs up an empty
 	// folder instead. A folder that does not exist is NOT_FOUND.
 	JobErrorCode_JOB_ERROR_CODE_SOURCE_EMPTY JobErrorCode = 32
+	// Set by workers (restic_prune, and restic_forget or
+	// restic_forget_snapshots with prune): the prune stopped before it
+	// deleted or repacked anything, because the size of a pack file the
+	// repository needs differs from the size its index gives ("pack size
+	// does not match calculated size from index"), and restic named "restic
+	// repair index" as the fix. Status FAILED. A restic_repair_index job
+	// rebuilds the index from the pack files; prune again afterwards (a check
+	// tells whether data is missing: a pack the repair cannot read is dropped
+	// from the index). A forget with prune had already removed its snapshots
+	// when the prune stopped, and its output lists them.
+	JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED JobErrorCode = 33
 )
 
 // Enum value maps for JobErrorCode.
@@ -304,6 +322,7 @@ var (
 		30: "JOB_ERROR_CODE_SAFETY_ABORT",
 		31: "JOB_ERROR_CODE_SIDE_UNAVAILABLE",
 		32: "JOB_ERROR_CODE_SOURCE_EMPTY",
+		33: "JOB_ERROR_CODE_INDEX_REPAIR_NEEDED",
 	}
 	JobErrorCode_value = map[string]int32{
 		"JOB_ERROR_CODE_UNSPECIFIED":            0,
@@ -338,6 +357,7 @@ var (
 		"JOB_ERROR_CODE_SAFETY_ABORT":           30,
 		"JOB_ERROR_CODE_SIDE_UNAVAILABLE":       31,
 		"JOB_ERROR_CODE_SOURCE_EMPTY":           32,
+		"JOB_ERROR_CODE_INDEX_REPAIR_NEEDED":    33,
 	}
 )
 
@@ -2667,7 +2687,11 @@ type JobResult struct {
 	StartedAt  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	FinishedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
 	// Kind-specific output; unset for kinds without output (e.g. transfers)
-	// and for jobs whose operation did not succeed.
+	// and for jobs whose operation did not succeed, except a forget
+	// (restic_forget, restic_forget_snapshots) with prune whose prune stopped
+	// in its checks before it changed anything (INDEX_REPAIR_NEEDED, or an
+	// incomplete index or missing pack files): its forget had removed its
+	// snapshots, and the output lists them.
 	Output *JobOutput `protobuf:"bytes,8,opt,name=output,proto3" json:"output,omitempty"`
 	// Non-fatal problems of an operation that nevertheless succeeded, for
 	// example "3 items could not be read" for a restic backup that exited
@@ -2677,7 +2701,8 @@ type JobResult struct {
 	//
 	// The output and the warnings are the operation's. A job whose operation
 	// succeeded reports them whatever its status: a hook (HOOK_FAILED), a
-	// cancel or the time limit can still end the job afterwards.
+	// cancel or the time limit can still end the job afterwards. A forget
+	// whose prune stopped (see output) reports those of its forget.
 	Warnings []string `protobuf:"bytes,9,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// The hooks the worker ran for the job (JobSpec.hooks), in the order
 	// they ran; hooks that were skipped are not listed. Empty for a job
@@ -2800,6 +2825,10 @@ type JobOutput struct {
 	//	*JobOutput_ResticRestore
 	//	*JobOutput_ResticSnapshots
 	//	*JobOutput_ResticDeleteData
+	//	*JobOutput_ResticUnlock
+	//	*JobOutput_ResticRepairIndex
+	//	*JobOutput_ResticForgetSnapshots
+	//	*JobOutput_ResticTag
 	Output        isJobOutput_Output `protobuf_oneof:"output"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2905,6 +2934,42 @@ func (x *JobOutput) GetResticDeleteData() *ResticDeleteDataOutput {
 	return nil
 }
 
+func (x *JobOutput) GetResticUnlock() *ResticUnlockOutput {
+	if x != nil {
+		if x, ok := x.Output.(*JobOutput_ResticUnlock); ok {
+			return x.ResticUnlock
+		}
+	}
+	return nil
+}
+
+func (x *JobOutput) GetResticRepairIndex() *ResticRepairIndexOutput {
+	if x != nil {
+		if x, ok := x.Output.(*JobOutput_ResticRepairIndex); ok {
+			return x.ResticRepairIndex
+		}
+	}
+	return nil
+}
+
+func (x *JobOutput) GetResticForgetSnapshots() *ResticForgetOutput {
+	if x != nil {
+		if x, ok := x.Output.(*JobOutput_ResticForgetSnapshots); ok {
+			return x.ResticForgetSnapshots
+		}
+	}
+	return nil
+}
+
+func (x *JobOutput) GetResticTag() *ResticTagOutput {
+	if x != nil {
+		if x, ok := x.Output.(*JobOutput_ResticTag); ok {
+			return x.ResticTag
+		}
+	}
+	return nil
+}
+
 type isJobOutput_Output interface {
 	isJobOutput_Output()
 }
@@ -2937,6 +3002,22 @@ type JobOutput_ResticDeleteData struct {
 	ResticDeleteData *ResticDeleteDataOutput `protobuf:"bytes,27,opt,name=restic_delete_data,json=resticDeleteData,proto3,oneof"`
 }
 
+type JobOutput_ResticUnlock struct {
+	ResticUnlock *ResticUnlockOutput `protobuf:"bytes,28,opt,name=restic_unlock,json=resticUnlock,proto3,oneof"`
+}
+
+type JobOutput_ResticRepairIndex struct {
+	ResticRepairIndex *ResticRepairIndexOutput `protobuf:"bytes,29,opt,name=restic_repair_index,json=resticRepairIndex,proto3,oneof"`
+}
+
+type JobOutput_ResticForgetSnapshots struct {
+	ResticForgetSnapshots *ResticForgetOutput `protobuf:"bytes,30,opt,name=restic_forget_snapshots,json=resticForgetSnapshots,proto3,oneof"`
+}
+
+type JobOutput_ResticTag struct {
+	ResticTag *ResticTagOutput `protobuf:"bytes,31,opt,name=restic_tag,json=resticTag,proto3,oneof"`
+}
+
 func (*JobOutput_RcloneBisync) isJobOutput_Output() {}
 
 func (*JobOutput_ResticBackup) isJobOutput_Output() {}
@@ -2950,6 +3031,14 @@ func (*JobOutput_ResticRestore) isJobOutput_Output() {}
 func (*JobOutput_ResticSnapshots) isJobOutput_Output() {}
 
 func (*JobOutput_ResticDeleteData) isJobOutput_Output() {}
+
+func (*JobOutput_ResticUnlock) isJobOutput_Output() {}
+
+func (*JobOutput_ResticRepairIndex) isJobOutput_Output() {}
+
+func (*JobOutput_ResticForgetSnapshots) isJobOutput_Output() {}
+
+func (*JobOutput_ResticTag) isJobOutput_Output() {}
 
 // JobError describes why a job failed.
 type JobError struct {
@@ -3477,6 +3566,10 @@ type JobSpec struct {
 	//	*JobSpec_ResticRestore
 	//	*JobSpec_ResticSnapshots
 	//	*JobSpec_ResticDeleteData
+	//	*JobSpec_ResticUnlock
+	//	*JobSpec_ResticRepairIndex
+	//	*JobSpec_ResticForgetSnapshots
+	//	*JobSpec_ResticTag
 	Operation     isJobSpec_Operation `protobuf_oneof:"operation"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3630,6 +3723,42 @@ func (x *JobSpec) GetResticDeleteData() *ResticDeleteData {
 	return nil
 }
 
+func (x *JobSpec) GetResticUnlock() *ResticUnlock {
+	if x != nil {
+		if x, ok := x.Operation.(*JobSpec_ResticUnlock); ok {
+			return x.ResticUnlock
+		}
+	}
+	return nil
+}
+
+func (x *JobSpec) GetResticRepairIndex() *ResticRepairIndex {
+	if x != nil {
+		if x, ok := x.Operation.(*JobSpec_ResticRepairIndex); ok {
+			return x.ResticRepairIndex
+		}
+	}
+	return nil
+}
+
+func (x *JobSpec) GetResticForgetSnapshots() *ResticForgetSnapshots {
+	if x != nil {
+		if x, ok := x.Operation.(*JobSpec_ResticForgetSnapshots); ok {
+			return x.ResticForgetSnapshots
+		}
+	}
+	return nil
+}
+
+func (x *JobSpec) GetResticTag() *ResticTag {
+	if x != nil {
+		if x, ok := x.Operation.(*JobSpec_ResticTag); ok {
+			return x.ResticTag
+		}
+	}
+	return nil
+}
+
 type isJobSpec_Operation interface {
 	isJobSpec_Operation()
 }
@@ -3675,6 +3804,26 @@ type JobSpec_ResticDeleteData struct {
 	ResticDeleteData *ResticDeleteData `protobuf:"bytes,27,opt,name=restic_delete_data,json=resticDeleteData,proto3,oneof"`
 }
 
+type JobSpec_ResticUnlock struct {
+	// Sent only to workers whose Hello lists the "restic.day2" feature.
+	ResticUnlock *ResticUnlock `protobuf:"bytes,28,opt,name=restic_unlock,json=resticUnlock,proto3,oneof"`
+}
+
+type JobSpec_ResticRepairIndex struct {
+	// Sent only to workers whose Hello lists the "restic.day2" feature.
+	ResticRepairIndex *ResticRepairIndex `protobuf:"bytes,29,opt,name=restic_repair_index,json=resticRepairIndex,proto3,oneof"`
+}
+
+type JobSpec_ResticForgetSnapshots struct {
+	// Sent only to workers whose Hello lists the "restic.day2" feature.
+	ResticForgetSnapshots *ResticForgetSnapshots `protobuf:"bytes,30,opt,name=restic_forget_snapshots,json=resticForgetSnapshots,proto3,oneof"`
+}
+
+type JobSpec_ResticTag struct {
+	// Sent only to workers whose Hello lists the "restic.day2" feature.
+	ResticTag *ResticTag `protobuf:"bytes,31,opt,name=restic_tag,json=resticTag,proto3,oneof"`
+}
+
 func (*JobSpec_RcloneTransfer) isJobSpec_Operation() {}
 
 func (*JobSpec_RcloneBisync) isJobSpec_Operation() {}
@@ -3694,6 +3843,14 @@ func (*JobSpec_ResticRestore) isJobSpec_Operation() {}
 func (*JobSpec_ResticSnapshots) isJobSpec_Operation() {}
 
 func (*JobSpec_ResticDeleteData) isJobSpec_Operation() {}
+
+func (*JobSpec_ResticUnlock) isJobSpec_Operation() {}
+
+func (*JobSpec_ResticRepairIndex) isJobSpec_Operation() {}
+
+func (*JobSpec_ResticForgetSnapshots) isJobSpec_Operation() {}
+
+func (*JobSpec_ResticTag) isJobSpec_Operation() {}
 
 // JobHooks names the hooks a job runs on its worker around its operation.
 //
@@ -6862,6 +7019,472 @@ func (x *ResticDeleteDataOutput) GetAlreadyGone() bool {
 	return false
 }
 
+// ResticUnlock removes stale (or, with remove_all, all) lock files from a
+// restic repository.
+type ResticUnlock struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Repository *ResticRepository      `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"`
+	// --remove-all: remove every lock, even non-stale ones.
+	RemoveAll     bool `protobuf:"varint,2,opt,name=remove_all,json=removeAll,proto3" json:"remove_all,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticUnlock) Reset() {
+	*x = ResticUnlock{}
+	mi := &file_syncr_v1_link_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticUnlock) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticUnlock) ProtoMessage() {}
+
+func (x *ResticUnlock) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticUnlock.ProtoReflect.Descriptor instead.
+func (*ResticUnlock) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *ResticUnlock) GetRepository() *ResticRepository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
+func (x *ResticUnlock) GetRemoveAll() bool {
+	if x != nil {
+		return x.RemoveAll
+	}
+	return false
+}
+
+// ResticUnlockOutput reports how many locks were removed and how many remain.
+type ResticUnlockOutput struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	RemovedLocks   int32                  `protobuf:"varint,1,opt,name=removed_locks,json=removedLocks,proto3" json:"removed_locks,omitempty"`
+	RemainingLocks int32                  `protobuf:"varint,2,opt,name=remaining_locks,json=remainingLocks,proto3" json:"remaining_locks,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ResticUnlockOutput) Reset() {
+	*x = ResticUnlockOutput{}
+	mi := &file_syncr_v1_link_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticUnlockOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticUnlockOutput) ProtoMessage() {}
+
+func (x *ResticUnlockOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticUnlockOutput.ProtoReflect.Descriptor instead.
+func (*ResticUnlockOutput) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *ResticUnlockOutput) GetRemovedLocks() int32 {
+	if x != nil {
+		return x.RemovedLocks
+	}
+	return 0
+}
+
+func (x *ResticUnlockOutput) GetRemainingLocks() int32 {
+	if x != nil {
+		return x.RemainingLocks
+	}
+	return 0
+}
+
+// ResticRepairIndex rebuilds a repository's index (restic repair index):
+// from the index files it can read and the pack files they lack or list
+// with another size, or, with read_all_packs, from every pack file.
+type ResticRepairIndex struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Repository *ResticRepository      `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"`
+	// --read-all-packs: read all pack files to rebuild the index from scratch.
+	ReadAllPacks  bool `protobuf:"varint,2,opt,name=read_all_packs,json=readAllPacks,proto3" json:"read_all_packs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticRepairIndex) Reset() {
+	*x = ResticRepairIndex{}
+	mi := &file_syncr_v1_link_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticRepairIndex) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticRepairIndex) ProtoMessage() {}
+
+func (x *ResticRepairIndex) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticRepairIndex.ProtoReflect.Descriptor instead.
+func (*ResticRepairIndex) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *ResticRepairIndex) GetRepository() *ResticRepository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
+func (x *ResticRepairIndex) GetReadAllPacks() bool {
+	if x != nil {
+		return x.ReadAllPacks
+	}
+	return false
+}
+
+// ResticRepairIndexOutput records how repair index ran.
+type ResticRepairIndexOutput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ReadAllPacks  bool                   `protobuf:"varint,1,opt,name=read_all_packs,json=readAllPacks,proto3" json:"read_all_packs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticRepairIndexOutput) Reset() {
+	*x = ResticRepairIndexOutput{}
+	mi := &file_syncr_v1_link_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticRepairIndexOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticRepairIndexOutput) ProtoMessage() {}
+
+func (x *ResticRepairIndexOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticRepairIndexOutput.ProtoReflect.Descriptor instead.
+func (*ResticRepairIndexOutput) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *ResticRepairIndexOutput) GetReadAllPacks() bool {
+	if x != nil {
+		return x.ReadAllPacks
+	}
+	return false
+}
+
+// ResticForgetSnapshots removes specific snapshots by full ID, optionally
+// pruning unreferenced data afterwards.
+type ResticForgetSnapshots struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Repository *ResticRepository      `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"`
+	// Full 64-hex snapshot IDs to remove (1 to 100).
+	SnapshotIds []string `protobuf:"bytes,2,rep,name=snapshot_ids,json=snapshotIds,proto3" json:"snapshot_ids,omitempty"`
+	// --prune: remove unreferenced data afterwards.
+	Prune bool `protobuf:"varint,3,opt,name=prune,proto3" json:"prune,omitempty"`
+	// --dry-run.
+	DryRun        bool `protobuf:"varint,4,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticForgetSnapshots) Reset() {
+	*x = ResticForgetSnapshots{}
+	mi := &file_syncr_v1_link_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticForgetSnapshots) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticForgetSnapshots) ProtoMessage() {}
+
+func (x *ResticForgetSnapshots) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticForgetSnapshots.ProtoReflect.Descriptor instead.
+func (*ResticForgetSnapshots) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *ResticForgetSnapshots) GetRepository() *ResticRepository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
+func (x *ResticForgetSnapshots) GetSnapshotIds() []string {
+	if x != nil {
+		return x.SnapshotIds
+	}
+	return nil
+}
+
+func (x *ResticForgetSnapshots) GetPrune() bool {
+	if x != nil {
+		return x.Prune
+	}
+	return false
+}
+
+func (x *ResticForgetSnapshots) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// ResticTag adds and/or removes tags on specific snapshots. Note that restic
+// creates a new snapshot ID for each modified snapshot.
+type ResticTag struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Repository *ResticRepository      `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"`
+	// Full 64-hex snapshot IDs to update (1 to 100).
+	SnapshotIds []string `protobuf:"bytes,2,rep,name=snapshot_ids,json=snapshotIds,proto3" json:"snapshot_ids,omitempty"`
+	// --add tags.
+	AddTags []string `protobuf:"bytes,3,rep,name=add_tags,json=addTags,proto3" json:"add_tags,omitempty"`
+	// --remove tags.
+	RemoveTags    []string `protobuf:"bytes,4,rep,name=remove_tags,json=removeTags,proto3" json:"remove_tags,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticTag) Reset() {
+	*x = ResticTag{}
+	mi := &file_syncr_v1_link_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticTag) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticTag) ProtoMessage() {}
+
+func (x *ResticTag) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticTag.ProtoReflect.Descriptor instead.
+func (*ResticTag) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *ResticTag) GetRepository() *ResticRepository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
+func (x *ResticTag) GetSnapshotIds() []string {
+	if x != nil {
+		return x.SnapshotIds
+	}
+	return nil
+}
+
+func (x *ResticTag) GetAddTags() []string {
+	if x != nil {
+		return x.AddTags
+	}
+	return nil
+}
+
+func (x *ResticTag) GetRemoveTags() []string {
+	if x != nil {
+		return x.RemoveTags
+	}
+	return nil
+}
+
+// ResticTagOutput reports how many snapshots changed and the ID each got:
+// restic tag writes a changed snapshot anew, under a new ID, and removes the
+// old one.
+type ResticTagOutput struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	ChangedSnapshots int32                  `protobuf:"varint,1,opt,name=changed_snapshots,json=changedSnapshots,proto3" json:"changed_snapshots,omitempty"`
+	// The changed snapshots, in the order restic reported them.
+	Changes       []*ResticTagChange `protobuf:"bytes,2,rep,name=changes,proto3" json:"changes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticTagOutput) Reset() {
+	*x = ResticTagOutput{}
+	mi := &file_syncr_v1_link_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticTagOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticTagOutput) ProtoMessage() {}
+
+func (x *ResticTagOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticTagOutput.ProtoReflect.Descriptor instead.
+func (*ResticTagOutput) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *ResticTagOutput) GetChangedSnapshots() int32 {
+	if x != nil {
+		return x.ChangedSnapshots
+	}
+	return 0
+}
+
+func (x *ResticTagOutput) GetChanges() []*ResticTagChange {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+// ResticTagChange is one snapshot restic tag rewrote.
+type ResticTagChange struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The full ID the snapshot had.
+	OldSnapshotId string `protobuf:"bytes,1,opt,name=old_snapshot_id,json=oldSnapshotId,proto3" json:"old_snapshot_id,omitempty"`
+	// The full ID restic wrote it under.
+	NewSnapshotId string `protobuf:"bytes,2,opt,name=new_snapshot_id,json=newSnapshotId,proto3" json:"new_snapshot_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticTagChange) Reset() {
+	*x = ResticTagChange{}
+	mi := &file_syncr_v1_link_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticTagChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticTagChange) ProtoMessage() {}
+
+func (x *ResticTagChange) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticTagChange.ProtoReflect.Descriptor instead.
+func (*ResticTagChange) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *ResticTagChange) GetOldSnapshotId() string {
+	if x != nil {
+		return x.OldSnapshotId
+	}
+	return ""
+}
+
+func (x *ResticTagChange) GetNewSnapshotId() string {
+	if x != nil {
+		return x.NewSnapshotId
+	}
+	return ""
+}
+
 // RunProbe asks the worker to run a probe.
 type RunProbe struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6879,7 +7502,7 @@ type RunProbe struct {
 
 func (x *RunProbe) Reset() {
 	*x = RunProbe{}
-	mi := &file_syncr_v1_link_proto_msgTypes[59]
+	mi := &file_syncr_v1_link_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6891,7 +7514,7 @@ func (x *RunProbe) String() string {
 func (*RunProbe) ProtoMessage() {}
 
 func (x *RunProbe) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[59]
+	mi := &file_syncr_v1_link_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6904,7 +7527,7 @@ func (x *RunProbe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunProbe.ProtoReflect.Descriptor instead.
 func (*RunProbe) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{59}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *RunProbe) GetProbeId() string {
@@ -6939,7 +7562,7 @@ type CancelProbe struct {
 
 func (x *CancelProbe) Reset() {
 	*x = CancelProbe{}
-	mi := &file_syncr_v1_link_proto_msgTypes[60]
+	mi := &file_syncr_v1_link_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6951,7 +7574,7 @@ func (x *CancelProbe) String() string {
 func (*CancelProbe) ProtoMessage() {}
 
 func (x *CancelProbe) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[60]
+	mi := &file_syncr_v1_link_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6964,7 +7587,7 @@ func (x *CancelProbe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelProbe.ProtoReflect.Descriptor instead.
 func (*CancelProbe) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{60}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *CancelProbe) GetProbeId() string {
@@ -6984,7 +7607,7 @@ type ProbeRequest struct {
 
 func (x *ProbeRequest) Reset() {
 	*x = ProbeRequest{}
-	mi := &file_syncr_v1_link_proto_msgTypes[61]
+	mi := &file_syncr_v1_link_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6996,7 +7619,7 @@ func (x *ProbeRequest) String() string {
 func (*ProbeRequest) ProtoMessage() {}
 
 func (x *ProbeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[61]
+	mi := &file_syncr_v1_link_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7009,7 +7632,7 @@ func (x *ProbeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeRequest.ProtoReflect.Descriptor instead.
 func (*ProbeRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{61}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ProbeRequest) GetProbe() *RunProbe {
@@ -7029,7 +7652,7 @@ type ProbeResponse struct {
 
 func (x *ProbeResponse) Reset() {
 	*x = ProbeResponse{}
-	mi := &file_syncr_v1_link_proto_msgTypes[62]
+	mi := &file_syncr_v1_link_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7041,7 +7664,7 @@ func (x *ProbeResponse) String() string {
 func (*ProbeResponse) ProtoMessage() {}
 
 func (x *ProbeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[62]
+	mi := &file_syncr_v1_link_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7054,7 +7677,7 @@ func (x *ProbeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResponse.ProtoReflect.Descriptor instead.
 func (*ProbeResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{62}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ProbeResponse) GetResult() *ProbeResult {
@@ -7077,7 +7700,7 @@ type CompleteProbeRequest struct {
 
 func (x *CompleteProbeRequest) Reset() {
 	*x = CompleteProbeRequest{}
-	mi := &file_syncr_v1_link_proto_msgTypes[63]
+	mi := &file_syncr_v1_link_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7089,7 +7712,7 @@ func (x *CompleteProbeRequest) String() string {
 func (*CompleteProbeRequest) ProtoMessage() {}
 
 func (x *CompleteProbeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[63]
+	mi := &file_syncr_v1_link_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7102,7 +7725,7 @@ func (x *CompleteProbeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteProbeRequest.ProtoReflect.Descriptor instead.
 func (*CompleteProbeRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{63}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *CompleteProbeRequest) GetEpoch() string {
@@ -7128,7 +7751,7 @@ type CompleteProbeResponse struct {
 
 func (x *CompleteProbeResponse) Reset() {
 	*x = CompleteProbeResponse{}
-	mi := &file_syncr_v1_link_proto_msgTypes[64]
+	mi := &file_syncr_v1_link_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7140,7 +7763,7 @@ func (x *CompleteProbeResponse) String() string {
 func (*CompleteProbeResponse) ProtoMessage() {}
 
 func (x *CompleteProbeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[64]
+	mi := &file_syncr_v1_link_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7153,7 +7776,7 @@ func (x *CompleteProbeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteProbeResponse.ProtoReflect.Descriptor instead.
 func (*CompleteProbeResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{64}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{72}
 }
 
 // ProbeSpec is built by the controller at request time, like a JobSpec. It
@@ -7180,6 +7803,7 @@ type ProbeSpec struct {
 	//	*ProbeSpec_ResticMeasure
 	//	*ProbeSpec_ResticFind
 	//	*ProbeSpec_ResticDiff
+	//	*ProbeSpec_ResticStats
 	Op            isProbeSpec_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7187,7 +7811,7 @@ type ProbeSpec struct {
 
 func (x *ProbeSpec) Reset() {
 	*x = ProbeSpec{}
-	mi := &file_syncr_v1_link_proto_msgTypes[65]
+	mi := &file_syncr_v1_link_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7199,7 +7823,7 @@ func (x *ProbeSpec) String() string {
 func (*ProbeSpec) ProtoMessage() {}
 
 func (x *ProbeSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[65]
+	mi := &file_syncr_v1_link_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7212,7 +7836,7 @@ func (x *ProbeSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeSpec.ProtoReflect.Descriptor instead.
 func (*ProbeSpec) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{65}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *ProbeSpec) GetRemotes() []*RemoteDefinition {
@@ -7346,6 +7970,15 @@ func (x *ProbeSpec) GetResticDiff() *ProbeResticDiff {
 	return nil
 }
 
+func (x *ProbeSpec) GetResticStats() *ProbeResticStats {
+	if x != nil {
+		if x, ok := x.Op.(*ProbeSpec_ResticStats); ok {
+			return x.ResticStats
+		}
+	}
+	return nil
+}
+
 type isProbeSpec_Op interface {
 	isProbeSpec_Op()
 }
@@ -7407,6 +8040,10 @@ type ProbeSpec_ResticDiff struct {
 	ResticDiff *ProbeResticDiff `protobuf:"bytes,22,opt,name=restic_diff,json=resticDiff,proto3,oneof"`
 }
 
+type ProbeSpec_ResticStats struct {
+	ResticStats *ProbeResticStats `protobuf:"bytes,23,opt,name=restic_stats,json=resticStats,proto3,oneof"`
+}
+
 func (*ProbeSpec_ListLocal) isProbeSpec_Op() {}
 
 func (*ProbeSpec_ListRemote) isProbeSpec_Op() {}
@@ -7433,6 +8070,8 @@ func (*ProbeSpec_ResticFind) isProbeSpec_Op() {}
 
 func (*ProbeSpec_ResticDiff) isProbeSpec_Op() {}
 
+func (*ProbeSpec_ResticStats) isProbeSpec_Op() {}
+
 // ProbeListLocal lists a folder on the worker's filesystem (Go, no tool).
 type ProbeListLocal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -7450,7 +8089,7 @@ type ProbeListLocal struct {
 
 func (x *ProbeListLocal) Reset() {
 	*x = ProbeListLocal{}
-	mi := &file_syncr_v1_link_proto_msgTypes[66]
+	mi := &file_syncr_v1_link_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7462,7 +8101,7 @@ func (x *ProbeListLocal) String() string {
 func (*ProbeListLocal) ProtoMessage() {}
 
 func (x *ProbeListLocal) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[66]
+	mi := &file_syncr_v1_link_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7475,7 +8114,7 @@ func (x *ProbeListLocal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeListLocal.ProtoReflect.Descriptor instead.
 func (*ProbeListLocal) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{66}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ProbeListLocal) GetPath() string {
@@ -7515,7 +8154,7 @@ type ProbeListRemote struct {
 
 func (x *ProbeListRemote) Reset() {
 	*x = ProbeListRemote{}
-	mi := &file_syncr_v1_link_proto_msgTypes[67]
+	mi := &file_syncr_v1_link_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7527,7 +8166,7 @@ func (x *ProbeListRemote) String() string {
 func (*ProbeListRemote) ProtoMessage() {}
 
 func (x *ProbeListRemote) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[67]
+	mi := &file_syncr_v1_link_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7540,7 +8179,7 @@ func (x *ProbeListRemote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeListRemote.ProtoReflect.Descriptor instead.
 func (*ProbeListRemote) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{67}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ProbeListRemote) GetLocation() *Location {
@@ -7575,7 +8214,7 @@ type ProbeAbout struct {
 
 func (x *ProbeAbout) Reset() {
 	*x = ProbeAbout{}
-	mi := &file_syncr_v1_link_proto_msgTypes[68]
+	mi := &file_syncr_v1_link_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7587,7 +8226,7 @@ func (x *ProbeAbout) String() string {
 func (*ProbeAbout) ProtoMessage() {}
 
 func (x *ProbeAbout) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[68]
+	mi := &file_syncr_v1_link_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7600,7 +8239,7 @@ func (x *ProbeAbout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeAbout.ProtoReflect.Descriptor instead.
 func (*ProbeAbout) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{68}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ProbeAbout) GetLocation() *Location {
@@ -7624,7 +8263,7 @@ type ProbeResticSnapshots struct {
 
 func (x *ProbeResticSnapshots) Reset() {
 	*x = ProbeResticSnapshots{}
-	mi := &file_syncr_v1_link_proto_msgTypes[69]
+	mi := &file_syncr_v1_link_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7636,7 +8275,7 @@ func (x *ProbeResticSnapshots) String() string {
 func (*ProbeResticSnapshots) ProtoMessage() {}
 
 func (x *ProbeResticSnapshots) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[69]
+	mi := &file_syncr_v1_link_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7649,7 +8288,7 @@ func (x *ProbeResticSnapshots) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResticSnapshots.ProtoReflect.Descriptor instead.
 func (*ProbeResticSnapshots) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{69}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ProbeResticSnapshots) GetRepository() *ResticRepository {
@@ -7684,7 +8323,7 @@ type ProbeResticLs struct {
 
 func (x *ProbeResticLs) Reset() {
 	*x = ProbeResticLs{}
-	mi := &file_syncr_v1_link_proto_msgTypes[70]
+	mi := &file_syncr_v1_link_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7696,7 +8335,7 @@ func (x *ProbeResticLs) String() string {
 func (*ProbeResticLs) ProtoMessage() {}
 
 func (x *ProbeResticLs) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[70]
+	mi := &file_syncr_v1_link_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7709,7 +8348,7 @@ func (x *ProbeResticLs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResticLs.ProtoReflect.Descriptor instead.
 func (*ProbeResticLs) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{70}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *ProbeResticLs) GetRepository() *ResticRepository {
@@ -7752,7 +8391,7 @@ type ProbeResticInit struct {
 
 func (x *ProbeResticInit) Reset() {
 	*x = ProbeResticInit{}
-	mi := &file_syncr_v1_link_proto_msgTypes[71]
+	mi := &file_syncr_v1_link_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7764,7 +8403,7 @@ func (x *ProbeResticInit) String() string {
 func (*ProbeResticInit) ProtoMessage() {}
 
 func (x *ProbeResticInit) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[71]
+	mi := &file_syncr_v1_link_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7777,7 +8416,7 @@ func (x *ProbeResticInit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResticInit.ProtoReflect.Descriptor instead.
 func (*ProbeResticInit) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{71}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ProbeResticInit) GetRepository() *ResticRepository {
@@ -7798,7 +8437,7 @@ type ProbeResticConfig struct {
 
 func (x *ProbeResticConfig) Reset() {
 	*x = ProbeResticConfig{}
-	mi := &file_syncr_v1_link_proto_msgTypes[72]
+	mi := &file_syncr_v1_link_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7810,7 +8449,7 @@ func (x *ProbeResticConfig) String() string {
 func (*ProbeResticConfig) ProtoMessage() {}
 
 func (x *ProbeResticConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[72]
+	mi := &file_syncr_v1_link_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7823,7 +8462,7 @@ func (x *ProbeResticConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResticConfig.ProtoReflect.Descriptor instead.
 func (*ProbeResticConfig) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{72}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *ProbeResticConfig) GetRepository() *ResticRepository {
@@ -7852,7 +8491,7 @@ type ProbeSftpHostKeys struct {
 
 func (x *ProbeSftpHostKeys) Reset() {
 	*x = ProbeSftpHostKeys{}
-	mi := &file_syncr_v1_link_proto_msgTypes[73]
+	mi := &file_syncr_v1_link_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7864,7 +8503,7 @@ func (x *ProbeSftpHostKeys) String() string {
 func (*ProbeSftpHostKeys) ProtoMessage() {}
 
 func (x *ProbeSftpHostKeys) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[73]
+	mi := &file_syncr_v1_link_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7877,7 +8516,7 @@ func (x *ProbeSftpHostKeys) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeSftpHostKeys.ProtoReflect.Descriptor instead.
 func (*ProbeSftpHostKeys) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{73}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *ProbeSftpHostKeys) GetHost() string {
@@ -7906,7 +8545,7 @@ type ProbeMeasureLocal struct {
 
 func (x *ProbeMeasureLocal) Reset() {
 	*x = ProbeMeasureLocal{}
-	mi := &file_syncr_v1_link_proto_msgTypes[74]
+	mi := &file_syncr_v1_link_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7918,7 +8557,7 @@ func (x *ProbeMeasureLocal) String() string {
 func (*ProbeMeasureLocal) ProtoMessage() {}
 
 func (x *ProbeMeasureLocal) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[74]
+	mi := &file_syncr_v1_link_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7931,7 +8570,7 @@ func (x *ProbeMeasureLocal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeMeasureLocal.ProtoReflect.Descriptor instead.
 func (*ProbeMeasureLocal) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{74}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ProbeMeasureLocal) GetPath() string {
@@ -7952,7 +8591,7 @@ type ProbeMeasureRemote struct {
 
 func (x *ProbeMeasureRemote) Reset() {
 	*x = ProbeMeasureRemote{}
-	mi := &file_syncr_v1_link_proto_msgTypes[75]
+	mi := &file_syncr_v1_link_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7964,7 +8603,7 @@ func (x *ProbeMeasureRemote) String() string {
 func (*ProbeMeasureRemote) ProtoMessage() {}
 
 func (x *ProbeMeasureRemote) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[75]
+	mi := &file_syncr_v1_link_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7977,7 +8616,7 @@ func (x *ProbeMeasureRemote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeMeasureRemote.ProtoReflect.Descriptor instead.
 func (*ProbeMeasureRemote) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{75}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ProbeMeasureRemote) GetLocation() *Location {
@@ -8002,7 +8641,7 @@ type ProbeResticMeasure struct {
 
 func (x *ProbeResticMeasure) Reset() {
 	*x = ProbeResticMeasure{}
-	mi := &file_syncr_v1_link_proto_msgTypes[76]
+	mi := &file_syncr_v1_link_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8014,7 +8653,7 @@ func (x *ProbeResticMeasure) String() string {
 func (*ProbeResticMeasure) ProtoMessage() {}
 
 func (x *ProbeResticMeasure) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[76]
+	mi := &file_syncr_v1_link_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8027,7 +8666,7 @@ func (x *ProbeResticMeasure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResticMeasure.ProtoReflect.Descriptor instead.
 func (*ProbeResticMeasure) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{76}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ProbeResticMeasure) GetRepository() *ResticRepository {
@@ -8074,7 +8713,7 @@ type ProbeResticFind struct {
 
 func (x *ProbeResticFind) Reset() {
 	*x = ProbeResticFind{}
-	mi := &file_syncr_v1_link_proto_msgTypes[77]
+	mi := &file_syncr_v1_link_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8086,7 +8725,7 @@ func (x *ProbeResticFind) String() string {
 func (*ProbeResticFind) ProtoMessage() {}
 
 func (x *ProbeResticFind) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[77]
+	mi := &file_syncr_v1_link_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8099,7 +8738,7 @@ func (x *ProbeResticFind) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResticFind.ProtoReflect.Descriptor instead.
 func (*ProbeResticFind) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{77}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ProbeResticFind) GetRepository() *ResticRepository {
@@ -8157,7 +8796,7 @@ type ProbeResticDiff struct {
 
 func (x *ProbeResticDiff) Reset() {
 	*x = ProbeResticDiff{}
-	mi := &file_syncr_v1_link_proto_msgTypes[78]
+	mi := &file_syncr_v1_link_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8169,7 +8808,7 @@ func (x *ProbeResticDiff) String() string {
 func (*ProbeResticDiff) ProtoMessage() {}
 
 func (x *ProbeResticDiff) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[78]
+	mi := &file_syncr_v1_link_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8182,7 +8821,7 @@ func (x *ProbeResticDiff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResticDiff.ProtoReflect.Descriptor instead.
 func (*ProbeResticDiff) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{78}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ProbeResticDiff) GetRepository() *ResticRepository {
@@ -8220,6 +8859,52 @@ func (x *ProbeResticDiff) GetMaxChanges() int32 {
 	return 0
 }
 
+// ProbeResticStats reads a repository's raw storage statistics
+// (restic --no-lock stats --mode=raw-data --json).
+type ProbeResticStats struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Repository    *ResticRepository      `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProbeResticStats) Reset() {
+	*x = ProbeResticStats{}
+	mi := &file_syncr_v1_link_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProbeResticStats) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProbeResticStats) ProtoMessage() {}
+
+func (x *ProbeResticStats) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProbeResticStats.ProtoReflect.Descriptor instead.
+func (*ProbeResticStats) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *ProbeResticStats) GetRepository() *ResticRepository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
 // ProbeResult is the outcome of a probe.
 type ProbeResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -8244,6 +8929,7 @@ type ProbeResult struct {
 	//	*ProbeResult_Measurement
 	//	*ProbeResult_Find
 	//	*ProbeResult_Diff
+	//	*ProbeResult_ResticStats
 	Output        isProbeResult_Output `protobuf_oneof:"output"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8251,7 +8937,7 @@ type ProbeResult struct {
 
 func (x *ProbeResult) Reset() {
 	*x = ProbeResult{}
-	mi := &file_syncr_v1_link_proto_msgTypes[79]
+	mi := &file_syncr_v1_link_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8263,7 +8949,7 @@ func (x *ProbeResult) String() string {
 func (*ProbeResult) ProtoMessage() {}
 
 func (x *ProbeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[79]
+	mi := &file_syncr_v1_link_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8276,7 +8962,7 @@ func (x *ProbeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeResult.ProtoReflect.Descriptor instead.
 func (*ProbeResult) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{79}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *ProbeResult) GetProbeId() string {
@@ -8386,6 +9072,15 @@ func (x *ProbeResult) GetDiff() *ResticDiffOutput {
 	return nil
 }
 
+func (x *ProbeResult) GetResticStats() *ResticStatsOutput {
+	if x != nil {
+		if x, ok := x.Output.(*ProbeResult_ResticStats); ok {
+			return x.ResticStats
+		}
+	}
+	return nil
+}
+
 type isProbeResult_Output interface {
 	isProbeResult_Output()
 }
@@ -8430,6 +9125,11 @@ type ProbeResult_Diff struct {
 	Diff *ResticDiffOutput `protobuf:"bytes,17,opt,name=diff,proto3,oneof"`
 }
 
+type ProbeResult_ResticStats struct {
+	// restic_stats.
+	ResticStats *ResticStatsOutput `protobuf:"bytes,18,opt,name=restic_stats,json=resticStats,proto3,oneof"`
+}
+
 func (*ProbeResult_Listing) isProbeResult_Output() {}
 
 func (*ProbeResult_Usage) isProbeResult_Output() {}
@@ -8445,6 +9145,8 @@ func (*ProbeResult_Measurement) isProbeResult_Output() {}
 func (*ProbeResult_Find) isProbeResult_Output() {}
 
 func (*ProbeResult_Diff) isProbeResult_Output() {}
+
+func (*ProbeResult_ResticStats) isProbeResult_Output() {}
 
 // ProbeListing is one listed folder.
 type ProbeListing struct {
@@ -8462,7 +9164,7 @@ type ProbeListing struct {
 
 func (x *ProbeListing) Reset() {
 	*x = ProbeListing{}
-	mi := &file_syncr_v1_link_proto_msgTypes[80]
+	mi := &file_syncr_v1_link_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8474,7 +9176,7 @@ func (x *ProbeListing) String() string {
 func (*ProbeListing) ProtoMessage() {}
 
 func (x *ProbeListing) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[80]
+	mi := &file_syncr_v1_link_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8487,7 +9189,7 @@ func (x *ProbeListing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeListing.ProtoReflect.Descriptor instead.
 func (*ProbeListing) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{80}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *ProbeListing) GetPath() string {
@@ -8533,7 +9235,7 @@ type ProbeEntry struct {
 
 func (x *ProbeEntry) Reset() {
 	*x = ProbeEntry{}
-	mi := &file_syncr_v1_link_proto_msgTypes[81]
+	mi := &file_syncr_v1_link_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8545,7 +9247,7 @@ func (x *ProbeEntry) String() string {
 func (*ProbeEntry) ProtoMessage() {}
 
 func (x *ProbeEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[81]
+	mi := &file_syncr_v1_link_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8558,7 +9260,7 @@ func (x *ProbeEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeEntry.ProtoReflect.Descriptor instead.
 func (*ProbeEntry) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{81}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *ProbeEntry) GetName() string {
@@ -8623,7 +9325,7 @@ type ProbeUsage struct {
 
 func (x *ProbeUsage) Reset() {
 	*x = ProbeUsage{}
-	mi := &file_syncr_v1_link_proto_msgTypes[82]
+	mi := &file_syncr_v1_link_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8635,7 +9337,7 @@ func (x *ProbeUsage) String() string {
 func (*ProbeUsage) ProtoMessage() {}
 
 func (x *ProbeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[82]
+	mi := &file_syncr_v1_link_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8648,7 +9350,7 @@ func (x *ProbeUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeUsage.ProtoReflect.Descriptor instead.
 func (*ProbeUsage) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{82}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *ProbeUsage) GetTotal() int64 {
@@ -8713,7 +9415,7 @@ type ResticRepositoryConfig struct {
 
 func (x *ResticRepositoryConfig) Reset() {
 	*x = ResticRepositoryConfig{}
-	mi := &file_syncr_v1_link_proto_msgTypes[83]
+	mi := &file_syncr_v1_link_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8725,7 +9427,7 @@ func (x *ResticRepositoryConfig) String() string {
 func (*ResticRepositoryConfig) ProtoMessage() {}
 
 func (x *ResticRepositoryConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[83]
+	mi := &file_syncr_v1_link_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8738,7 +9440,7 @@ func (x *ResticRepositoryConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResticRepositoryConfig.ProtoReflect.Descriptor instead.
 func (*ResticRepositoryConfig) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{83}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ResticRepositoryConfig) GetId() string {
@@ -8767,7 +9469,7 @@ type SftpHostKeys struct {
 
 func (x *SftpHostKeys) Reset() {
 	*x = SftpHostKeys{}
-	mi := &file_syncr_v1_link_proto_msgTypes[84]
+	mi := &file_syncr_v1_link_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8779,7 +9481,7 @@ func (x *SftpHostKeys) String() string {
 func (*SftpHostKeys) ProtoMessage() {}
 
 func (x *SftpHostKeys) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[84]
+	mi := &file_syncr_v1_link_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8792,7 +9494,7 @@ func (x *SftpHostKeys) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SftpHostKeys.ProtoReflect.Descriptor instead.
 func (*SftpHostKeys) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{84}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *SftpHostKeys) GetKeys() []*SftpHostKey {
@@ -8822,7 +9524,7 @@ type SftpHostKey struct {
 
 func (x *SftpHostKey) Reset() {
 	*x = SftpHostKey{}
-	mi := &file_syncr_v1_link_proto_msgTypes[85]
+	mi := &file_syncr_v1_link_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8834,7 +9536,7 @@ func (x *SftpHostKey) String() string {
 func (*SftpHostKey) ProtoMessage() {}
 
 func (x *SftpHostKey) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[85]
+	mi := &file_syncr_v1_link_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8847,7 +9549,7 @@ func (x *SftpHostKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SftpHostKey.ProtoReflect.Descriptor instead.
 func (*SftpHostKey) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{85}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *SftpHostKey) GetAlgorithm() string {
@@ -8899,7 +9601,7 @@ type ProbeMeasurement struct {
 
 func (x *ProbeMeasurement) Reset() {
 	*x = ProbeMeasurement{}
-	mi := &file_syncr_v1_link_proto_msgTypes[86]
+	mi := &file_syncr_v1_link_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8911,7 +9613,7 @@ func (x *ProbeMeasurement) String() string {
 func (*ProbeMeasurement) ProtoMessage() {}
 
 func (x *ProbeMeasurement) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[86]
+	mi := &file_syncr_v1_link_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8924,7 +9626,7 @@ func (x *ProbeMeasurement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeMeasurement.ProtoReflect.Descriptor instead.
 func (*ProbeMeasurement) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{86}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ProbeMeasurement) GetPath() string {
@@ -8998,7 +9700,7 @@ type ProbeChildMeasurement struct {
 
 func (x *ProbeChildMeasurement) Reset() {
 	*x = ProbeChildMeasurement{}
-	mi := &file_syncr_v1_link_proto_msgTypes[87]
+	mi := &file_syncr_v1_link_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9010,7 +9712,7 @@ func (x *ProbeChildMeasurement) String() string {
 func (*ProbeChildMeasurement) ProtoMessage() {}
 
 func (x *ProbeChildMeasurement) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[87]
+	mi := &file_syncr_v1_link_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9023,7 +9725,7 @@ func (x *ProbeChildMeasurement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeChildMeasurement.ProtoReflect.Descriptor instead.
 func (*ProbeChildMeasurement) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{87}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ProbeChildMeasurement) GetName() string {
@@ -9070,7 +9772,7 @@ type ResticFindOutput struct {
 
 func (x *ResticFindOutput) Reset() {
 	*x = ResticFindOutput{}
-	mi := &file_syncr_v1_link_proto_msgTypes[88]
+	mi := &file_syncr_v1_link_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9082,7 +9784,7 @@ func (x *ResticFindOutput) String() string {
 func (*ResticFindOutput) ProtoMessage() {}
 
 func (x *ResticFindOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[88]
+	mi := &file_syncr_v1_link_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9095,7 +9797,7 @@ func (x *ResticFindOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResticFindOutput.ProtoReflect.Descriptor instead.
 func (*ResticFindOutput) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{88}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ResticFindOutput) GetMatches() []*ResticFindMatch {
@@ -9139,7 +9841,7 @@ type ResticFindMatch struct {
 
 func (x *ResticFindMatch) Reset() {
 	*x = ResticFindMatch{}
-	mi := &file_syncr_v1_link_proto_msgTypes[89]
+	mi := &file_syncr_v1_link_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9151,7 +9853,7 @@ func (x *ResticFindMatch) String() string {
 func (*ResticFindMatch) ProtoMessage() {}
 
 func (x *ResticFindMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[89]
+	mi := &file_syncr_v1_link_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9164,7 +9866,7 @@ func (x *ResticFindMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResticFindMatch.ProtoReflect.Descriptor instead.
 func (*ResticFindMatch) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{89}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ResticFindMatch) GetSnapshotId() string {
@@ -9194,7 +9896,7 @@ type ResticDiffChange struct {
 
 func (x *ResticDiffChange) Reset() {
 	*x = ResticDiffChange{}
-	mi := &file_syncr_v1_link_proto_msgTypes[90]
+	mi := &file_syncr_v1_link_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9206,7 +9908,7 @@ func (x *ResticDiffChange) String() string {
 func (*ResticDiffChange) ProtoMessage() {}
 
 func (x *ResticDiffChange) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[90]
+	mi := &file_syncr_v1_link_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9219,7 +9921,7 @@ func (x *ResticDiffChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResticDiffChange.ProtoReflect.Descriptor instead.
 func (*ResticDiffChange) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{90}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *ResticDiffChange) GetPath() string {
@@ -9252,7 +9954,7 @@ type ResticDiffStats struct {
 
 func (x *ResticDiffStats) Reset() {
 	*x = ResticDiffStats{}
-	mi := &file_syncr_v1_link_proto_msgTypes[91]
+	mi := &file_syncr_v1_link_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9264,7 +9966,7 @@ func (x *ResticDiffStats) String() string {
 func (*ResticDiffStats) ProtoMessage() {}
 
 func (x *ResticDiffStats) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[91]
+	mi := &file_syncr_v1_link_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9277,7 +9979,7 @@ func (x *ResticDiffStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResticDiffStats.ProtoReflect.Descriptor instead.
 func (*ResticDiffStats) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{91}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *ResticDiffStats) GetChangedFiles() int64 {
@@ -9345,7 +10047,7 @@ type ResticDiffOutput struct {
 
 func (x *ResticDiffOutput) Reset() {
 	*x = ResticDiffOutput{}
-	mi := &file_syncr_v1_link_proto_msgTypes[92]
+	mi := &file_syncr_v1_link_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9357,7 +10059,7 @@ func (x *ResticDiffOutput) String() string {
 func (*ResticDiffOutput) ProtoMessage() {}
 
 func (x *ResticDiffOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_link_proto_msgTypes[92]
+	mi := &file_syncr_v1_link_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9370,7 +10072,7 @@ func (x *ResticDiffOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResticDiffOutput.ProtoReflect.Descriptor instead.
 func (*ResticDiffOutput) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_link_proto_rawDescGZIP(), []int{92}
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *ResticDiffOutput) GetChanges() []*ResticDiffChange {
@@ -9399,6 +10101,91 @@ func (x *ResticDiffOutput) GetComplete() bool {
 		return x.Complete
 	}
 	return false
+}
+
+// ResticStatsOutput is the result of restic --no-lock stats --mode=raw-data --json.
+type ResticStatsOutput struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	TotalSizeBytes         int64                  `protobuf:"varint,1,opt,name=total_size_bytes,json=totalSizeBytes,proto3" json:"total_size_bytes,omitempty"`
+	TotalUncompressedBytes int64                  `protobuf:"varint,2,opt,name=total_uncompressed_bytes,json=totalUncompressedBytes,proto3" json:"total_uncompressed_bytes,omitempty"`
+	CompressionRatio       float64                `protobuf:"fixed64,3,opt,name=compression_ratio,json=compressionRatio,proto3" json:"compression_ratio,omitempty"`
+	CompressionSpaceSaving float64                `protobuf:"fixed64,4,opt,name=compression_space_saving,json=compressionSpaceSaving,proto3" json:"compression_space_saving,omitempty"`
+	TotalBlobCount         int64                  `protobuf:"varint,5,opt,name=total_blob_count,json=totalBlobCount,proto3" json:"total_blob_count,omitempty"`
+	SnapshotsCount         int32                  `protobuf:"varint,6,opt,name=snapshots_count,json=snapshotsCount,proto3" json:"snapshots_count,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *ResticStatsOutput) Reset() {
+	*x = ResticStatsOutput{}
+	mi := &file_syncr_v1_link_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticStatsOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticStatsOutput) ProtoMessage() {}
+
+func (x *ResticStatsOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_link_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticStatsOutput.ProtoReflect.Descriptor instead.
+func (*ResticStatsOutput) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_link_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *ResticStatsOutput) GetTotalSizeBytes() int64 {
+	if x != nil {
+		return x.TotalSizeBytes
+	}
+	return 0
+}
+
+func (x *ResticStatsOutput) GetTotalUncompressedBytes() int64 {
+	if x != nil {
+		return x.TotalUncompressedBytes
+	}
+	return 0
+}
+
+func (x *ResticStatsOutput) GetCompressionRatio() float64 {
+	if x != nil {
+		return x.CompressionRatio
+	}
+	return 0
+}
+
+func (x *ResticStatsOutput) GetCompressionSpaceSaving() float64 {
+	if x != nil {
+		return x.CompressionSpaceSaving
+	}
+	return 0
+}
+
+func (x *ResticStatsOutput) GetTotalBlobCount() int64 {
+	if x != nil {
+		return x.TotalBlobCount
+	}
+	return 0
+}
+
+func (x *ResticStatsOutput) GetSnapshotsCount() int32 {
+	if x != nil {
+		return x.SnapshotsCount
+	}
+	return 0
 }
 
 var File_syncr_v1_link_proto protoreflect.FileDescriptor
@@ -9517,7 +10304,7 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x06output\x18\b \x01(\v2\x13.syncr.v1.JobOutputR\x06output\x12\x1a\n" +
 	"\bwarnings\x18\t \x03(\tR\bwarnings\x12.\n" +
 	"\thook_runs\x18\n" +
-	" \x03(\v2\x11.syncr.v1.HookRunR\bhookRunsJ\x04\b\v\x10\x14\"\x94\x04\n" +
+	" \x03(\v2\x11.syncr.v1.HookRunR\bhookRunsJ\x04\b\v\x10\x14\"\xc2\x06\n" +
 	"\tJobOutput\x12C\n" +
 	"\rrclone_bisync\x18\v \x01(\v2\x1c.syncr.v1.RcloneBisyncOutputH\x00R\frcloneBisync\x12C\n" +
 	"\rrestic_backup\x18\x15 \x01(\v2\x1c.syncr.v1.ResticBackupOutputH\x00R\fresticBackup\x12C\n" +
@@ -9525,7 +10312,12 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\frestic_check\x18\x18 \x01(\v2\x1b.syncr.v1.ResticCheckOutputH\x00R\vresticCheck\x12F\n" +
 	"\x0erestic_restore\x18\x19 \x01(\v2\x1d.syncr.v1.ResticRestoreOutputH\x00R\rresticRestore\x12L\n" +
 	"\x10restic_snapshots\x18\x1a \x01(\v2\x1f.syncr.v1.ResticSnapshotsOutputH\x00R\x0fresticSnapshots\x12P\n" +
-	"\x12restic_delete_data\x18\x1b \x01(\v2 .syncr.v1.ResticDeleteDataOutputH\x00R\x10resticDeleteDataB\b\n" +
+	"\x12restic_delete_data\x18\x1b \x01(\v2 .syncr.v1.ResticDeleteDataOutputH\x00R\x10resticDeleteData\x12C\n" +
+	"\rrestic_unlock\x18\x1c \x01(\v2\x1c.syncr.v1.ResticUnlockOutputH\x00R\fresticUnlock\x12S\n" +
+	"\x13restic_repair_index\x18\x1d \x01(\v2!.syncr.v1.ResticRepairIndexOutputH\x00R\x11resticRepairIndex\x12V\n" +
+	"\x17restic_forget_snapshots\x18\x1e \x01(\v2\x1c.syncr.v1.ResticForgetOutputH\x00R\x15resticForgetSnapshots\x12:\n" +
+	"\n" +
+	"restic_tag\x18\x1f \x01(\v2\x19.syncr.v1.ResticTagOutputH\x00R\tresticTagB\b\n" +
 	"\x06outputJ\x04\b\x01\x10\n" +
 	"\"V\n" +
 	"\bJobError\x12*\n" +
@@ -9564,7 +10356,7 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\"(\n" +
 	"\tCancelJob\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobIdJ\x04\b\x02\x10\n" +
-	"\"\xc1\x06\n" +
+	"\"\xe0\b\n" +
 	"\aJobSpec\x124\n" +
 	"\aremotes\x18\x01 \x03(\v2\x1a.syncr.v1.RemoteDefinitionR\aremotes\x12:\n" +
 	"\vmax_runtime\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\n" +
@@ -9581,7 +10373,12 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\frestic_check\x18\x18 \x01(\v2\x15.syncr.v1.ResticCheckH\x00R\vresticCheck\x12@\n" +
 	"\x0erestic_restore\x18\x19 \x01(\v2\x17.syncr.v1.ResticRestoreH\x00R\rresticRestore\x12F\n" +
 	"\x10restic_snapshots\x18\x1a \x01(\v2\x19.syncr.v1.ResticSnapshotsH\x00R\x0fresticSnapshots\x12J\n" +
-	"\x12restic_delete_data\x18\x1b \x01(\v2\x1a.syncr.v1.ResticDeleteDataH\x00R\x10resticDeleteDataB\v\n" +
+	"\x12restic_delete_data\x18\x1b \x01(\v2\x1a.syncr.v1.ResticDeleteDataH\x00R\x10resticDeleteData\x12=\n" +
+	"\rrestic_unlock\x18\x1c \x01(\v2\x16.syncr.v1.ResticUnlockH\x00R\fresticUnlock\x12M\n" +
+	"\x13restic_repair_index\x18\x1d \x01(\v2\x1b.syncr.v1.ResticRepairIndexH\x00R\x11resticRepairIndex\x12Y\n" +
+	"\x17restic_forget_snapshots\x18\x1e \x01(\v2\x1f.syncr.v1.ResticForgetSnapshotsH\x00R\x15resticForgetSnapshots\x124\n" +
+	"\n" +
+	"restic_tag\x18\x1f \x01(\v2\x13.syncr.v1.ResticTagH\x00R\tresticTagB\v\n" +
 	"\toperationJ\x04\b\x04\x10\n" +
 	"\"|\n" +
 	"\bJobHooks\x12\x16\n" +
@@ -9895,6 +10692,51 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\rremoved_parts\x18\x02 \x03(\tR\fremovedParts\x12+\n" +
 	"\x11directory_removed\x18\x03 \x01(\bR\x10directoryRemoved\x12!\n" +
 	"\falready_gone\x18\x04 \x01(\bR\valreadyGoneJ\x04\b\x05\x10\n" +
+	"\"o\n" +
+	"\fResticUnlock\x12:\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2\x1a.syncr.v1.ResticRepositoryR\n" +
+	"repository\x12\x1d\n" +
+	"\n" +
+	"remove_all\x18\x02 \x01(\bR\tremoveAllJ\x04\b\x03\x10\n" +
+	"\"h\n" +
+	"\x12ResticUnlockOutput\x12#\n" +
+	"\rremoved_locks\x18\x01 \x01(\x05R\fremovedLocks\x12'\n" +
+	"\x0fremaining_locks\x18\x02 \x01(\x05R\x0eremainingLocksJ\x04\b\x03\x10\n" +
+	"\"{\n" +
+	"\x11ResticRepairIndex\x12:\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2\x1a.syncr.v1.ResticRepositoryR\n" +
+	"repository\x12$\n" +
+	"\x0eread_all_packs\x18\x02 \x01(\bR\freadAllPacksJ\x04\b\x03\x10\n" +
+	"\"E\n" +
+	"\x17ResticRepairIndexOutput\x12$\n" +
+	"\x0eread_all_packs\x18\x01 \x01(\bR\freadAllPacksJ\x04\b\x02\x10\n" +
+	"\"\xab\x01\n" +
+	"\x15ResticForgetSnapshots\x12:\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2\x1a.syncr.v1.ResticRepositoryR\n" +
+	"repository\x12!\n" +
+	"\fsnapshot_ids\x18\x02 \x03(\tR\vsnapshotIds\x12\x14\n" +
+	"\x05prune\x18\x03 \x01(\bR\x05prune\x12\x17\n" +
+	"\adry_run\x18\x04 \x01(\bR\x06dryRunJ\x04\b\x05\x10\n" +
+	"\"\xac\x01\n" +
+	"\tResticTag\x12:\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2\x1a.syncr.v1.ResticRepositoryR\n" +
+	"repository\x12!\n" +
+	"\fsnapshot_ids\x18\x02 \x03(\tR\vsnapshotIds\x12\x19\n" +
+	"\badd_tags\x18\x03 \x03(\tR\aaddTags\x12\x1f\n" +
+	"\vremove_tags\x18\x04 \x03(\tR\n" +
+	"removeTagsJ\x04\b\x05\x10\n" +
+	"\"y\n" +
+	"\x0fResticTagOutput\x12+\n" +
+	"\x11changed_snapshots\x18\x01 \x01(\x05R\x10changedSnapshots\x123\n" +
+	"\achanges\x18\x02 \x03(\v2\x19.syncr.v1.ResticTagChangeR\achangesJ\x04\b\x03\x10\n" +
+	"\"g\n" +
+	"\x0fResticTagChange\x12&\n" +
+	"\x0fold_snapshot_id\x18\x01 \x01(\tR\roldSnapshotId\x12&\n" +
+	"\x0fnew_snapshot_id\x18\x02 \x01(\tR\rnewSnapshotIdJ\x04\b\x03\x10\n" +
 	"\"\x89\x01\n" +
 	"\bRunProbe\x12\x19\n" +
 	"\bprobe_id\x18\x01 \x01(\tR\aprobeId\x12'\n" +
@@ -9915,7 +10757,7 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x06result\x18\x02 \x01(\v2\x15.syncr.v1.ProbeResultR\x06resultJ\x04\b\x03\x10\n" +
 	"\"\x1d\n" +
 	"\x15CompleteProbeResponseJ\x04\b\x01\x10\n" +
-	"\"\x8e\a\n" +
+	"\"\xcf\a\n" +
 	"\tProbeSpec\x124\n" +
 	"\aremotes\x18\x01 \x03(\v2\x1a.syncr.v1.RemoteDefinitionR\aremotes\x129\n" +
 	"\n" +
@@ -9936,7 +10778,8 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\vrestic_find\x18\x15 \x01(\v2\x19.syncr.v1.ProbeResticFindH\x00R\n" +
 	"resticFind\x12<\n" +
 	"\vrestic_diff\x18\x16 \x01(\v2\x19.syncr.v1.ProbeResticDiffH\x00R\n" +
-	"resticDiffB\x04\n" +
+	"resticDiff\x12?\n" +
+	"\frestic_stats\x18\x17 \x01(\v2\x1a.syncr.v1.ProbeResticStatsH\x00R\vresticStatsB\x04\n" +
 	"\x02opJ\x04\b\x02\x10\n" +
 	"\"h\n" +
 	"\x0eProbeListLocal\x12\x12\n" +
@@ -10019,7 +10862,12 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x04path\x18\x04 \x01(\tR\x04path\x12\x1f\n" +
 	"\vmax_changes\x18\x05 \x01(\x05R\n" +
 	"maxChangesJ\x04\b\x06\x10\n" +
-	"\"\x9e\x05\n" +
+	"\"T\n" +
+	"\x10ProbeResticStats\x12:\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2\x1a.syncr.v1.ResticRepositoryR\n" +
+	"repositoryJ\x04\b\x02\x10\n" +
+	"\"\xe0\x05\n" +
 	"\vProbeResult\x12\x19\n" +
 	"\bprobe_id\x18\x01 \x01(\tR\aprobeId\x12-\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x15.syncr.v1.ProbeStatusR\x06status\x12(\n" +
@@ -10033,7 +10881,8 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x0esftp_host_keys\x18\x0e \x01(\v2\x16.syncr.v1.SftpHostKeysH\x00R\fsftpHostKeys\x12>\n" +
 	"\vmeasurement\x18\x0f \x01(\v2\x1a.syncr.v1.ProbeMeasurementH\x00R\vmeasurement\x120\n" +
 	"\x04find\x18\x10 \x01(\v2\x1a.syncr.v1.ResticFindOutputH\x00R\x04find\x120\n" +
-	"\x04diff\x18\x11 \x01(\v2\x1a.syncr.v1.ResticDiffOutputH\x00R\x04diffB\b\n" +
+	"\x04diff\x18\x11 \x01(\v2\x1a.syncr.v1.ResticDiffOutputH\x00R\x04diff\x12@\n" +
+	"\frestic_stats\x18\x12 \x01(\v2\x1b.syncr.v1.ResticStatsOutputH\x00R\vresticStatsB\b\n" +
 	"\x06outputJ\x04\b\x05\x10\n" +
 	"\"v\n" +
 	"\fProbeListing\x12\x12\n" +
@@ -10130,6 +10979,14 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x05stats\x18\x02 \x01(\v2\x19.syncr.v1.ResticDiffStatsR\x05stats\x12\x1c\n" +
 	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x1a\n" +
 	"\bcomplete\x18\x04 \x01(\bR\bcompleteJ\x04\b\x05\x10\n" +
+	"\"\xb7\x02\n" +
+	"\x11ResticStatsOutput\x12(\n" +
+	"\x10total_size_bytes\x18\x01 \x01(\x03R\x0etotalSizeBytes\x128\n" +
+	"\x18total_uncompressed_bytes\x18\x02 \x01(\x03R\x16totalUncompressedBytes\x12+\n" +
+	"\x11compression_ratio\x18\x03 \x01(\x01R\x10compressionRatio\x128\n" +
+	"\x18compression_space_saving\x18\x04 \x01(\x01R\x16compressionSpaceSaving\x12(\n" +
+	"\x10total_blob_count\x18\x05 \x01(\x03R\x0etotalBlobCount\x12'\n" +
+	"\x0fsnapshots_count\x18\x06 \x01(\x05R\x0esnapshotsCountJ\x04\b\a\x10\n" +
 	"*Z\n" +
 	"\n" +
 	"WorkerMode\x12\x1b\n" +
@@ -10140,7 +10997,7 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x1dJOB_RESULT_STATUS_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bJOB_RESULT_STATUS_SUCCEEDED\x10\x01\x12\x1c\n" +
 	"\x18JOB_RESULT_STATUS_FAILED\x10\x02\x12\x1f\n" +
-	"\x1bJOB_RESULT_STATUS_CANCELLED\x10\x03*\xdf\b\n" +
+	"\x1bJOB_RESULT_STATUS_CANCELLED\x10\x03*\x87\t\n" +
 	"\fJobErrorCode\x12\x1e\n" +
 	"\x1aJOB_ERROR_CODE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bJOB_ERROR_CODE_INVALID_SPEC\x10\x01\x12#\n" +
@@ -10174,7 +11031,8 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x1eJOB_ERROR_CODE_RESYNC_REQUIRED\x10\x1d\x12\x1f\n" +
 	"\x1bJOB_ERROR_CODE_SAFETY_ABORT\x10\x1e\x12#\n" +
 	"\x1fJOB_ERROR_CODE_SIDE_UNAVAILABLE\x10\x1f\x12\x1f\n" +
-	"\x1bJOB_ERROR_CODE_SOURCE_EMPTY\x10 *\x8a\x01\n" +
+	"\x1bJOB_ERROR_CODE_SOURCE_EMPTY\x10 \x12&\n" +
+	"\"JOB_ERROR_CODE_INDEX_REPAIR_NEEDED\x10!*\x8a\x01\n" +
 	"\tHookPhase\x12\x1a\n" +
 	"\x16HOOK_PHASE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11HOOK_PHASE_BEFORE\x10\x01\x12\x19\n" +
@@ -10286,7 +11144,7 @@ func file_syncr_v1_link_proto_rawDescGZIP() []byte {
 }
 
 var file_syncr_v1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 18)
-var file_syncr_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 95)
+var file_syncr_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 105)
 var file_syncr_v1_link_proto_goTypes = []any{
 	(WorkerMode)(0),                  // 0: syncr.v1.WorkerMode
 	(JobResultStatus)(0),             // 1: syncr.v1.JobResultStatus
@@ -10365,50 +11223,60 @@ var file_syncr_v1_link_proto_goTypes = []any{
 	(*ResticSnapshotSummary)(nil),    // 74: syncr.v1.ResticSnapshotSummary
 	(*ResticDeleteData)(nil),         // 75: syncr.v1.ResticDeleteData
 	(*ResticDeleteDataOutput)(nil),   // 76: syncr.v1.ResticDeleteDataOutput
-	(*RunProbe)(nil),                 // 77: syncr.v1.RunProbe
-	(*CancelProbe)(nil),              // 78: syncr.v1.CancelProbe
-	(*ProbeRequest)(nil),             // 79: syncr.v1.ProbeRequest
-	(*ProbeResponse)(nil),            // 80: syncr.v1.ProbeResponse
-	(*CompleteProbeRequest)(nil),     // 81: syncr.v1.CompleteProbeRequest
-	(*CompleteProbeResponse)(nil),    // 82: syncr.v1.CompleteProbeResponse
-	(*ProbeSpec)(nil),                // 83: syncr.v1.ProbeSpec
-	(*ProbeListLocal)(nil),           // 84: syncr.v1.ProbeListLocal
-	(*ProbeListRemote)(nil),          // 85: syncr.v1.ProbeListRemote
-	(*ProbeAbout)(nil),               // 86: syncr.v1.ProbeAbout
-	(*ProbeResticSnapshots)(nil),     // 87: syncr.v1.ProbeResticSnapshots
-	(*ProbeResticLs)(nil),            // 88: syncr.v1.ProbeResticLs
-	(*ProbeResticInit)(nil),          // 89: syncr.v1.ProbeResticInit
-	(*ProbeResticConfig)(nil),        // 90: syncr.v1.ProbeResticConfig
-	(*ProbeSftpHostKeys)(nil),        // 91: syncr.v1.ProbeSftpHostKeys
-	(*ProbeMeasureLocal)(nil),        // 92: syncr.v1.ProbeMeasureLocal
-	(*ProbeMeasureRemote)(nil),       // 93: syncr.v1.ProbeMeasureRemote
-	(*ProbeResticMeasure)(nil),       // 94: syncr.v1.ProbeResticMeasure
-	(*ProbeResticFind)(nil),          // 95: syncr.v1.ProbeResticFind
-	(*ProbeResticDiff)(nil),          // 96: syncr.v1.ProbeResticDiff
-	(*ProbeResult)(nil),              // 97: syncr.v1.ProbeResult
-	(*ProbeListing)(nil),             // 98: syncr.v1.ProbeListing
-	(*ProbeEntry)(nil),               // 99: syncr.v1.ProbeEntry
-	(*ProbeUsage)(nil),               // 100: syncr.v1.ProbeUsage
-	(*ResticRepositoryConfig)(nil),   // 101: syncr.v1.ResticRepositoryConfig
-	(*SftpHostKeys)(nil),             // 102: syncr.v1.SftpHostKeys
-	(*SftpHostKey)(nil),              // 103: syncr.v1.SftpHostKey
-	(*ProbeMeasurement)(nil),         // 104: syncr.v1.ProbeMeasurement
-	(*ProbeChildMeasurement)(nil),    // 105: syncr.v1.ProbeChildMeasurement
-	(*ResticFindOutput)(nil),         // 106: syncr.v1.ResticFindOutput
-	(*ResticFindMatch)(nil),          // 107: syncr.v1.ResticFindMatch
-	(*ResticDiffChange)(nil),         // 108: syncr.v1.ResticDiffChange
-	(*ResticDiffStats)(nil),          // 109: syncr.v1.ResticDiffStats
-	(*ResticDiffOutput)(nil),         // 110: syncr.v1.ResticDiffOutput
-	nil,                              // 111: syncr.v1.RemoteDefinition.OptionsEntry
-	nil,                              // 112: syncr.v1.RemoteDefinition.SecretsEntry
-	(*durationpb.Duration)(nil),      // 113: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),    // 114: google.protobuf.Timestamp
+	(*ResticUnlock)(nil),             // 77: syncr.v1.ResticUnlock
+	(*ResticUnlockOutput)(nil),       // 78: syncr.v1.ResticUnlockOutput
+	(*ResticRepairIndex)(nil),        // 79: syncr.v1.ResticRepairIndex
+	(*ResticRepairIndexOutput)(nil),  // 80: syncr.v1.ResticRepairIndexOutput
+	(*ResticForgetSnapshots)(nil),    // 81: syncr.v1.ResticForgetSnapshots
+	(*ResticTag)(nil),                // 82: syncr.v1.ResticTag
+	(*ResticTagOutput)(nil),          // 83: syncr.v1.ResticTagOutput
+	(*ResticTagChange)(nil),          // 84: syncr.v1.ResticTagChange
+	(*RunProbe)(nil),                 // 85: syncr.v1.RunProbe
+	(*CancelProbe)(nil),              // 86: syncr.v1.CancelProbe
+	(*ProbeRequest)(nil),             // 87: syncr.v1.ProbeRequest
+	(*ProbeResponse)(nil),            // 88: syncr.v1.ProbeResponse
+	(*CompleteProbeRequest)(nil),     // 89: syncr.v1.CompleteProbeRequest
+	(*CompleteProbeResponse)(nil),    // 90: syncr.v1.CompleteProbeResponse
+	(*ProbeSpec)(nil),                // 91: syncr.v1.ProbeSpec
+	(*ProbeListLocal)(nil),           // 92: syncr.v1.ProbeListLocal
+	(*ProbeListRemote)(nil),          // 93: syncr.v1.ProbeListRemote
+	(*ProbeAbout)(nil),               // 94: syncr.v1.ProbeAbout
+	(*ProbeResticSnapshots)(nil),     // 95: syncr.v1.ProbeResticSnapshots
+	(*ProbeResticLs)(nil),            // 96: syncr.v1.ProbeResticLs
+	(*ProbeResticInit)(nil),          // 97: syncr.v1.ProbeResticInit
+	(*ProbeResticConfig)(nil),        // 98: syncr.v1.ProbeResticConfig
+	(*ProbeSftpHostKeys)(nil),        // 99: syncr.v1.ProbeSftpHostKeys
+	(*ProbeMeasureLocal)(nil),        // 100: syncr.v1.ProbeMeasureLocal
+	(*ProbeMeasureRemote)(nil),       // 101: syncr.v1.ProbeMeasureRemote
+	(*ProbeResticMeasure)(nil),       // 102: syncr.v1.ProbeResticMeasure
+	(*ProbeResticFind)(nil),          // 103: syncr.v1.ProbeResticFind
+	(*ProbeResticDiff)(nil),          // 104: syncr.v1.ProbeResticDiff
+	(*ProbeResticStats)(nil),         // 105: syncr.v1.ProbeResticStats
+	(*ProbeResult)(nil),              // 106: syncr.v1.ProbeResult
+	(*ProbeListing)(nil),             // 107: syncr.v1.ProbeListing
+	(*ProbeEntry)(nil),               // 108: syncr.v1.ProbeEntry
+	(*ProbeUsage)(nil),               // 109: syncr.v1.ProbeUsage
+	(*ResticRepositoryConfig)(nil),   // 110: syncr.v1.ResticRepositoryConfig
+	(*SftpHostKeys)(nil),             // 111: syncr.v1.SftpHostKeys
+	(*SftpHostKey)(nil),              // 112: syncr.v1.SftpHostKey
+	(*ProbeMeasurement)(nil),         // 113: syncr.v1.ProbeMeasurement
+	(*ProbeChildMeasurement)(nil),    // 114: syncr.v1.ProbeChildMeasurement
+	(*ResticFindOutput)(nil),         // 115: syncr.v1.ResticFindOutput
+	(*ResticFindMatch)(nil),          // 116: syncr.v1.ResticFindMatch
+	(*ResticDiffChange)(nil),         // 117: syncr.v1.ResticDiffChange
+	(*ResticDiffStats)(nil),          // 118: syncr.v1.ResticDiffStats
+	(*ResticDiffOutput)(nil),         // 119: syncr.v1.ResticDiffOutput
+	(*ResticStatsOutput)(nil),        // 120: syncr.v1.ResticStatsOutput
+	nil,                              // 121: syncr.v1.RemoteDefinition.OptionsEntry
+	nil,                              // 122: syncr.v1.RemoteDefinition.SecretsEntry
+	(*durationpb.Duration)(nil),      // 123: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),    // 124: google.protobuf.Timestamp
 }
 var file_syncr_v1_link_proto_depIdxs = []int32{
 	28,  // 0: syncr.v1.ReportRequest.events:type_name -> syncr.v1.Event
 	41,  // 1: syncr.v1.ReportRequest.acks:type_name -> syncr.v1.CommandAck
 	38,  // 2: syncr.v1.ReportRequest.state:type_name -> syncr.v1.WorkerState
-	113, // 3: syncr.v1.PollRequest.wait:type_name -> google.protobuf.Duration
+	123, // 3: syncr.v1.PollRequest.wait:type_name -> google.protobuf.Duration
 	41,  // 4: syncr.v1.PollRequest.acks:type_name -> syncr.v1.CommandAck
 	40,  // 5: syncr.v1.PollResponse.commands:type_name -> syncr.v1.Command
 	40,  // 6: syncr.v1.CommandRequest.commands:type_name -> syncr.v1.Command
@@ -10416,7 +11284,7 @@ var file_syncr_v1_link_proto_depIdxs = []int32{
 	28,  // 8: syncr.v1.PullResponse.events:type_name -> syncr.v1.Event
 	38,  // 9: syncr.v1.PullResponse.state:type_name -> syncr.v1.WorkerState
 	0,   // 10: syncr.v1.EnrollRequest.mode:type_name -> syncr.v1.WorkerMode
-	114, // 11: syncr.v1.Event.time:type_name -> google.protobuf.Timestamp
+	124, // 11: syncr.v1.Event.time:type_name -> google.protobuf.Timestamp
 	29,  // 12: syncr.v1.Event.hello:type_name -> syncr.v1.Hello
 	32,  // 13: syncr.v1.Event.job_started:type_name -> syncr.v1.JobStarted
 	33,  // 14: syncr.v1.Event.progress:type_name -> syncr.v1.Progress
@@ -10425,12 +11293,12 @@ var file_syncr_v1_link_proto_depIdxs = []int32{
 	46,  // 17: syncr.v1.Hello.hooks:type_name -> syncr.v1.HookInfo
 	31,  // 18: syncr.v1.Hello.remote_sources:type_name -> syncr.v1.RemoteSourceSupport
 	34,  // 19: syncr.v1.Progress.stats:type_name -> syncr.v1.JobStats
-	113, // 20: syncr.v1.JobStats.elapsed:type_name -> google.protobuf.Duration
+	123, // 20: syncr.v1.JobStats.elapsed:type_name -> google.protobuf.Duration
 	1,   // 21: syncr.v1.JobResult.status:type_name -> syncr.v1.JobResultStatus
 	37,  // 22: syncr.v1.JobResult.error:type_name -> syncr.v1.JobError
 	34,  // 23: syncr.v1.JobResult.stats:type_name -> syncr.v1.JobStats
-	114, // 24: syncr.v1.JobResult.started_at:type_name -> google.protobuf.Timestamp
-	114, // 25: syncr.v1.JobResult.finished_at:type_name -> google.protobuf.Timestamp
+	124, // 24: syncr.v1.JobResult.started_at:type_name -> google.protobuf.Timestamp
+	124, // 25: syncr.v1.JobResult.finished_at:type_name -> google.protobuf.Timestamp
 	36,  // 26: syncr.v1.JobResult.output:type_name -> syncr.v1.JobOutput
 	47,  // 27: syncr.v1.JobResult.hook_runs:type_name -> syncr.v1.HookRun
 	56,  // 28: syncr.v1.JobOutput.rclone_bisync:type_name -> syncr.v1.RcloneBisyncOutput
@@ -10440,145 +11308,161 @@ var file_syncr_v1_link_proto_depIdxs = []int32{
 	70,  // 32: syncr.v1.JobOutput.restic_restore:type_name -> syncr.v1.ResticRestoreOutput
 	72,  // 33: syncr.v1.JobOutput.restic_snapshots:type_name -> syncr.v1.ResticSnapshotsOutput
 	76,  // 34: syncr.v1.JobOutput.restic_delete_data:type_name -> syncr.v1.ResticDeleteDataOutput
-	2,   // 35: syncr.v1.JobError.code:type_name -> syncr.v1.JobErrorCode
-	39,  // 36: syncr.v1.WorkerState.jobs:type_name -> syncr.v1.ActiveJob
-	114, // 37: syncr.v1.ActiveJob.started_at:type_name -> google.protobuf.Timestamp
-	42,  // 38: syncr.v1.Command.start_job:type_name -> syncr.v1.StartJob
-	43,  // 39: syncr.v1.Command.cancel_job:type_name -> syncr.v1.CancelJob
-	77,  // 40: syncr.v1.Command.run_probe:type_name -> syncr.v1.RunProbe
-	78,  // 41: syncr.v1.Command.cancel_probe:type_name -> syncr.v1.CancelProbe
-	44,  // 42: syncr.v1.StartJob.spec:type_name -> syncr.v1.JobSpec
-	48,  // 43: syncr.v1.JobSpec.remotes:type_name -> syncr.v1.RemoteDefinition
-	113, // 44: syncr.v1.JobSpec.max_runtime:type_name -> google.protobuf.Duration
-	45,  // 45: syncr.v1.JobSpec.hooks:type_name -> syncr.v1.JobHooks
-	51,  // 46: syncr.v1.JobSpec.rclone_transfer:type_name -> syncr.v1.RcloneTransfer
-	54,  // 47: syncr.v1.JobSpec.rclone_bisync:type_name -> syncr.v1.RcloneBisync
-	58,  // 48: syncr.v1.JobSpec.restic_init:type_name -> syncr.v1.ResticInit
-	59,  // 49: syncr.v1.JobSpec.restic_backup:type_name -> syncr.v1.ResticBackup
-	64,  // 50: syncr.v1.JobSpec.restic_forget:type_name -> syncr.v1.ResticForget
-	66,  // 51: syncr.v1.JobSpec.restic_prune:type_name -> syncr.v1.ResticPrune
-	67,  // 52: syncr.v1.JobSpec.restic_check:type_name -> syncr.v1.ResticCheck
-	69,  // 53: syncr.v1.JobSpec.restic_restore:type_name -> syncr.v1.ResticRestore
-	71,  // 54: syncr.v1.JobSpec.restic_snapshots:type_name -> syncr.v1.ResticSnapshots
-	75,  // 55: syncr.v1.JobSpec.restic_delete_data:type_name -> syncr.v1.ResticDeleteData
-	113, // 56: syncr.v1.HookInfo.timeout:type_name -> google.protobuf.Duration
-	3,   // 57: syncr.v1.HookRun.phase:type_name -> syncr.v1.HookPhase
-	4,   // 58: syncr.v1.HookRun.status:type_name -> syncr.v1.HookStatus
-	114, // 59: syncr.v1.HookRun.started_at:type_name -> google.protobuf.Timestamp
-	113, // 60: syncr.v1.HookRun.duration:type_name -> google.protobuf.Duration
-	111, // 61: syncr.v1.RemoteDefinition.options:type_name -> syncr.v1.RemoteDefinition.OptionsEntry
-	112, // 62: syncr.v1.RemoteDefinition.secrets:type_name -> syncr.v1.RemoteDefinition.SecretsEntry
-	49,  // 63: syncr.v1.RemoteDefinition.union_upstreams:type_name -> syncr.v1.UnionUpstream
-	50,  // 64: syncr.v1.RemoteDefinition.wrapped:type_name -> syncr.v1.Location
-	50,  // 65: syncr.v1.UnionUpstream.location:type_name -> syncr.v1.Location
-	5,   // 66: syncr.v1.UnionUpstream.mode:type_name -> syncr.v1.UnionUpstreamMode
-	6,   // 67: syncr.v1.RcloneTransfer.mode:type_name -> syncr.v1.RcloneTransferMode
-	50,  // 68: syncr.v1.RcloneTransfer.source:type_name -> syncr.v1.Location
-	50,  // 69: syncr.v1.RcloneTransfer.destination:type_name -> syncr.v1.Location
-	52,  // 70: syncr.v1.RcloneTransfer.options:type_name -> syncr.v1.RcloneTransferOptions
-	113, // 71: syncr.v1.RcloneTransferOptions.max_duration:type_name -> google.protobuf.Duration
-	53,  // 72: syncr.v1.RcloneTransferOptions.filters:type_name -> syncr.v1.FilterRule
-	7,   // 73: syncr.v1.FilterRule.action:type_name -> syncr.v1.FilterAction
-	50,  // 74: syncr.v1.RcloneBisync.path1:type_name -> syncr.v1.Location
-	50,  // 75: syncr.v1.RcloneBisync.path2:type_name -> syncr.v1.Location
-	55,  // 76: syncr.v1.RcloneBisync.options:type_name -> syncr.v1.RcloneBisyncOptions
-	9,   // 77: syncr.v1.RcloneBisyncOptions.compare:type_name -> syncr.v1.BisyncCompare
-	10,  // 78: syncr.v1.RcloneBisyncOptions.conflict_resolve:type_name -> syncr.v1.BisyncConflictResolve
-	11,  // 79: syncr.v1.RcloneBisyncOptions.conflict_loser:type_name -> syncr.v1.BisyncConflictLoser
-	12,  // 80: syncr.v1.RcloneBisyncOptions.resync_mode:type_name -> syncr.v1.BisyncResyncMode
-	53,  // 81: syncr.v1.RcloneBisyncOptions.filters:type_name -> syncr.v1.FilterRule
-	13,  // 82: syncr.v1.RcloneBisyncOutput.resync_reason:type_name -> syncr.v1.BisyncResyncReason
-	50,  // 83: syncr.v1.ResticRepository.location:type_name -> syncr.v1.Location
-	57,  // 84: syncr.v1.ResticInit.repository:type_name -> syncr.v1.ResticRepository
-	57,  // 85: syncr.v1.ResticBackup.repository:type_name -> syncr.v1.ResticRepository
-	60,  // 86: syncr.v1.ResticBackup.remote_source:type_name -> syncr.v1.ResticBackupRemoteSource
-	8,   // 87: syncr.v1.ResticBackupRemoteSource.method:type_name -> syncr.v1.ResticRemoteSourceMethod
-	53,  // 88: syncr.v1.ResticBackupRemoteSource.filters:type_name -> syncr.v1.FilterRule
-	62,  // 89: syncr.v1.ResticBackupOutput.remote_source:type_name -> syncr.v1.RemoteSourceStats
-	8,   // 90: syncr.v1.RemoteSourceStats.method:type_name -> syncr.v1.ResticRemoteSourceMethod
-	113, // 91: syncr.v1.RemoteSourceStats.mirror_elapsed:type_name -> google.protobuf.Duration
-	57,  // 92: syncr.v1.ResticForget.repository:type_name -> syncr.v1.ResticRepository
-	63,  // 93: syncr.v1.ResticForget.policy:type_name -> syncr.v1.ResticRetentionPolicy
-	57,  // 94: syncr.v1.ResticPrune.repository:type_name -> syncr.v1.ResticRepository
-	57,  // 95: syncr.v1.ResticCheck.repository:type_name -> syncr.v1.ResticRepository
-	57,  // 96: syncr.v1.ResticRestore.repository:type_name -> syncr.v1.ResticRepository
-	14,  // 97: syncr.v1.ResticRestore.overwrite:type_name -> syncr.v1.ResticRestoreOverwrite
-	57,  // 98: syncr.v1.ResticSnapshots.repository:type_name -> syncr.v1.ResticRepository
-	73,  // 99: syncr.v1.ResticSnapshotsOutput.snapshots:type_name -> syncr.v1.ResticSnapshot
-	114, // 100: syncr.v1.ResticSnapshot.time:type_name -> google.protobuf.Timestamp
-	74,  // 101: syncr.v1.ResticSnapshot.summary:type_name -> syncr.v1.ResticSnapshotSummary
-	114, // 102: syncr.v1.ResticSnapshotSummary.backup_start:type_name -> google.protobuf.Timestamp
-	114, // 103: syncr.v1.ResticSnapshotSummary.backup_end:type_name -> google.protobuf.Timestamp
-	57,  // 104: syncr.v1.ResticDeleteData.repository:type_name -> syncr.v1.ResticRepository
-	83,  // 105: syncr.v1.RunProbe.spec:type_name -> syncr.v1.ProbeSpec
-	113, // 106: syncr.v1.RunProbe.timeout:type_name -> google.protobuf.Duration
-	77,  // 107: syncr.v1.ProbeRequest.probe:type_name -> syncr.v1.RunProbe
-	97,  // 108: syncr.v1.ProbeResponse.result:type_name -> syncr.v1.ProbeResult
-	97,  // 109: syncr.v1.CompleteProbeRequest.result:type_name -> syncr.v1.ProbeResult
-	48,  // 110: syncr.v1.ProbeSpec.remotes:type_name -> syncr.v1.RemoteDefinition
-	84,  // 111: syncr.v1.ProbeSpec.list_local:type_name -> syncr.v1.ProbeListLocal
-	85,  // 112: syncr.v1.ProbeSpec.list_remote:type_name -> syncr.v1.ProbeListRemote
-	86,  // 113: syncr.v1.ProbeSpec.about:type_name -> syncr.v1.ProbeAbout
-	87,  // 114: syncr.v1.ProbeSpec.restic_snapshots:type_name -> syncr.v1.ProbeResticSnapshots
-	88,  // 115: syncr.v1.ProbeSpec.restic_ls:type_name -> syncr.v1.ProbeResticLs
-	89,  // 116: syncr.v1.ProbeSpec.restic_init:type_name -> syncr.v1.ProbeResticInit
-	90,  // 117: syncr.v1.ProbeSpec.restic_config:type_name -> syncr.v1.ProbeResticConfig
-	91,  // 118: syncr.v1.ProbeSpec.sftp_host_keys:type_name -> syncr.v1.ProbeSftpHostKeys
-	92,  // 119: syncr.v1.ProbeSpec.measure_local:type_name -> syncr.v1.ProbeMeasureLocal
-	93,  // 120: syncr.v1.ProbeSpec.measure_remote:type_name -> syncr.v1.ProbeMeasureRemote
-	94,  // 121: syncr.v1.ProbeSpec.restic_measure:type_name -> syncr.v1.ProbeResticMeasure
-	95,  // 122: syncr.v1.ProbeSpec.restic_find:type_name -> syncr.v1.ProbeResticFind
-	96,  // 123: syncr.v1.ProbeSpec.restic_diff:type_name -> syncr.v1.ProbeResticDiff
-	50,  // 124: syncr.v1.ProbeListRemote.location:type_name -> syncr.v1.Location
-	50,  // 125: syncr.v1.ProbeAbout.location:type_name -> syncr.v1.Location
-	57,  // 126: syncr.v1.ProbeResticSnapshots.repository:type_name -> syncr.v1.ResticRepository
-	57,  // 127: syncr.v1.ProbeResticLs.repository:type_name -> syncr.v1.ResticRepository
-	57,  // 128: syncr.v1.ProbeResticInit.repository:type_name -> syncr.v1.ResticRepository
-	57,  // 129: syncr.v1.ProbeResticConfig.repository:type_name -> syncr.v1.ResticRepository
-	50,  // 130: syncr.v1.ProbeMeasureRemote.location:type_name -> syncr.v1.Location
-	57,  // 131: syncr.v1.ProbeResticMeasure.repository:type_name -> syncr.v1.ResticRepository
-	57,  // 132: syncr.v1.ProbeResticFind.repository:type_name -> syncr.v1.ResticRepository
-	57,  // 133: syncr.v1.ProbeResticDiff.repository:type_name -> syncr.v1.ResticRepository
-	15,  // 134: syncr.v1.ProbeResult.status:type_name -> syncr.v1.ProbeStatus
-	37,  // 135: syncr.v1.ProbeResult.error:type_name -> syncr.v1.JobError
-	113, // 136: syncr.v1.ProbeResult.elapsed:type_name -> google.protobuf.Duration
-	98,  // 137: syncr.v1.ProbeResult.listing:type_name -> syncr.v1.ProbeListing
-	100, // 138: syncr.v1.ProbeResult.usage:type_name -> syncr.v1.ProbeUsage
-	72,  // 139: syncr.v1.ProbeResult.snapshots:type_name -> syncr.v1.ResticSnapshotsOutput
-	101, // 140: syncr.v1.ProbeResult.repository_config:type_name -> syncr.v1.ResticRepositoryConfig
-	102, // 141: syncr.v1.ProbeResult.sftp_host_keys:type_name -> syncr.v1.SftpHostKeys
-	104, // 142: syncr.v1.ProbeResult.measurement:type_name -> syncr.v1.ProbeMeasurement
-	106, // 143: syncr.v1.ProbeResult.find:type_name -> syncr.v1.ResticFindOutput
-	110, // 144: syncr.v1.ProbeResult.diff:type_name -> syncr.v1.ResticDiffOutput
-	99,  // 145: syncr.v1.ProbeListing.entries:type_name -> syncr.v1.ProbeEntry
-	16,  // 146: syncr.v1.ProbeEntry.type:type_name -> syncr.v1.ProbeEntryType
-	114, // 147: syncr.v1.ProbeEntry.mod_time:type_name -> google.protobuf.Timestamp
-	103, // 148: syncr.v1.SftpHostKeys.keys:type_name -> syncr.v1.SftpHostKey
-	105, // 149: syncr.v1.ProbeMeasurement.children:type_name -> syncr.v1.ProbeChildMeasurement
-	107, // 150: syncr.v1.ResticFindOutput.matches:type_name -> syncr.v1.ResticFindMatch
-	99,  // 151: syncr.v1.ResticFindMatch.entry:type_name -> syncr.v1.ProbeEntry
-	17,  // 152: syncr.v1.ResticDiffChange.modifier:type_name -> syncr.v1.ResticDiffModifier
-	108, // 153: syncr.v1.ResticDiffOutput.changes:type_name -> syncr.v1.ResticDiffChange
-	109, // 154: syncr.v1.ResticDiffOutput.stats:type_name -> syncr.v1.ResticDiffStats
-	18,  // 155: syncr.v1.ControllerLinkService.Report:input_type -> syncr.v1.ReportRequest
-	20,  // 156: syncr.v1.ControllerLinkService.Poll:input_type -> syncr.v1.PollRequest
-	81,  // 157: syncr.v1.ControllerLinkService.CompleteProbe:input_type -> syncr.v1.CompleteProbeRequest
-	22,  // 158: syncr.v1.WorkerLinkService.Command:input_type -> syncr.v1.CommandRequest
-	24,  // 159: syncr.v1.WorkerLinkService.Pull:input_type -> syncr.v1.PullRequest
-	79,  // 160: syncr.v1.WorkerLinkService.Probe:input_type -> syncr.v1.ProbeRequest
-	26,  // 161: syncr.v1.EnrollmentService.Enroll:input_type -> syncr.v1.EnrollRequest
-	19,  // 162: syncr.v1.ControllerLinkService.Report:output_type -> syncr.v1.ReportResponse
-	21,  // 163: syncr.v1.ControllerLinkService.Poll:output_type -> syncr.v1.PollResponse
-	82,  // 164: syncr.v1.ControllerLinkService.CompleteProbe:output_type -> syncr.v1.CompleteProbeResponse
-	23,  // 165: syncr.v1.WorkerLinkService.Command:output_type -> syncr.v1.CommandResponse
-	25,  // 166: syncr.v1.WorkerLinkService.Pull:output_type -> syncr.v1.PullResponse
-	80,  // 167: syncr.v1.WorkerLinkService.Probe:output_type -> syncr.v1.ProbeResponse
-	27,  // 168: syncr.v1.EnrollmentService.Enroll:output_type -> syncr.v1.EnrollResponse
-	162, // [162:169] is the sub-list for method output_type
-	155, // [155:162] is the sub-list for method input_type
-	155, // [155:155] is the sub-list for extension type_name
-	155, // [155:155] is the sub-list for extension extendee
-	0,   // [0:155] is the sub-list for field type_name
+	78,  // 35: syncr.v1.JobOutput.restic_unlock:type_name -> syncr.v1.ResticUnlockOutput
+	80,  // 36: syncr.v1.JobOutput.restic_repair_index:type_name -> syncr.v1.ResticRepairIndexOutput
+	65,  // 37: syncr.v1.JobOutput.restic_forget_snapshots:type_name -> syncr.v1.ResticForgetOutput
+	83,  // 38: syncr.v1.JobOutput.restic_tag:type_name -> syncr.v1.ResticTagOutput
+	2,   // 39: syncr.v1.JobError.code:type_name -> syncr.v1.JobErrorCode
+	39,  // 40: syncr.v1.WorkerState.jobs:type_name -> syncr.v1.ActiveJob
+	124, // 41: syncr.v1.ActiveJob.started_at:type_name -> google.protobuf.Timestamp
+	42,  // 42: syncr.v1.Command.start_job:type_name -> syncr.v1.StartJob
+	43,  // 43: syncr.v1.Command.cancel_job:type_name -> syncr.v1.CancelJob
+	85,  // 44: syncr.v1.Command.run_probe:type_name -> syncr.v1.RunProbe
+	86,  // 45: syncr.v1.Command.cancel_probe:type_name -> syncr.v1.CancelProbe
+	44,  // 46: syncr.v1.StartJob.spec:type_name -> syncr.v1.JobSpec
+	48,  // 47: syncr.v1.JobSpec.remotes:type_name -> syncr.v1.RemoteDefinition
+	123, // 48: syncr.v1.JobSpec.max_runtime:type_name -> google.protobuf.Duration
+	45,  // 49: syncr.v1.JobSpec.hooks:type_name -> syncr.v1.JobHooks
+	51,  // 50: syncr.v1.JobSpec.rclone_transfer:type_name -> syncr.v1.RcloneTransfer
+	54,  // 51: syncr.v1.JobSpec.rclone_bisync:type_name -> syncr.v1.RcloneBisync
+	58,  // 52: syncr.v1.JobSpec.restic_init:type_name -> syncr.v1.ResticInit
+	59,  // 53: syncr.v1.JobSpec.restic_backup:type_name -> syncr.v1.ResticBackup
+	64,  // 54: syncr.v1.JobSpec.restic_forget:type_name -> syncr.v1.ResticForget
+	66,  // 55: syncr.v1.JobSpec.restic_prune:type_name -> syncr.v1.ResticPrune
+	67,  // 56: syncr.v1.JobSpec.restic_check:type_name -> syncr.v1.ResticCheck
+	69,  // 57: syncr.v1.JobSpec.restic_restore:type_name -> syncr.v1.ResticRestore
+	71,  // 58: syncr.v1.JobSpec.restic_snapshots:type_name -> syncr.v1.ResticSnapshots
+	75,  // 59: syncr.v1.JobSpec.restic_delete_data:type_name -> syncr.v1.ResticDeleteData
+	77,  // 60: syncr.v1.JobSpec.restic_unlock:type_name -> syncr.v1.ResticUnlock
+	79,  // 61: syncr.v1.JobSpec.restic_repair_index:type_name -> syncr.v1.ResticRepairIndex
+	81,  // 62: syncr.v1.JobSpec.restic_forget_snapshots:type_name -> syncr.v1.ResticForgetSnapshots
+	82,  // 63: syncr.v1.JobSpec.restic_tag:type_name -> syncr.v1.ResticTag
+	123, // 64: syncr.v1.HookInfo.timeout:type_name -> google.protobuf.Duration
+	3,   // 65: syncr.v1.HookRun.phase:type_name -> syncr.v1.HookPhase
+	4,   // 66: syncr.v1.HookRun.status:type_name -> syncr.v1.HookStatus
+	124, // 67: syncr.v1.HookRun.started_at:type_name -> google.protobuf.Timestamp
+	123, // 68: syncr.v1.HookRun.duration:type_name -> google.protobuf.Duration
+	121, // 69: syncr.v1.RemoteDefinition.options:type_name -> syncr.v1.RemoteDefinition.OptionsEntry
+	122, // 70: syncr.v1.RemoteDefinition.secrets:type_name -> syncr.v1.RemoteDefinition.SecretsEntry
+	49,  // 71: syncr.v1.RemoteDefinition.union_upstreams:type_name -> syncr.v1.UnionUpstream
+	50,  // 72: syncr.v1.RemoteDefinition.wrapped:type_name -> syncr.v1.Location
+	50,  // 73: syncr.v1.UnionUpstream.location:type_name -> syncr.v1.Location
+	5,   // 74: syncr.v1.UnionUpstream.mode:type_name -> syncr.v1.UnionUpstreamMode
+	6,   // 75: syncr.v1.RcloneTransfer.mode:type_name -> syncr.v1.RcloneTransferMode
+	50,  // 76: syncr.v1.RcloneTransfer.source:type_name -> syncr.v1.Location
+	50,  // 77: syncr.v1.RcloneTransfer.destination:type_name -> syncr.v1.Location
+	52,  // 78: syncr.v1.RcloneTransfer.options:type_name -> syncr.v1.RcloneTransferOptions
+	123, // 79: syncr.v1.RcloneTransferOptions.max_duration:type_name -> google.protobuf.Duration
+	53,  // 80: syncr.v1.RcloneTransferOptions.filters:type_name -> syncr.v1.FilterRule
+	7,   // 81: syncr.v1.FilterRule.action:type_name -> syncr.v1.FilterAction
+	50,  // 82: syncr.v1.RcloneBisync.path1:type_name -> syncr.v1.Location
+	50,  // 83: syncr.v1.RcloneBisync.path2:type_name -> syncr.v1.Location
+	55,  // 84: syncr.v1.RcloneBisync.options:type_name -> syncr.v1.RcloneBisyncOptions
+	9,   // 85: syncr.v1.RcloneBisyncOptions.compare:type_name -> syncr.v1.BisyncCompare
+	10,  // 86: syncr.v1.RcloneBisyncOptions.conflict_resolve:type_name -> syncr.v1.BisyncConflictResolve
+	11,  // 87: syncr.v1.RcloneBisyncOptions.conflict_loser:type_name -> syncr.v1.BisyncConflictLoser
+	12,  // 88: syncr.v1.RcloneBisyncOptions.resync_mode:type_name -> syncr.v1.BisyncResyncMode
+	53,  // 89: syncr.v1.RcloneBisyncOptions.filters:type_name -> syncr.v1.FilterRule
+	13,  // 90: syncr.v1.RcloneBisyncOutput.resync_reason:type_name -> syncr.v1.BisyncResyncReason
+	50,  // 91: syncr.v1.ResticRepository.location:type_name -> syncr.v1.Location
+	57,  // 92: syncr.v1.ResticInit.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 93: syncr.v1.ResticBackup.repository:type_name -> syncr.v1.ResticRepository
+	60,  // 94: syncr.v1.ResticBackup.remote_source:type_name -> syncr.v1.ResticBackupRemoteSource
+	8,   // 95: syncr.v1.ResticBackupRemoteSource.method:type_name -> syncr.v1.ResticRemoteSourceMethod
+	53,  // 96: syncr.v1.ResticBackupRemoteSource.filters:type_name -> syncr.v1.FilterRule
+	62,  // 97: syncr.v1.ResticBackupOutput.remote_source:type_name -> syncr.v1.RemoteSourceStats
+	8,   // 98: syncr.v1.RemoteSourceStats.method:type_name -> syncr.v1.ResticRemoteSourceMethod
+	123, // 99: syncr.v1.RemoteSourceStats.mirror_elapsed:type_name -> google.protobuf.Duration
+	57,  // 100: syncr.v1.ResticForget.repository:type_name -> syncr.v1.ResticRepository
+	63,  // 101: syncr.v1.ResticForget.policy:type_name -> syncr.v1.ResticRetentionPolicy
+	57,  // 102: syncr.v1.ResticPrune.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 103: syncr.v1.ResticCheck.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 104: syncr.v1.ResticRestore.repository:type_name -> syncr.v1.ResticRepository
+	14,  // 105: syncr.v1.ResticRestore.overwrite:type_name -> syncr.v1.ResticRestoreOverwrite
+	57,  // 106: syncr.v1.ResticSnapshots.repository:type_name -> syncr.v1.ResticRepository
+	73,  // 107: syncr.v1.ResticSnapshotsOutput.snapshots:type_name -> syncr.v1.ResticSnapshot
+	124, // 108: syncr.v1.ResticSnapshot.time:type_name -> google.protobuf.Timestamp
+	74,  // 109: syncr.v1.ResticSnapshot.summary:type_name -> syncr.v1.ResticSnapshotSummary
+	124, // 110: syncr.v1.ResticSnapshotSummary.backup_start:type_name -> google.protobuf.Timestamp
+	124, // 111: syncr.v1.ResticSnapshotSummary.backup_end:type_name -> google.protobuf.Timestamp
+	57,  // 112: syncr.v1.ResticDeleteData.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 113: syncr.v1.ResticUnlock.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 114: syncr.v1.ResticRepairIndex.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 115: syncr.v1.ResticForgetSnapshots.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 116: syncr.v1.ResticTag.repository:type_name -> syncr.v1.ResticRepository
+	84,  // 117: syncr.v1.ResticTagOutput.changes:type_name -> syncr.v1.ResticTagChange
+	91,  // 118: syncr.v1.RunProbe.spec:type_name -> syncr.v1.ProbeSpec
+	123, // 119: syncr.v1.RunProbe.timeout:type_name -> google.protobuf.Duration
+	85,  // 120: syncr.v1.ProbeRequest.probe:type_name -> syncr.v1.RunProbe
+	106, // 121: syncr.v1.ProbeResponse.result:type_name -> syncr.v1.ProbeResult
+	106, // 122: syncr.v1.CompleteProbeRequest.result:type_name -> syncr.v1.ProbeResult
+	48,  // 123: syncr.v1.ProbeSpec.remotes:type_name -> syncr.v1.RemoteDefinition
+	92,  // 124: syncr.v1.ProbeSpec.list_local:type_name -> syncr.v1.ProbeListLocal
+	93,  // 125: syncr.v1.ProbeSpec.list_remote:type_name -> syncr.v1.ProbeListRemote
+	94,  // 126: syncr.v1.ProbeSpec.about:type_name -> syncr.v1.ProbeAbout
+	95,  // 127: syncr.v1.ProbeSpec.restic_snapshots:type_name -> syncr.v1.ProbeResticSnapshots
+	96,  // 128: syncr.v1.ProbeSpec.restic_ls:type_name -> syncr.v1.ProbeResticLs
+	97,  // 129: syncr.v1.ProbeSpec.restic_init:type_name -> syncr.v1.ProbeResticInit
+	98,  // 130: syncr.v1.ProbeSpec.restic_config:type_name -> syncr.v1.ProbeResticConfig
+	99,  // 131: syncr.v1.ProbeSpec.sftp_host_keys:type_name -> syncr.v1.ProbeSftpHostKeys
+	100, // 132: syncr.v1.ProbeSpec.measure_local:type_name -> syncr.v1.ProbeMeasureLocal
+	101, // 133: syncr.v1.ProbeSpec.measure_remote:type_name -> syncr.v1.ProbeMeasureRemote
+	102, // 134: syncr.v1.ProbeSpec.restic_measure:type_name -> syncr.v1.ProbeResticMeasure
+	103, // 135: syncr.v1.ProbeSpec.restic_find:type_name -> syncr.v1.ProbeResticFind
+	104, // 136: syncr.v1.ProbeSpec.restic_diff:type_name -> syncr.v1.ProbeResticDiff
+	105, // 137: syncr.v1.ProbeSpec.restic_stats:type_name -> syncr.v1.ProbeResticStats
+	50,  // 138: syncr.v1.ProbeListRemote.location:type_name -> syncr.v1.Location
+	50,  // 139: syncr.v1.ProbeAbout.location:type_name -> syncr.v1.Location
+	57,  // 140: syncr.v1.ProbeResticSnapshots.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 141: syncr.v1.ProbeResticLs.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 142: syncr.v1.ProbeResticInit.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 143: syncr.v1.ProbeResticConfig.repository:type_name -> syncr.v1.ResticRepository
+	50,  // 144: syncr.v1.ProbeMeasureRemote.location:type_name -> syncr.v1.Location
+	57,  // 145: syncr.v1.ProbeResticMeasure.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 146: syncr.v1.ProbeResticFind.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 147: syncr.v1.ProbeResticDiff.repository:type_name -> syncr.v1.ResticRepository
+	57,  // 148: syncr.v1.ProbeResticStats.repository:type_name -> syncr.v1.ResticRepository
+	15,  // 149: syncr.v1.ProbeResult.status:type_name -> syncr.v1.ProbeStatus
+	37,  // 150: syncr.v1.ProbeResult.error:type_name -> syncr.v1.JobError
+	123, // 151: syncr.v1.ProbeResult.elapsed:type_name -> google.protobuf.Duration
+	107, // 152: syncr.v1.ProbeResult.listing:type_name -> syncr.v1.ProbeListing
+	109, // 153: syncr.v1.ProbeResult.usage:type_name -> syncr.v1.ProbeUsage
+	72,  // 154: syncr.v1.ProbeResult.snapshots:type_name -> syncr.v1.ResticSnapshotsOutput
+	110, // 155: syncr.v1.ProbeResult.repository_config:type_name -> syncr.v1.ResticRepositoryConfig
+	111, // 156: syncr.v1.ProbeResult.sftp_host_keys:type_name -> syncr.v1.SftpHostKeys
+	113, // 157: syncr.v1.ProbeResult.measurement:type_name -> syncr.v1.ProbeMeasurement
+	115, // 158: syncr.v1.ProbeResult.find:type_name -> syncr.v1.ResticFindOutput
+	119, // 159: syncr.v1.ProbeResult.diff:type_name -> syncr.v1.ResticDiffOutput
+	120, // 160: syncr.v1.ProbeResult.restic_stats:type_name -> syncr.v1.ResticStatsOutput
+	108, // 161: syncr.v1.ProbeListing.entries:type_name -> syncr.v1.ProbeEntry
+	16,  // 162: syncr.v1.ProbeEntry.type:type_name -> syncr.v1.ProbeEntryType
+	124, // 163: syncr.v1.ProbeEntry.mod_time:type_name -> google.protobuf.Timestamp
+	112, // 164: syncr.v1.SftpHostKeys.keys:type_name -> syncr.v1.SftpHostKey
+	114, // 165: syncr.v1.ProbeMeasurement.children:type_name -> syncr.v1.ProbeChildMeasurement
+	116, // 166: syncr.v1.ResticFindOutput.matches:type_name -> syncr.v1.ResticFindMatch
+	108, // 167: syncr.v1.ResticFindMatch.entry:type_name -> syncr.v1.ProbeEntry
+	17,  // 168: syncr.v1.ResticDiffChange.modifier:type_name -> syncr.v1.ResticDiffModifier
+	117, // 169: syncr.v1.ResticDiffOutput.changes:type_name -> syncr.v1.ResticDiffChange
+	118, // 170: syncr.v1.ResticDiffOutput.stats:type_name -> syncr.v1.ResticDiffStats
+	18,  // 171: syncr.v1.ControllerLinkService.Report:input_type -> syncr.v1.ReportRequest
+	20,  // 172: syncr.v1.ControllerLinkService.Poll:input_type -> syncr.v1.PollRequest
+	89,  // 173: syncr.v1.ControllerLinkService.CompleteProbe:input_type -> syncr.v1.CompleteProbeRequest
+	22,  // 174: syncr.v1.WorkerLinkService.Command:input_type -> syncr.v1.CommandRequest
+	24,  // 175: syncr.v1.WorkerLinkService.Pull:input_type -> syncr.v1.PullRequest
+	87,  // 176: syncr.v1.WorkerLinkService.Probe:input_type -> syncr.v1.ProbeRequest
+	26,  // 177: syncr.v1.EnrollmentService.Enroll:input_type -> syncr.v1.EnrollRequest
+	19,  // 178: syncr.v1.ControllerLinkService.Report:output_type -> syncr.v1.ReportResponse
+	21,  // 179: syncr.v1.ControllerLinkService.Poll:output_type -> syncr.v1.PollResponse
+	90,  // 180: syncr.v1.ControllerLinkService.CompleteProbe:output_type -> syncr.v1.CompleteProbeResponse
+	23,  // 181: syncr.v1.WorkerLinkService.Command:output_type -> syncr.v1.CommandResponse
+	25,  // 182: syncr.v1.WorkerLinkService.Pull:output_type -> syncr.v1.PullResponse
+	88,  // 183: syncr.v1.WorkerLinkService.Probe:output_type -> syncr.v1.ProbeResponse
+	27,  // 184: syncr.v1.EnrollmentService.Enroll:output_type -> syncr.v1.EnrollResponse
+	178, // [178:185] is the sub-list for method output_type
+	171, // [171:178] is the sub-list for method input_type
+	171, // [171:171] is the sub-list for extension type_name
+	171, // [171:171] is the sub-list for extension extendee
+	0,   // [0:171] is the sub-list for field type_name
 }
 
 func init() { file_syncr_v1_link_proto_init() }
@@ -10600,6 +11484,10 @@ func file_syncr_v1_link_proto_init() {
 		(*JobOutput_ResticRestore)(nil),
 		(*JobOutput_ResticSnapshots)(nil),
 		(*JobOutput_ResticDeleteData)(nil),
+		(*JobOutput_ResticUnlock)(nil),
+		(*JobOutput_ResticRepairIndex)(nil),
+		(*JobOutput_ResticForgetSnapshots)(nil),
+		(*JobOutput_ResticTag)(nil),
 	}
 	file_syncr_v1_link_proto_msgTypes[22].OneofWrappers = []any{
 		(*Command_StartJob)(nil),
@@ -10618,12 +11506,16 @@ func file_syncr_v1_link_proto_init() {
 		(*JobSpec_ResticRestore)(nil),
 		(*JobSpec_ResticSnapshots)(nil),
 		(*JobSpec_ResticDeleteData)(nil),
+		(*JobSpec_ResticUnlock)(nil),
+		(*JobSpec_ResticRepairIndex)(nil),
+		(*JobSpec_ResticForgetSnapshots)(nil),
+		(*JobSpec_ResticTag)(nil),
 	}
 	file_syncr_v1_link_proto_msgTypes[34].OneofWrappers = []any{}
 	file_syncr_v1_link_proto_msgTypes[37].OneofWrappers = []any{}
 	file_syncr_v1_link_proto_msgTypes[41].OneofWrappers = []any{}
 	file_syncr_v1_link_proto_msgTypes[42].OneofWrappers = []any{}
-	file_syncr_v1_link_proto_msgTypes[65].OneofWrappers = []any{
+	file_syncr_v1_link_proto_msgTypes[73].OneofWrappers = []any{
 		(*ProbeSpec_ListLocal)(nil),
 		(*ProbeSpec_ListRemote)(nil),
 		(*ProbeSpec_About)(nil),
@@ -10637,8 +11529,9 @@ func file_syncr_v1_link_proto_init() {
 		(*ProbeSpec_ResticMeasure)(nil),
 		(*ProbeSpec_ResticFind)(nil),
 		(*ProbeSpec_ResticDiff)(nil),
+		(*ProbeSpec_ResticStats)(nil),
 	}
-	file_syncr_v1_link_proto_msgTypes[79].OneofWrappers = []any{
+	file_syncr_v1_link_proto_msgTypes[88].OneofWrappers = []any{
 		(*ProbeResult_Listing)(nil),
 		(*ProbeResult_Usage)(nil),
 		(*ProbeResult_Snapshots)(nil),
@@ -10647,15 +11540,16 @@ func file_syncr_v1_link_proto_init() {
 		(*ProbeResult_Measurement)(nil),
 		(*ProbeResult_Find)(nil),
 		(*ProbeResult_Diff)(nil),
+		(*ProbeResult_ResticStats)(nil),
 	}
-	file_syncr_v1_link_proto_msgTypes[82].OneofWrappers = []any{}
+	file_syncr_v1_link_proto_msgTypes[91].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_syncr_v1_link_proto_rawDesc), len(file_syncr_v1_link_proto_rawDesc)),
 			NumEnums:      18,
-			NumMessages:   95,
+			NumMessages:   105,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

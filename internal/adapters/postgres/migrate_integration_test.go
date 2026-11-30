@@ -69,7 +69,7 @@ var milestone4Tables = []string{"contacts", "schedules", "schedule_remotes", "sc
 var milestone5Tables = []string{"restic_repositories", "restic_snapshots"}
 
 // allVersions are the versions of the embedded migrations.
-var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
+var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 
 func columnExists(t *testing.T, s *Store, table, column string) bool {
 	t.Helper()
@@ -846,6 +846,70 @@ func TestMigrateScheduleGroups(t *testing.T) {
 	}
 	if columnExists(t, s, "schedules", "group_id") || tableExists(t, s, "schedule_groups") {
 		t.Error("down left schedules.group_id or schedule_groups")
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}
+
+// TestMigrateResticStats checks migration 00015: repositories from before
+// it have no cached stats (NULL figures, a zero mark), the stats columns
+// refuse negative values, and down removes them again.
+func TestMigrateResticStats(t *testing.T) {
+	s := openStore(t, createDB(t, true))
+	ctx := t.Context()
+	owner := seedUser(t, s)
+	p, closeDB, err := s.migrationProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.DownTo(ctx, 14); err != nil {
+		t.Fatalf("down to 14: %v", err)
+	}
+	const (
+		remote = "00000000-0000-7000-8000-000000000501"
+		repo   = "00000000-0000-7000-8000-000000000502"
+	)
+	if _, err := s.pool.Exec(ctx, `INSERT INTO remotes (id, owner_id, name, backend_type, options, created_at, updated_at, version)
+		VALUES ($1, $2, 'B2', 'b2', '{}', now(), now(), 1)`, remote, owner.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO restic_repositories (id, owner_id, name, remote_id, path, password_enc, restic_id, created_at, updated_at)
+		VALUES ($1, $2, 'Photos', $3, 'restic', '\x00', $4, now(), now())`, repo, owner.String(), remote, strings.Repeat("cd", 32)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	if got := appliedVersions(t, s); !slices.Equal(got, allVersions) {
+		t.Errorf("applied versions = %v, want %v", got, allVersions)
+	}
+	var (
+		unset bool
+		jobs  int64
+	)
+	if err := s.pool.QueryRow(ctx, `SELECT stats_raw_bytes IS NULL AND stats_uncompressed_bytes IS NULL AND stats_blob_count IS NULL
+		AND stats_refreshed_at IS NULL AND stats_mark_finished_at IS NULL, stats_mark_jobs FROM restic_repositories WHERE id = $1`,
+		repo).Scan(&unset, &jobs); err != nil {
+		t.Fatal(err)
+	}
+	if !unset || jobs != 0 {
+		t.Errorf("a repository from before the migration: stats unset %v, mark jobs %d; want unset and 0", unset, jobs)
+	}
+	for _, col := range []string{"stats_raw_bytes", "stats_uncompressed_bytes", "stats_blob_count", "stats_mark_jobs"} {
+		if _, err := s.pool.Exec(ctx, `UPDATE restic_repositories SET `+col+` = -1 WHERE id = $1`, repo); err == nil {
+			t.Errorf("%s = -1: accepted", col)
+		}
+	}
+
+	if _, err := p.DownTo(ctx, 14); err != nil {
+		t.Fatalf("down to 14: %v", err)
+	}
+	for _, col := range []string{"stats_raw_bytes", "stats_uncompressed_bytes", "stats_blob_count", "stats_refreshed_at", "stats_mark_jobs", "stats_mark_finished_at"} {
+		if columnExists(t, s, "restic_repositories", col) {
+			t.Errorf("down left restic_repositories.%s", col)
+		}
 	}
 	if _, err := p.Up(ctx); err != nil {
 		t.Fatalf("up again: %v", err)

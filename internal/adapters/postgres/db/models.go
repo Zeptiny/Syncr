@@ -162,6 +162,12 @@ type ResticRepository struct {
 	DeletionError           string
 	DeletionCancelled       bool
 	DataDeletedAt           pgtype.Timestamptz
+	StatsRawBytes           *int64
+	StatsUncompressedBytes  *int64
+	StatsBlobCount          *int64
+	StatsRefreshedAt        pgtype.Timestamptz
+	StatsMarkJobs           int64
+	StatsMarkFinishedAt     pgtype.Timestamptz
 }
 
 type ResticSnapshot struct {

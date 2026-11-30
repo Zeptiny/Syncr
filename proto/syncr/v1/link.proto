@@ -505,7 +505,11 @@ message JobResult {
   google.protobuf.Timestamp finished_at = 7;
 
   // Kind-specific output; unset for kinds without output (e.g. transfers)
-  // and for jobs whose operation did not succeed.
+  // and for jobs whose operation did not succeed, except a forget
+  // (restic_forget, restic_forget_snapshots) with prune whose prune stopped
+  // in its checks before it changed anything (INDEX_REPAIR_NEEDED, or an
+  // incomplete index or missing pack files): its forget had removed its
+  // snapshots, and the output lists them.
   JobOutput output = 8;
 
   // Non-fatal problems of an operation that nevertheless succeeded, for
@@ -516,7 +520,8 @@ message JobResult {
   //
   // The output and the warnings are the operation's. A job whose operation
   // succeeded reports them whatever its status: a hook (HOOK_FAILED), a
-  // cancel or the time limit can still end the job afterwards.
+  // cancel or the time limit can still end the job afterwards. A forget
+  // whose prune stopped (see output) reports those of its forget.
   repeated string warnings = 9;
 
   // The hooks the worker ran for the job (JobSpec.hooks), in the order
@@ -541,6 +546,10 @@ message JobOutput {
     ResticRestoreOutput restic_restore = 25;
     ResticSnapshotsOutput restic_snapshots = 26;
     ResticDeleteDataOutput restic_delete_data = 27;
+    ResticUnlockOutput restic_unlock = 28;
+    ResticRepairIndexOutput restic_repair_index = 29;
+    ResticForgetOutput restic_forget_snapshots = 30;
+    ResticTagOutput restic_tag = 31;
   }
 }
 
@@ -601,8 +610,15 @@ enum JobErrorCode {
   // code 10). Run restic_init first or fix the location.
   JOB_ERROR_CODE_REPOSITORY_NOT_FOUND = 10;
   // The restic repository is locked by another operation (restic exit code
-  // 11). The controller serializes jobs per repository, so this means a stale
-  // lock or a client outside Syncr; retrying later may succeed.
+  // 11). The controller serializes jobs per repository, and a job that meets
+  // a stale lock (restic unlock removes it: not refreshed for 30 minutes, or
+  // left on the worker's host by a process that is gone) removes it and runs
+  // restic again once, so this means a client outside Syncr, another host's
+  // lock that is not stale yet, or a lock another user made on the worker's
+  // host (restic cannot check that user's process, so the worker leaves it).
+  // The message names the lock's holder (PID, host, user, when it was
+  // created, storage ID). Retrying later may succeed; restic_unlock with
+  // remove_all removes a lock that is not stale.
   JOB_ERROR_CODE_REPOSITORY_LOCKED = 11;
   // The restic repository password is wrong (restic exit code 12). Retrying
   // cannot succeed.
@@ -706,6 +722,18 @@ enum JobErrorCode {
   // Status FAILED. ResticBackupRemoteSource.allow_empty backs up an empty
   // folder instead. A folder that does not exist is NOT_FOUND.
   JOB_ERROR_CODE_SOURCE_EMPTY = 32;
+
+  // Set by workers (restic_prune, and restic_forget or
+  // restic_forget_snapshots with prune): the prune stopped before it
+  // deleted or repacked anything, because the size of a pack file the
+  // repository needs differs from the size its index gives ("pack size
+  // does not match calculated size from index"), and restic named "restic
+  // repair index" as the fix. Status FAILED. A restic_repair_index job
+  // rebuilds the index from the pack files; prune again afterwards (a check
+  // tells whether data is missing: a pack the repair cannot read is dropped
+  // from the index). A forget with prune had already removed its snapshots
+  // when the prune stopped, and its output lists them.
+  JOB_ERROR_CODE_INDEX_REPAIR_NEEDED = 33;
 }
 
 // WorkerState is a snapshot (not an event) of the jobs a worker holds,
@@ -862,6 +890,14 @@ message JobSpec {
     ResticRestore restic_restore = 25;
     ResticSnapshots restic_snapshots = 26;
     ResticDeleteData restic_delete_data = 27;
+    // Sent only to workers whose Hello lists the "restic.day2" feature.
+    ResticUnlock restic_unlock = 28;
+    // Sent only to workers whose Hello lists the "restic.day2" feature.
+    ResticRepairIndex restic_repair_index = 29;
+    // Sent only to workers whose Hello lists the "restic.day2" feature.
+    ResticForgetSnapshots restic_forget_snapshots = 30;
+    // Sent only to workers whose Hello lists the "restic.day2" feature.
+    ResticTag restic_tag = 31;
   }
 }
 
@@ -1968,6 +2004,101 @@ message ResticDeleteDataOutput {
   reserved 5 to 9;
 }
 
+// ResticUnlock removes stale (or, with remove_all, all) lock files from a
+// restic repository.
+message ResticUnlock {
+  ResticRepository repository = 1;
+
+  // --remove-all: remove every lock, even non-stale ones.
+  bool remove_all = 2;
+
+  reserved 3 to 9;
+}
+
+// ResticUnlockOutput reports how many locks were removed and how many remain.
+message ResticUnlockOutput {
+  int32 removed_locks = 1;
+  int32 remaining_locks = 2;
+
+  reserved 3 to 9;
+}
+
+// ResticRepairIndex rebuilds a repository's index (restic repair index):
+// from the index files it can read and the pack files they lack or list
+// with another size, or, with read_all_packs, from every pack file.
+message ResticRepairIndex {
+  ResticRepository repository = 1;
+
+  // --read-all-packs: read all pack files to rebuild the index from scratch.
+  bool read_all_packs = 2;
+
+  reserved 3 to 9;
+}
+
+// ResticRepairIndexOutput records how repair index ran.
+message ResticRepairIndexOutput {
+  bool read_all_packs = 1;
+
+  reserved 2 to 9;
+}
+
+// ResticForgetSnapshots removes specific snapshots by full ID, optionally
+// pruning unreferenced data afterwards.
+message ResticForgetSnapshots {
+  ResticRepository repository = 1;
+
+  // Full 64-hex snapshot IDs to remove (1 to 100).
+  repeated string snapshot_ids = 2;
+
+  // --prune: remove unreferenced data afterwards.
+  bool prune = 3;
+
+  // --dry-run.
+  bool dry_run = 4;
+
+  reserved 5 to 9;
+}
+
+// ResticTag adds and/or removes tags on specific snapshots. Note that restic
+// creates a new snapshot ID for each modified snapshot.
+message ResticTag {
+  ResticRepository repository = 1;
+
+  // Full 64-hex snapshot IDs to update (1 to 100).
+  repeated string snapshot_ids = 2;
+
+  // --add tags.
+  repeated string add_tags = 3;
+
+  // --remove tags.
+  repeated string remove_tags = 4;
+
+  reserved 5 to 9;
+}
+
+// ResticTagOutput reports how many snapshots changed and the ID each got:
+// restic tag writes a changed snapshot anew, under a new ID, and removes the
+// old one.
+message ResticTagOutput {
+  int32 changed_snapshots = 1;
+
+  // The changed snapshots, in the order restic reported them.
+  repeated ResticTagChange changes = 2;
+
+  reserved 3 to 9;
+}
+
+// ResticTagChange is one snapshot restic tag rewrote.
+message ResticTagChange {
+  // The full ID the snapshot had.
+  string old_snapshot_id = 1;
+
+  // The full ID restic wrote it under.
+  string new_snapshot_id = 2;
+
+  reserved 3 to 9;
+}
+
 // ---------------------------------------------------------------------------
 // Probes (Milestone 5)
 // ---------------------------------------------------------------------------
@@ -2063,6 +2194,7 @@ message ProbeSpec {
     ProbeResticMeasure restic_measure = 20;
     ProbeResticFind restic_find = 21;
     ProbeResticDiff restic_diff = 22;
+    ProbeResticStats restic_stats = 23;
   }
 }
 
@@ -2244,6 +2376,14 @@ message ProbeResticDiff {
   reserved 6 to 9;
 }
 
+// ProbeResticStats reads a repository's raw storage statistics
+// (restic --no-lock stats --mode=raw-data --json).
+message ProbeResticStats {
+  ResticRepository repository = 1;
+
+  reserved 2 to 9;
+}
+
 // ProbeStatus is how a probe ended.
 enum ProbeStatus {
   PROBE_STATUS_UNSPECIFIED = 0;
@@ -2290,6 +2430,8 @@ message ProbeResult {
     ResticFindOutput find = 16;
     // restic_diff.
     ResticDiffOutput diff = 17;
+    // restic_stats.
+    ResticStatsOutput restic_stats = 18;
   }
 }
 
@@ -2525,4 +2667,16 @@ message ResticDiffOutput {
   bool complete = 4;
 
   reserved 5 to 9;
+}
+
+// ResticStatsOutput is the result of restic --no-lock stats --mode=raw-data --json.
+message ResticStatsOutput {
+  int64 total_size_bytes = 1;
+  int64 total_uncompressed_bytes = 2;
+  double compression_ratio = 3;
+  double compression_space_saving = 4;
+  int64 total_blob_count = 5;
+  int32 snapshots_count = 6;
+
+  reserved 7 to 9;
 }

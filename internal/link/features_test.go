@@ -13,6 +13,7 @@ func TestFeatures(t *testing.T) {
 		"probe", "restic.v2", "restic.delete", "job.time_limit", "job.hooks", "rclone.bisync", "restic.restore_subfolder_paths",
 		"restic.remote_source", "rclone.crypt",
 		"rclone.backend.smb", "rclone.backend.ftp", "rclone.backend.azureblob", "rclone.backend.gcs",
+		"restic.day2",
 	}
 	if got := Features(); !slices.Equal(got, want) {
 		t.Errorf("Features() = %q, want %q", got, want)
@@ -20,7 +21,8 @@ func TestFeatures(t *testing.T) {
 	if FeatureProbe != want[0] || FeatureResticV2 != want[1] || FeatureResticDelete != want[2] || FeatureJobTimeLimit != want[3] ||
 		FeatureJobHooks != want[4] || FeatureRcloneBisync != want[5] || FeatureResticRestoreSubfolderPaths != want[6] ||
 		FeatureResticRemoteSource != want[7] || FeatureRcloneCrypt != want[8] || FeatureRcloneSMB != want[9] ||
-		FeatureRcloneFTP != want[10] || FeatureRcloneAzureBlob != want[11] || FeatureRcloneGCS != want[12] {
+		FeatureRcloneFTP != want[10] || FeatureRcloneAzureBlob != want[11] || FeatureRcloneGCS != want[12] ||
+		FeatureResticDay2 != want[13] {
 		t.Error("feature constants changed: they are part of the wire contract")
 	}
 }
@@ -46,6 +48,7 @@ func TestProbeOpOf(t *testing.T) {
 		{spec: &syncrv1.ProbeSpec{Op: &syncrv1.ProbeSpec_ResticMeasure{ResticMeasure: &syncrv1.ProbeResticMeasure{}}}, want: "restic_measure"},
 		{spec: &syncrv1.ProbeSpec{Op: &syncrv1.ProbeSpec_ResticFind{ResticFind: &syncrv1.ProbeResticFind{}}}, want: "restic_find"},
 		{spec: &syncrv1.ProbeSpec{Op: &syncrv1.ProbeSpec_ResticDiff{ResticDiff: &syncrv1.ProbeResticDiff{}}}, want: "restic_diff"},
+		{spec: &syncrv1.ProbeSpec{Op: &syncrv1.ProbeSpec_ResticStats{ResticStats: &syncrv1.ProbeResticStats{}}}, want: "restic_stats"},
 	}
 	for _, tt := range tests {
 		if got := ProbeOpOf(tt.spec); got != tt.want {
@@ -58,7 +61,7 @@ func TestProbeOps(t *testing.T) {
 	t.Parallel()
 	want := []string{
 		"list_local", "list_remote", "about", "restic_snapshots", "restic_ls", "restic_init", "restic_config", "sftp_host_keys",
-		"measure_local", "measure_remote", "restic_measure", "restic_find", "restic_diff",
+		"measure_local", "measure_remote", "restic_measure", "restic_find", "restic_diff", "restic_stats",
 	}
 	if got := ProbeOps(); !slices.Equal(got, want) {
 		t.Errorf("ProbeOps() = %q, want %q", got, want)
@@ -80,7 +83,7 @@ func TestProbeOps(t *testing.T) {
 // else.
 func TestHeavyProbeOps(t *testing.T) {
 	t.Parallel()
-	want := []string{"measure_local", "measure_remote", "restic_measure", "restic_find", "restic_diff"}
+	want := []string{"measure_local", "measure_remote", "restic_measure", "restic_find", "restic_diff", "restic_stats"}
 	got := HeavyProbeOps()
 	if !slices.Equal(got, want) {
 		t.Errorf("HeavyProbeOps() = %q, want %q", got, want)

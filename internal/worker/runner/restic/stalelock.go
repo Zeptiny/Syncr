@@ -1,0 +1,274 @@
+package restic
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
+
+	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
+	"github.com/Zeptiny/Syncr/internal/worker/runner"
+	"github.com/Zeptiny/Syncr/internal/worker/runner/scrub"
+)
+
+// Stale locks. A restic process that ends without removing its lock (it was
+// killed, or its machine went down) leaves the lock file in the repository,
+// and every restic command that needs a lock that conflicts with it fails
+// with exit code 11 until the lock is removed. The job runners give such a
+// command one more chance (execJob).
+//
+// Exit code 11 means that restic did not lock the repository and changed
+// nothing (restic 0.19.1): cmd/restic/main.go gives it only to an
+// alreadyLockedError (restic.IsAlreadyLocked), which only
+// Lock.checkForOtherLocks returns, from restic.NewLock, before NewLock
+// writes its own lock file or right after, when NewLock removes that file
+// again. NewLock is called only by repository.Lock, when a command opens the
+// repository (cmd/restic/lock.go): restic has read the repository's config
+// and key by then, and written nothing. So a run that exited with 11 can be
+// repeated as it was.
+
+// execJob runs x, the restic invocation of a job, like exec. When restic
+// could not lock the repository (exit code 11) for a command that locks
+// it (no --no-lock), the worker checks every lock of the repository
+// (unverifiable), runs a plain "restic unlock" (never --remove-all) on the
+// same repository with the same remotes and environment
+// (removeStaleLocks), and only if that removed at least one lock runs x
+// once more, with a warning that says so. Plain unlock removes only the
+// locks restic calls stale (restic.Lock.Stale): not refreshed for 30
+// minutes, or created on this host by a process that restic cannot reach.
+// That last check cannot tell a live process of another user from a dead
+// one, so the worker leaves the locks in place when another user of its
+// own host made one of them, or when it cannot tell.
+//
+// The job fails with REPOSITORY_LOCKED as before when the worker left the
+// locks in place or unlock removed nothing (the message then says why),
+// when unlock failed (the message says how) or when the second run exits
+// with 11 too. A job cancelled meanwhile ends with ctx's error. The session
+// and scrubber returned are those of the last restic run.
+func (e *engine) execJob(ctx context.Context, x execution) (runner.Result, *session, *scrub.Scrubber, error) {
+	start := time.Now()
+	res, s, sc, err := e.exec(ctx, x)
+	if !lockFailure(err) || slices.Contains(x.cmd.global, "--no-lock") || ctx.Err() != nil {
+		return res, s, sc, err
+	}
+	// note adds to the message of the failure what the worker found.
+	note := func(what string) {
+		if ee, ok := errors.AsType[*ExitError](err); ok {
+			ee.Message += "; " + what
+		}
+	}
+	repos := []*syncrv1.ResticRepository{x.cmd.repo}
+	why, cerr := e.unverifiable(ctx, x, repos)
+	switch {
+	case cerr != nil:
+		return res, s, sc, cerr
+	case why != "":
+		e.log.Info("left restic locks in place", "job_id", x.logID, "reason", why)
+		note(sc.Line(why, maxTailLineBytes) + ", so the worker left the locks in place")
+		return res, s, sc, err
+	}
+	removed, uerr := e.removeStaleLocks(ctx, x, repos)
+	switch {
+	case runner.Canceled(uerr):
+		return res, s, sc, uerr
+	case uerr != nil:
+		// A failed job reports no warnings: the reason goes into its
+		// message.
+		e.log.Warn("cannot remove stale restic locks", "job_id", x.logID, "error", uerr.Error())
+		note("removing stale locks failed: " + sc.Clip(uerr.Error(), maxTailLineBytes))
+		return res, s, sc, err
+	case removed == 0:
+		note("it is not stale, so the worker left it in place")
+		return res, s, sc, err
+	}
+	e.log.Info("removed stale restic locks; running restic again", "job_id", x.logID, "locks", removed)
+	res, s, sc, err = e.exec(ctx, x)
+	res.Stats.Elapsed = time.Since(start)
+	res.Warnings = append([]string{staleLocksWarning(removed)}, res.Warnings...)
+	return res, s, sc, err
+}
+
+// unverifiable says why the worker must not run a plain restic unlock on
+// repos (the repository of x), or "" when it may. Its error is ctx's, when
+// it ended meanwhile.
+//
+// restic calls a lock made on its own host stale when it cannot reach the
+// lock's process (restic 0.19.1, Lock.processExists): on Unix it sends the
+// process SIGHUP, which fails for a live process of another user unless
+// restic runs as root; on Windows it opens the process, which another
+// user's can refuse. Either way a live lock looks stale, and removing it
+// would let this job change the repository under a restic that still works
+// on it. restic's exit_error names only one of the locks it met (it reads
+// them in parallel, so which one is not fixed), and unlock removes every
+// lock it calls stale, so the worker reads every lock of each repository
+// ("restic --no-lock list locks", then "restic --no-lock cat lock" for
+// each) and refuses when one was made on its host by another user less
+// than staleLockAge before (a time in the future counts as recent). It
+// also refuses when it cannot tell: when a listing or a read fails, when a
+// lock cannot be parsed, when a repository has more than maxCheckedLocks
+// locks, or when it does not know its own host name. A lock of another
+// host, or one not refreshed for 30 minutes, is judged by its time alone,
+// which restic can tell (a running restic refreshes its lock every 5
+// minutes), and one this worker's user made by its process, which restic
+// can reach.
+func (e *engine) unverifiable(ctx context.Context, x execution, repos []*syncrv1.ResticRepository) (string, error) {
+	host, user := e.cfg.whoami()
+	if host == "" {
+		return "the worker cannot read its own host name to check the locks", nil
+	}
+	for _, repo := range repos {
+		s, err := e.aside(ctx, x, listLocks(repo))
+		switch {
+		case runner.Canceled(err):
+			return "", err
+		case err != nil:
+			return "listing the locks failed: " + err.Error(), nil
+		}
+		ids := lockIDs(s.raw)
+		if len(ids) > maxCheckedLocks || s.rawTruncated {
+			return fmt.Sprintf("the repository has more than %d locks, too many to check", maxCheckedLocks), nil
+		}
+		for _, id := range ids {
+			s, err := e.aside(ctx, x, command{
+				repo: repo, verb: "cat", global: []string{"--no-lock"}, args: []string{"lock", id}, noCache: true, collect: true, plain: true,
+			})
+			switch {
+			case runner.Canceled(err):
+				return "", err
+			case err != nil:
+				return fmt.Sprintf("reading lock %s failed: %s", id[:8], err), nil
+			}
+			l, err := parseLockFile(s.raw)
+			if err != nil {
+				return fmt.Sprintf("cannot read lock %s: %s", id[:8], err), nil
+			}
+			if l.Hostname == host && l.Username != user && time.Since(l.Time) <= staleLockAge {
+				return fmt.Sprintf("lock %s was made on this worker's machine by user %s less than 30 minutes ago, "+
+					"and the worker cannot check that user's restic process", id[:8], l.Username), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// maxCheckedLocks bounds the locks of a repository the worker reads before
+// it unlocks it on its own; it leaves a repository with more alone.
+const maxCheckedLocks = 10
+
+// lockFile is a lock as "restic cat lock" prints it (restic.Lock as
+// indented JSON, see testdata/cat_lock.out): when it was made or last
+// refreshed, by which process of which host and user.
+type lockFile struct {
+	Time      time.Time `json:"time"`
+	Exclusive bool      `json:"exclusive"`
+	Hostname  string    `json:"hostname"`
+	Username  string    `json:"username"`
+	PID       int       `json:"pid"`
+}
+
+// parseLockFile reads the collected output of "restic cat lock". A lock
+// without a time is an error: it would look older than any other.
+func parseLockFile(out []byte) (lockFile, error) {
+	var l lockFile
+	if err := json.Unmarshal(bytes.TrimSpace(out), &l); err != nil {
+		return lockFile{}, errors.New("restic printed no lock in the expected form")
+	}
+	if l.Time.IsZero() {
+		return lockFile{}, errors.New("the lock has no time")
+	}
+	return l, nil
+}
+
+// staleLockAge is how long restic 0.19.1 keeps a lock that is not refreshed
+// before it calls it stale (restic.StaleLockTimeout).
+const staleLockAge = 30 * time.Minute
+
+// lockFailure reports whether err is restic's exit code 11: it could not
+// lock the repository.
+func lockFailure(err error) bool {
+	ee, ok := errors.AsType[*ExitError](err)
+	return ok && ee.ExitCode == exitLocked
+}
+
+// removeStaleLocks runs "restic unlock" on each of repos (the repository
+// of x) as part of x's job (its remotes, secrets, scratch directory and
+// claim) and returns how many locks restic removed. Its error is scrubbed,
+// unless it is ctx's.
+func (e *engine) removeStaleLocks(ctx context.Context, x execution, repos []*syncrv1.ResticRepository) (int, error) {
+	removed := 0
+	for _, repo := range repos {
+		s, err := e.aside(ctx, x, command{repo: repo, verb: "unlock", noCache: true, collect: true, plain: true})
+		if err != nil {
+			return removed, err
+		}
+		removed += removedLocks(s.raw)
+	}
+	return removed, nil
+}
+
+// aside runs cmd, a command on one repository of x's job, with x's remotes,
+// secrets, scratch directory and claim, outside its progress. Its error is
+// scrubbed, unless it is ctx's.
+func (e *engine) aside(ctx context.Context, x execution, cmd command) (*session, error) {
+	x.kind, x.cmd = kindUnlock, cmd
+	x.emit, x.stdout, x.chunks, x.grace, x.workdir = nil, nil, false, 0, ""
+	_, s, sc, err := e.exec(ctx, x)
+	switch {
+	case runner.Canceled(err):
+		return s, err
+	case err != nil:
+		return s, sc.Error(err)
+	}
+	return s, nil
+}
+
+// listLocks is "restic --no-lock list locks" on repo, which prints the
+// IDs of its lock files (lockIDs).
+func listLocks(repo *syncrv1.ResticRepository) command {
+	return command{repo: repo, verb: "list", global: []string{"--no-lock"}, args: []string{"locks"}, noCache: true, collect: true}
+}
+
+// lockIDs returns the lock file IDs restic list locks printed, one per
+// line, see testdata/list_locks.out.
+func lockIDs(out []byte) []string {
+	var ids []string
+	for line := range bytes.SplitSeq(out, []byte("\n")) {
+		if id := bytes.TrimSpace(line); resticIDPattern.Match(id) {
+			ids = append(ids, string(id))
+		}
+	}
+	return ids
+}
+
+// unlockedLocks matches the line in which restic unlock (without --json)
+// says how many locks it removed, see testdata/unlock.out; it prints
+// nothing when it removed none.
+var unlockedLocks = regexp.MustCompile(`^successfully removed (\d+) locks$`)
+
+// removedLocks returns the number of locks restic unlock's output says it
+// removed.
+func removedLocks(out []byte) int {
+	n := 0
+	for line := range bytes.SplitSeq(out, []byte("\n")) {
+		if m := unlockedLocks.FindSubmatch(bytes.TrimSpace(line)); m != nil {
+			if v, err := strconv.Atoi(string(m[1])); err == nil {
+				n += v
+			}
+		}
+	}
+	return n
+}
+
+// staleLocksWarning is the warning of a job that ran restic again after
+// removing n stale locks.
+func staleLocksWarning(n int) string {
+	if n == 1 {
+		return "removed 1 stale lock left by an earlier restic run, then ran restic again"
+	}
+	return fmt.Sprintf("removed %d stale locks left by earlier restic runs, then ran restic again", n)
+}

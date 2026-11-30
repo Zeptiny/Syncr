@@ -141,6 +141,7 @@ func TestBuildWorkerRegistersEveryRunner(t *testing.T) {
 	want := []string{
 		"restic_backup", "restic_check", "restic_delete_data", "restic_forget", "restic_init",
 		"restic_prune", "restic_restore", "restic_snapshots", "rclone_transfer", "rclone_bisync",
+		"restic_unlock", "restic_repair_index", "restic_forget_snapshots", "restic_tag",
 	}
 	slices.Sort(want)
 	if got := w.registry.Kinds(); !slices.Equal(got, want) {
@@ -313,7 +314,7 @@ func TestBuildWorkerWithoutLocalRootsDeniesEverythingAndWarns(t *testing.T) {
 		!strings.Contains(logs, "SYNCR_LOCAL_ROOTS") {
 		t.Errorf("logs lack the local_roots warning:\n%s", logs)
 	}
-	if len(w.registry.Kinds()) != 10 {
+	if len(w.registry.Kinds()) != 14 {
 		t.Errorf("Kinds() = %v: runners must be registered even without local roots (remote-to-remote jobs)", w.registry.Kinds())
 	}
 }

@@ -21,9 +21,9 @@ import (
 )
 
 // scans answers the heavy probes as a worker does: a measurement of the
-// path it was asked for (complete unless partial), a search with one match
-// and a comparison with one change of each kind; usage requests get a
-// usage.
+// path it was asked for (complete unless partial), a search with one match,
+// a comparison with one change of each kind and a repository's statistics
+// (whole either way); usage requests get a usage.
 func scans(partial bool) func(domain.WorkerID, *syncrv1.RunProbe) (*syncrv1.ProbeResult, error) {
 	return func(_ domain.WorkerID, p *syncrv1.RunProbe) (*syncrv1.ProbeResult, error) {
 		res := &syncrv1.ProbeResult{ProbeId: p.GetProbeId(), Status: syncrv1.ProbeStatus_PROBE_STATUS_OK, Elapsed: durationpb.New(1500 * time.Millisecond)}
@@ -63,6 +63,11 @@ func scans(partial bool) func(domain.WorkerID, *syncrv1.RunProbe) (*syncrv1.Prob
 				d.Stats = &syncrv1.ResticDiffStats{ChangedFiles: 1, AddedFiles: 2, AddedDirs: 3, AddedBytes: 4, RemovedFiles: 5, RemovedDirs: 6, RemovedBytes: 7}
 			}
 			res.Output = &syncrv1.ProbeResult_Diff{Diff: d}
+		case spec.GetResticStats() != nil:
+			res.Output = &syncrv1.ProbeResult_ResticStats{ResticStats: &syncrv1.ResticStatsOutput{
+				TotalSizeBytes: 2774, TotalUncompressedBytes: 4190, CompressionRatio: 1.51, CompressionSpaceSaving: 33.8,
+				TotalBlobCount: 10, SnapshotsCount: 2,
+			}}
 		case spec.GetAbout() != nil:
 			res.Output = &syncrv1.ProbeResult_Usage{Usage: &syncrv1.ProbeUsage{Total: proto.Int64(1000), Used: proto.Int64(400)}}
 		}
@@ -436,6 +441,88 @@ func TestRunnerScans(t *testing.T) {
 	}
 	if e.transport.count() != before {
 		t.Error("a refused scan was sent")
+	}
+	e.noSecrets()
+}
+
+// TestRunnerStats: a repository's statistics are a heavy probe on the
+// repository's last worker (or the chosen one) with the scan timeout; the
+// figures come back, and an answer without them or with negative ones is
+// domain.ErrUnavailable.
+func TestRunnerStats(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.transport.answer = scans(false)
+	remote := e.remotes.s3("bucket")
+	old := e.workers.add("old", domain.WorkerOnline, beforeScans())
+	idle := e.workers.add("idle", domain.WorkerOnline, current())
+	last := e.workers.add("last", domain.WorkerOnline, current())
+	e.jobs.unfinished[last] = 3
+	ctx := context.Background()
+	target := restic.Target{RepositoryID: domain.NewResticRepoID(), RemoteID: remote, Path: "restic/photos", Password: repoPassword}
+	e.jobs.lastByRepo[target.RepositoryID] = last
+
+	st, err := e.runner.Stats(ctx, alice.UserID, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := restic.StatsResult{Stats: restic.StatsSnapshot{RawSizeBytes: 2774, UncompressedSizeBytes: 4190, BlobCount: 10}, WorkerID: last, WorkerName: "last"}
+	if st != want {
+		t.Errorf("stats = %+v, want %+v", st, want)
+	}
+	sent := e.transport.last(t)
+	op := sent.probe.GetSpec().GetResticStats()
+	if sent.worker != last || op.GetRepository().GetPassword() != repoPassword || op.GetRepository().GetLocation().GetPath() != "bucket/restic/photos" ||
+		sent.probe.GetTimeout().AsDuration() != 30*time.Second {
+		t.Errorf("sent %v to %v with timeout %v", op.GetRepository().GetLocation(), sent.worker, sent.probe.GetTimeout().AsDuration())
+	}
+
+	// Through a chosen worker.
+	target.WorkerID = idle
+	if st, err := e.runner.Stats(ctx, alice.UserID, target); err != nil || st.WorkerID != idle || e.transport.last(t).worker != idle {
+		t.Errorf("stats through idle = %+v, %v (sent to %v)", st, err, e.transport.last(t).worker)
+	}
+
+	// Failures: busy with another scan, out of time, no output, negative
+	// figures.
+	for name, tt := range map[string]struct {
+		answer func(domain.WorkerID, *syncrv1.RunProbe) (*syncrv1.ProbeResult, error)
+		msg    string
+	}{
+		"busy": {failed(syncrv1.JobErrorCode_JOB_ERROR_CODE_BUSY, link.ProbeBusyHeavy), "already measuring or searching"},
+		"too slow": {failed(syncrv1.JobErrorCode_JOB_ERROR_CODE_TIMEOUT, "restic stats did not finish in time, so the worker stopped it (it has no partial answer)"),
+			`restic stats did not finish within 30s on worker "idle"; the repository's cache on that worker may be cold: try again on the worker that runs the repository's backups`},
+		"empty": {okWithout, "answered without"},
+		"negative": {func(_ domain.WorkerID, p *syncrv1.RunProbe) (*syncrv1.ProbeResult, error) {
+			return &syncrv1.ProbeResult{ProbeId: p.GetProbeId(), Status: syncrv1.ProbeStatus_PROBE_STATUS_OK,
+				Output: &syncrv1.ProbeResult_ResticStats{ResticStats: &syncrv1.ResticStatsOutput{TotalSizeBytes: -1}}}, nil
+		}, "negative repository statistics"},
+	} {
+		e.transport.answer = tt.answer
+		if _, err := e.runner.Stats(ctx, alice.UserID, target); !errors.Is(err, domain.ErrUnavailable) || !strings.Contains(err.Error(), tt.msg) {
+			t.Errorf("%s: %v, want ErrUnavailable saying %q", name, err, tt.msg)
+		}
+	}
+	// The worker's own code stays readable behind the message.
+	e.transport.answer = failed(syncrv1.JobErrorCode_JOB_ERROR_CODE_TIMEOUT, "restic stats did not finish in time")
+	_, err = e.runner.Stats(ctx, alice.UserID, target)
+	if pe, ok := errors.AsType[*restic.ProbeError](err); !ok || pe.Code != "timeout" || pe.Message != "restic stats did not finish in time" {
+		t.Errorf("a timeout's probe error = %+v (%v)", pe, err)
+	}
+
+	// A worker from before the heavy probes, chosen explicitly, and another
+	// user's remote are refused before anything is sent.
+	before := e.transport.count()
+	target.WorkerID = old
+	if _, err := e.runner.Stats(ctx, alice.UserID, target); !errors.Is(err, domain.ErrFailedPrecondition) {
+		t.Errorf("an old worker: %v", err)
+	}
+	target.WorkerID = domain.WorkerID{}
+	if _, err := e.runner.Stats(ctx, bob.UserID, target); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("another user's remote: %v", err)
+	}
+	if e.transport.count() != before {
+		t.Error("a refused probe was sent")
 	}
 	e.noSecrets()
 }

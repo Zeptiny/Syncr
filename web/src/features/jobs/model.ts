@@ -218,9 +218,41 @@ export function resticSummary(
     }
     case "resticDeleteData":
       return { title: `Delete the data of ${name}`, detail: "" };
+    case "resticUnlock":
+      return {
+        title: `Unlock ${name}`,
+        detail: op.value.removeAll ? "removes all locks" : "removes stale locks",
+      };
+    case "resticRepairIndex":
+      return {
+        title: `Repair index of ${name}`,
+        detail: op.value.readAllPacks ? "reads all pack files" : "",
+      };
+    case "resticForgetSnapshots": {
+      const d = op.value;
+      return {
+        title: `Forget ${snapshotsText(d.snapshotIds)} from ${name}`,
+        detail: parts(d.prune && "prunes afterwards", d.dryRun && "dry run"),
+      };
+    }
+    case "resticTag": {
+      const d = op.value;
+      return {
+        title: `Tag ${snapshotsText(d.snapshotIds)} in ${name}`,
+        detail: parts(
+          d.addTags.length > 0 && `adds ${d.addTags.join(", ")}`,
+          d.removeTags.length > 0 && `removes ${d.removeTags.join(", ")}`,
+        ),
+      };
+    }
     default:
       return undefined;
   }
+}
+
+/** snapshotsText names the snapshots of a job: "snapshot 1a2b3c4d" or "3 snapshots". */
+function snapshotsText(ids: string[]): string {
+  return ids.length === 1 ? `snapshot ${ids[0].slice(0, 8)}` : `${ids.length} snapshots`;
 }
 
 /**
@@ -260,6 +292,28 @@ export function jobProgress(job: Job): {
     files: toNumber(job.stats?.files),
     totalFiles: toNumber(job.stats?.totalFiles),
   };
+}
+
+/**
+ * maintenanceKinds are the restic maintenance kinds (unlock, repair index,
+ * forgetting chosen snapshots, tags): they move no data, so their jobs
+ * report no transfer counters (hasCounters).
+ */
+const maintenanceKinds = new Set([
+  "restic_unlock",
+  "restic_repair_index",
+  "restic_forget_snapshots",
+  "restic_tag",
+]);
+
+/**
+ * hasCounters reports whether a job of kind has transfer counters to show
+ * (bytes, files, speed, checks and deletes, the throughput chart). The
+ * maintenance kinds have none: their page shows how long they ran, and
+ * their result card what they did.
+ */
+export function hasCounters(kind: string): boolean {
+  return !maintenanceKinds.has(kind);
 }
 
 /** jobRemoteIds lists the remotes of a job's locations: its sides, or the folder a backup reads. */
@@ -308,13 +362,21 @@ function secretHint(job: Job, backends: Map<string, Backend>): string | undefine
 
 /**
  * errorHint says what to do about a job that failed for a reason of its
- * own: a backup of a remote with an empty folder (SOURCE_EMPTY) or a way
- * of reading the remote its worker cannot use (TOOL_UNAVAILABLE); with the
- * backends, a job on a remote whose data needs the password it was made
- * with (secretHint). Undefined otherwise.
+ * own: a repository locked by a run that is not over, as far as the worker
+ * can tell (REPOSITORY_LOCKED), or whose index a prune found damaged
+ * (INDEX_REPAIR_NEEDED); a backup of a remote with an empty folder
+ * (SOURCE_EMPTY) or a way of reading the remote its worker cannot use
+ * (TOOL_UNAVAILABLE); with the backends, a job on a remote whose data
+ * needs the password it was made with (secretHint). Undefined otherwise.
  */
 export function errorHint(job: Job, backends?: Map<string, Backend>): string | undefined {
   const op = job.definition?.operation;
+  switch (job.error?.code) {
+    case JobErrorCode.REPOSITORY_LOCKED:
+      return "Another restic run holds a lock on the repository: restic outside Syncr, a run on another worker whose lock is not stale yet (refreshed in the last 30 minutes), or another user's restic on this job's worker, which the worker cannot check. Wait for it to end, then run the job again. If nothing uses the repository any more, remove its locks: one that is not stale needs “Remove all locks”.";
+    case JobErrorCode.INDEX_REPAIR_NEEDED:
+      return `The prune stopped before it deleted anything: a pack file's size differs from what the repository's index says.${op?.case === "resticPrune" ? "" : " The snapshots were already forgotten."} Repair the index, then prune again; a check afterwards tells whether data is missing.`;
+  }
   const src = op?.case === "resticBackup" ? op.value.remoteSource : undefined;
   switch (src && job.error?.code) {
     case JobErrorCode.SOURCE_EMPTY:

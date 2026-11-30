@@ -620,16 +620,31 @@ func repositoryToProto(r restic.Repo, remote remotes.Ref) *syncrv1.Repository {
 func repositoryStatsToProto(s restic.RepoStats) *syncrv1.RepositoryStats {
 	clamp := func(n int) int32 { return int32(min(max(n, 0), 1<<31-1)) }
 	return &syncrv1.RepositoryStats{
-		SnapshotCount:        clamp(s.SnapshotCount),
-		LatestSnapshotAt:     ts(s.LatestSnapshotAt),
-		LatestSnapshotBytes:  s.LatestSnapshotBytes,
-		SnapshotsRefreshedAt: ts(s.SnapshotsRefreshedAt),
-		SnapshotsStale:       s.SnapshotsStale(),
-		SnapshotsTruncated:   s.SnapshotsTruncated,
-		LastBackup:           repositoryJobRefToProto(s.LastBackup),
-		LastCheck:            repositoryJobRefToProto(s.LastCheck),
-		ScheduleCount:        clamp(s.ScheduleCount),
+		SnapshotCount:         clamp(s.SnapshotCount),
+		LatestSnapshotAt:      ts(s.LatestSnapshotAt),
+		LatestSnapshotBytes:   s.LatestSnapshotBytes,
+		SnapshotsRefreshedAt:  ts(s.SnapshotsRefreshedAt),
+		SnapshotsStale:        s.SnapshotsStale(),
+		SnapshotsTruncated:    s.SnapshotsTruncated,
+		LastBackup:            repositoryJobRefToProto(s.LastBackup),
+		LastCheck:             repositoryJobRefToProto(s.LastCheck),
+		ScheduleCount:         clamp(s.ScheduleCount),
+		RawSizeBytes:          copyInt64(s.RawSizeBytes),
+		UncompressedSizeBytes: copyInt64(s.UncompressedSizeBytes),
+		BlobCount:             copyInt64(s.BlobCount),
+		StatsRefreshedAt:      ts(s.StatsRefreshedAt),
+		StatsStale:            s.StatsStale(),
 	}
+}
+
+// copyInt64 returns a copy of *p, or nil: the message must not share the
+// repository's figures.
+func copyInt64(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // repositoryJobRefToProto converts a job reference; nil if there is none.

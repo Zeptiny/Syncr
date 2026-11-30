@@ -2558,6 +2558,10 @@ type JobDefinition struct {
 	//	*JobDefinition_ResticCheck
 	//	*JobDefinition_ResticRestore
 	//	*JobDefinition_ResticDeleteData
+	//	*JobDefinition_ResticUnlock
+	//	*JobDefinition_ResticRepairIndex
+	//	*JobDefinition_ResticForgetSnapshots
+	//	*JobDefinition_ResticTag
 	Operation     isJobDefinition_Operation `protobuf_oneof:"operation"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2686,6 +2690,42 @@ func (x *JobDefinition) GetResticDeleteData() *ResticDeleteDataDefinition {
 	return nil
 }
 
+func (x *JobDefinition) GetResticUnlock() *ResticUnlockDefinition {
+	if x != nil {
+		if x, ok := x.Operation.(*JobDefinition_ResticUnlock); ok {
+			return x.ResticUnlock
+		}
+	}
+	return nil
+}
+
+func (x *JobDefinition) GetResticRepairIndex() *ResticRepairIndexDefinition {
+	if x != nil {
+		if x, ok := x.Operation.(*JobDefinition_ResticRepairIndex); ok {
+			return x.ResticRepairIndex
+		}
+	}
+	return nil
+}
+
+func (x *JobDefinition) GetResticForgetSnapshots() *ResticForgetSnapshotsDefinition {
+	if x != nil {
+		if x, ok := x.Operation.(*JobDefinition_ResticForgetSnapshots); ok {
+			return x.ResticForgetSnapshots
+		}
+	}
+	return nil
+}
+
+func (x *JobDefinition) GetResticTag() *ResticTagDefinition {
+	if x != nil {
+		if x, ok := x.Operation.(*JobDefinition_ResticTag); ok {
+			return x.ResticTag
+		}
+	}
+	return nil
+}
+
 type isJobDefinition_Operation interface {
 	isJobDefinition_Operation()
 }
@@ -2731,6 +2771,23 @@ type JobDefinition_ResticDeleteData struct {
 	ResticDeleteData *ResticDeleteDataDefinition `protobuf:"bytes,27,opt,name=restic_delete_data,json=resticDeleteData,proto3,oneof"`
 }
 
+type JobDefinition_ResticUnlock struct {
+	// Restic day-2 maintenance (unschedulable).
+	ResticUnlock *ResticUnlockDefinition `protobuf:"bytes,28,opt,name=restic_unlock,json=resticUnlock,proto3,oneof"`
+}
+
+type JobDefinition_ResticRepairIndex struct {
+	ResticRepairIndex *ResticRepairIndexDefinition `protobuf:"bytes,29,opt,name=restic_repair_index,json=resticRepairIndex,proto3,oneof"`
+}
+
+type JobDefinition_ResticForgetSnapshots struct {
+	ResticForgetSnapshots *ResticForgetSnapshotsDefinition `protobuf:"bytes,30,opt,name=restic_forget_snapshots,json=resticForgetSnapshots,proto3,oneof"`
+}
+
+type JobDefinition_ResticTag struct {
+	ResticTag *ResticTagDefinition `protobuf:"bytes,31,opt,name=restic_tag,json=resticTag,proto3,oneof"`
+}
+
 func (*JobDefinition_RcloneTransfer) isJobDefinition_Operation() {}
 
 func (*JobDefinition_RcloneBisync) isJobDefinition_Operation() {}
@@ -2746,6 +2803,14 @@ func (*JobDefinition_ResticCheck) isJobDefinition_Operation() {}
 func (*JobDefinition_ResticRestore) isJobDefinition_Operation() {}
 
 func (*JobDefinition_ResticDeleteData) isJobDefinition_Operation() {}
+
+func (*JobDefinition_ResticUnlock) isJobDefinition_Operation() {}
+
+func (*JobDefinition_ResticRepairIndex) isJobDefinition_Operation() {}
+
+func (*JobDefinition_ResticForgetSnapshots) isJobDefinition_Operation() {}
+
+func (*JobDefinition_ResticTag) isJobDefinition_Operation() {}
 
 // RcloneTransferDefinition copies, syncs or moves files between two
 // locations (see RcloneTransfer).
@@ -3597,6 +3662,266 @@ func (x *ResticDeleteDataDefinition) GetResume() bool {
 	return false
 }
 
+// ResticUnlockDefinition removes stale (or all) lock files from a restic
+// repository (unschedulable; see ResticUnlock).
+type ResticUnlockDefinition struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One of the owner's repositories.
+	RepositoryId string `protobuf:"bytes,1,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	// --remove-all: remove every lock, even non-stale ones.
+	RemoveAll     bool `protobuf:"varint,2,opt,name=remove_all,json=removeAll,proto3" json:"remove_all,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticUnlockDefinition) Reset() {
+	*x = ResticUnlockDefinition{}
+	mi := &file_syncr_v1_api_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticUnlockDefinition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticUnlockDefinition) ProtoMessage() {}
+
+func (x *ResticUnlockDefinition) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_api_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticUnlockDefinition.ProtoReflect.Descriptor instead.
+func (*ResticUnlockDefinition) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ResticUnlockDefinition) GetRepositoryId() string {
+	if x != nil {
+		return x.RepositoryId
+	}
+	return ""
+}
+
+func (x *ResticUnlockDefinition) GetRemoveAll() bool {
+	if x != nil {
+		return x.RemoveAll
+	}
+	return false
+}
+
+// ResticRepairIndexDefinition rebuilds a repository's index from its pack
+// files (unschedulable; see ResticRepairIndex).
+type ResticRepairIndexDefinition struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One of the owner's repositories.
+	RepositoryId string `protobuf:"bytes,1,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	// --read-all-packs: read all pack files from scratch.
+	ReadAllPacks  bool `protobuf:"varint,2,opt,name=read_all_packs,json=readAllPacks,proto3" json:"read_all_packs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticRepairIndexDefinition) Reset() {
+	*x = ResticRepairIndexDefinition{}
+	mi := &file_syncr_v1_api_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticRepairIndexDefinition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticRepairIndexDefinition) ProtoMessage() {}
+
+func (x *ResticRepairIndexDefinition) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_api_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticRepairIndexDefinition.ProtoReflect.Descriptor instead.
+func (*ResticRepairIndexDefinition) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ResticRepairIndexDefinition) GetRepositoryId() string {
+	if x != nil {
+		return x.RepositoryId
+	}
+	return ""
+}
+
+func (x *ResticRepairIndexDefinition) GetReadAllPacks() bool {
+	if x != nil {
+		return x.ReadAllPacks
+	}
+	return false
+}
+
+// ResticForgetSnapshotsDefinition removes specific snapshots by full ID
+// (unschedulable; see ResticForgetSnapshots).
+type ResticForgetSnapshotsDefinition struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One of the owner's repositories.
+	RepositoryId string `protobuf:"bytes,1,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	// Full 64-hex snapshot IDs to remove (1 to 100).
+	SnapshotIds []string `protobuf:"bytes,2,rep,name=snapshot_ids,json=snapshotIds,proto3" json:"snapshot_ids,omitempty"`
+	// --prune: remove unreferenced data afterwards.
+	Prune bool `protobuf:"varint,3,opt,name=prune,proto3" json:"prune,omitempty"`
+	// --dry-run.
+	DryRun        bool `protobuf:"varint,4,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticForgetSnapshotsDefinition) Reset() {
+	*x = ResticForgetSnapshotsDefinition{}
+	mi := &file_syncr_v1_api_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticForgetSnapshotsDefinition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticForgetSnapshotsDefinition) ProtoMessage() {}
+
+func (x *ResticForgetSnapshotsDefinition) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_api_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticForgetSnapshotsDefinition.ProtoReflect.Descriptor instead.
+func (*ResticForgetSnapshotsDefinition) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ResticForgetSnapshotsDefinition) GetRepositoryId() string {
+	if x != nil {
+		return x.RepositoryId
+	}
+	return ""
+}
+
+func (x *ResticForgetSnapshotsDefinition) GetSnapshotIds() []string {
+	if x != nil {
+		return x.SnapshotIds
+	}
+	return nil
+}
+
+func (x *ResticForgetSnapshotsDefinition) GetPrune() bool {
+	if x != nil {
+		return x.Prune
+	}
+	return false
+}
+
+func (x *ResticForgetSnapshotsDefinition) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+// ResticTagDefinition adds and/or removes tags on specific snapshots
+// (unschedulable; see ResticTag).
+type ResticTagDefinition struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One of the owner's repositories.
+	RepositoryId string `protobuf:"bytes,1,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	// Full 64-hex snapshot IDs to modify (1 to 100).
+	SnapshotIds []string `protobuf:"bytes,2,rep,name=snapshot_ids,json=snapshotIds,proto3" json:"snapshot_ids,omitempty"`
+	// Tags to add (at most 32; never "syncr-remote:...").
+	AddTags []string `protobuf:"bytes,3,rep,name=add_tags,json=addTags,proto3" json:"add_tags,omitempty"`
+	// Tags to remove (at most 32; never "syncr-remote:...").
+	RemoveTags    []string `protobuf:"bytes,4,rep,name=remove_tags,json=removeTags,proto3" json:"remove_tags,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResticTagDefinition) Reset() {
+	*x = ResticTagDefinition{}
+	mi := &file_syncr_v1_api_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResticTagDefinition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResticTagDefinition) ProtoMessage() {}
+
+func (x *ResticTagDefinition) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_api_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResticTagDefinition.ProtoReflect.Descriptor instead.
+func (*ResticTagDefinition) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *ResticTagDefinition) GetRepositoryId() string {
+	if x != nil {
+		return x.RepositoryId
+	}
+	return ""
+}
+
+func (x *ResticTagDefinition) GetSnapshotIds() []string {
+	if x != nil {
+		return x.SnapshotIds
+	}
+	return nil
+}
+
+func (x *ResticTagDefinition) GetAddTags() []string {
+	if x != nil {
+		return x.AddTags
+	}
+	return nil
+}
+
+func (x *ResticTagDefinition) GetRemoveTags() []string {
+	if x != nil {
+		return x.RemoveTags
+	}
+	return nil
+}
+
 // JobLocation is a path on one of the owner's remotes, or on the worker's
 // local filesystem.
 type JobLocation struct {
@@ -3613,7 +3938,7 @@ type JobLocation struct {
 
 func (x *JobLocation) Reset() {
 	*x = JobLocation{}
-	mi := &file_syncr_v1_api_proto_msgTypes[43]
+	mi := &file_syncr_v1_api_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3625,7 +3950,7 @@ func (x *JobLocation) String() string {
 func (*JobLocation) ProtoMessage() {}
 
 func (x *JobLocation) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[43]
+	mi := &file_syncr_v1_api_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3638,7 +3963,7 @@ func (x *JobLocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobLocation.ProtoReflect.Descriptor instead.
 func (*JobLocation) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{43}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *JobLocation) GetRemoteId() string {
@@ -3668,7 +3993,7 @@ type RunJobRequest struct {
 
 func (x *RunJobRequest) Reset() {
 	*x = RunJobRequest{}
-	mi := &file_syncr_v1_api_proto_msgTypes[44]
+	mi := &file_syncr_v1_api_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3680,7 +4005,7 @@ func (x *RunJobRequest) String() string {
 func (*RunJobRequest) ProtoMessage() {}
 
 func (x *RunJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[44]
+	mi := &file_syncr_v1_api_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3693,7 +4018,7 @@ func (x *RunJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunJobRequest.ProtoReflect.Descriptor instead.
 func (*RunJobRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{44}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *RunJobRequest) GetWorkerId() string {
@@ -3720,7 +4045,7 @@ type RunJobResponse struct {
 
 func (x *RunJobResponse) Reset() {
 	*x = RunJobResponse{}
-	mi := &file_syncr_v1_api_proto_msgTypes[45]
+	mi := &file_syncr_v1_api_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3732,7 +4057,7 @@ func (x *RunJobResponse) String() string {
 func (*RunJobResponse) ProtoMessage() {}
 
 func (x *RunJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[45]
+	mi := &file_syncr_v1_api_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3745,7 +4070,7 @@ func (x *RunJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunJobResponse.ProtoReflect.Descriptor instead.
 func (*RunJobResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{45}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *RunJobResponse) GetJob() *Job {
@@ -3765,7 +4090,7 @@ type GetJobRequest struct {
 
 func (x *GetJobRequest) Reset() {
 	*x = GetJobRequest{}
-	mi := &file_syncr_v1_api_proto_msgTypes[46]
+	mi := &file_syncr_v1_api_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3777,7 +4102,7 @@ func (x *GetJobRequest) String() string {
 func (*GetJobRequest) ProtoMessage() {}
 
 func (x *GetJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[46]
+	mi := &file_syncr_v1_api_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3790,7 +4115,7 @@ func (x *GetJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetJobRequest.ProtoReflect.Descriptor instead.
 func (*GetJobRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{46}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GetJobRequest) GetJobId() string {
@@ -3810,7 +4135,7 @@ type GetJobResponse struct {
 
 func (x *GetJobResponse) Reset() {
 	*x = GetJobResponse{}
-	mi := &file_syncr_v1_api_proto_msgTypes[47]
+	mi := &file_syncr_v1_api_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3822,7 +4147,7 @@ func (x *GetJobResponse) String() string {
 func (*GetJobResponse) ProtoMessage() {}
 
 func (x *GetJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[47]
+	mi := &file_syncr_v1_api_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3835,7 +4160,7 @@ func (x *GetJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetJobResponse.ProtoReflect.Descriptor instead.
 func (*GetJobResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{47}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *GetJobResponse) GetJob() *Job {
@@ -3880,7 +4205,7 @@ type ListJobsRequest struct {
 
 func (x *ListJobsRequest) Reset() {
 	*x = ListJobsRequest{}
-	mi := &file_syncr_v1_api_proto_msgTypes[48]
+	mi := &file_syncr_v1_api_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3892,7 +4217,7 @@ func (x *ListJobsRequest) String() string {
 func (*ListJobsRequest) ProtoMessage() {}
 
 func (x *ListJobsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[48]
+	mi := &file_syncr_v1_api_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3905,7 +4230,7 @@ func (x *ListJobsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobsRequest.ProtoReflect.Descriptor instead.
 func (*ListJobsRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{48}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ListJobsRequest) GetWorkerId() string {
@@ -4004,7 +4329,7 @@ type ListJobsResponse struct {
 
 func (x *ListJobsResponse) Reset() {
 	*x = ListJobsResponse{}
-	mi := &file_syncr_v1_api_proto_msgTypes[49]
+	mi := &file_syncr_v1_api_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4016,7 +4341,7 @@ func (x *ListJobsResponse) String() string {
 func (*ListJobsResponse) ProtoMessage() {}
 
 func (x *ListJobsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[49]
+	mi := &file_syncr_v1_api_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4029,7 +4354,7 @@ func (x *ListJobsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobsResponse.ProtoReflect.Descriptor instead.
 func (*ListJobsResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{49}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ListJobsResponse) GetJobs() []*Job {
@@ -4056,7 +4381,7 @@ type CancelJobRequest struct {
 
 func (x *CancelJobRequest) Reset() {
 	*x = CancelJobRequest{}
-	mi := &file_syncr_v1_api_proto_msgTypes[50]
+	mi := &file_syncr_v1_api_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4068,7 +4393,7 @@ func (x *CancelJobRequest) String() string {
 func (*CancelJobRequest) ProtoMessage() {}
 
 func (x *CancelJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[50]
+	mi := &file_syncr_v1_api_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4081,7 +4406,7 @@ func (x *CancelJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelJobRequest.ProtoReflect.Descriptor instead.
 func (*CancelJobRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{50}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *CancelJobRequest) GetJobId() string {
@@ -4101,7 +4426,7 @@ type CancelJobResponse struct {
 
 func (x *CancelJobResponse) Reset() {
 	*x = CancelJobResponse{}
-	mi := &file_syncr_v1_api_proto_msgTypes[51]
+	mi := &file_syncr_v1_api_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4113,7 +4438,7 @@ func (x *CancelJobResponse) String() string {
 func (*CancelJobResponse) ProtoMessage() {}
 
 func (x *CancelJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[51]
+	mi := &file_syncr_v1_api_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4126,7 +4451,7 @@ func (x *CancelJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelJobResponse.ProtoReflect.Descriptor instead.
 func (*CancelJobResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{51}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *CancelJobResponse) GetJob() *Job {
@@ -4146,7 +4471,7 @@ type WatchJobRequest struct {
 
 func (x *WatchJobRequest) Reset() {
 	*x = WatchJobRequest{}
-	mi := &file_syncr_v1_api_proto_msgTypes[52]
+	mi := &file_syncr_v1_api_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4158,7 +4483,7 @@ func (x *WatchJobRequest) String() string {
 func (*WatchJobRequest) ProtoMessage() {}
 
 func (x *WatchJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[52]
+	mi := &file_syncr_v1_api_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4171,7 +4496,7 @@ func (x *WatchJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchJobRequest.ProtoReflect.Descriptor instead.
 func (*WatchJobRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{52}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *WatchJobRequest) GetJobId() string {
@@ -4195,7 +4520,7 @@ type WatchJobResponse struct {
 
 func (x *WatchJobResponse) Reset() {
 	*x = WatchJobResponse{}
-	mi := &file_syncr_v1_api_proto_msgTypes[53]
+	mi := &file_syncr_v1_api_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4207,7 +4532,7 @@ func (x *WatchJobResponse) String() string {
 func (*WatchJobResponse) ProtoMessage() {}
 
 func (x *WatchJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[53]
+	mi := &file_syncr_v1_api_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4220,7 +4545,7 @@ func (x *WatchJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchJobResponse.ProtoReflect.Descriptor instead.
 func (*WatchJobResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{53}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *WatchJobResponse) GetUpdate() isWatchJobResponse_Update {
@@ -4280,7 +4605,7 @@ type ListJobSamplesRequest struct {
 
 func (x *ListJobSamplesRequest) Reset() {
 	*x = ListJobSamplesRequest{}
-	mi := &file_syncr_v1_api_proto_msgTypes[54]
+	mi := &file_syncr_v1_api_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4292,7 +4617,7 @@ func (x *ListJobSamplesRequest) String() string {
 func (*ListJobSamplesRequest) ProtoMessage() {}
 
 func (x *ListJobSamplesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[54]
+	mi := &file_syncr_v1_api_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4305,7 +4630,7 @@ func (x *ListJobSamplesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobSamplesRequest.ProtoReflect.Descriptor instead.
 func (*ListJobSamplesRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{54}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ListJobSamplesRequest) GetJobId() string {
@@ -4335,7 +4660,7 @@ type ListJobSamplesResponse struct {
 
 func (x *ListJobSamplesResponse) Reset() {
 	*x = ListJobSamplesResponse{}
-	mi := &file_syncr_v1_api_proto_msgTypes[55]
+	mi := &file_syncr_v1_api_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4347,7 +4672,7 @@ func (x *ListJobSamplesResponse) String() string {
 func (*ListJobSamplesResponse) ProtoMessage() {}
 
 func (x *ListJobSamplesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[55]
+	mi := &file_syncr_v1_api_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4360,7 +4685,7 @@ func (x *ListJobSamplesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListJobSamplesResponse.ProtoReflect.Descriptor instead.
 func (*ListJobSamplesResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{55}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ListJobSamplesResponse) GetSamples() []*JobProgress {
@@ -4399,7 +4724,7 @@ type JobProgress struct {
 
 func (x *JobProgress) Reset() {
 	*x = JobProgress{}
-	mi := &file_syncr_v1_api_proto_msgTypes[56]
+	mi := &file_syncr_v1_api_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4411,7 +4736,7 @@ func (x *JobProgress) String() string {
 func (*JobProgress) ProtoMessage() {}
 
 func (x *JobProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_api_proto_msgTypes[56]
+	mi := &file_syncr_v1_api_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4424,7 +4749,7 @@ func (x *JobProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobProgress.ProtoReflect.Descriptor instead.
 func (*JobProgress) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_api_proto_rawDescGZIP(), []int{56}
+	return file_syncr_v1_api_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *JobProgress) GetTime() *timestamppb.Timestamp {
@@ -4617,7 +4942,7 @@ const file_syncr_v1_api_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12!\n" +
 	"\fbackend_type\x18\x03 \x01(\tR\vbackendType\x12\x18\n" +
 	"\adeleted\x18\x04 \x01(\bR\adeletedJ\x04\b\x05\x10\n" +
-	"\"\xf2\x05\n" +
+	"\"\xb3\b\n" +
 	"\rJobDefinition\x12:\n" +
 	"\vmax_runtime\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"maxRuntime\x12(\n" +
@@ -4630,9 +4955,14 @@ const file_syncr_v1_api_proto_rawDesc = "" +
 	"\frestic_prune\x18\x17 \x01(\v2\x1f.syncr.v1.ResticPruneDefinitionH\x00R\vresticPrune\x12D\n" +
 	"\frestic_check\x18\x18 \x01(\v2\x1f.syncr.v1.ResticCheckDefinitionH\x00R\vresticCheck\x12J\n" +
 	"\x0erestic_restore\x18\x19 \x01(\v2!.syncr.v1.ResticRestoreDefinitionH\x00R\rresticRestore\x12T\n" +
-	"\x12restic_delete_data\x18\x1b \x01(\v2$.syncr.v1.ResticDeleteDataDefinitionH\x00R\x10resticDeleteDataB\v\n" +
+	"\x12restic_delete_data\x18\x1b \x01(\v2$.syncr.v1.ResticDeleteDataDefinitionH\x00R\x10resticDeleteData\x12G\n" +
+	"\rrestic_unlock\x18\x1c \x01(\v2 .syncr.v1.ResticUnlockDefinitionH\x00R\fresticUnlock\x12W\n" +
+	"\x13restic_repair_index\x18\x1d \x01(\v2%.syncr.v1.ResticRepairIndexDefinitionH\x00R\x11resticRepairIndex\x12c\n" +
+	"\x17restic_forget_snapshots\x18\x1e \x01(\v2).syncr.v1.ResticForgetSnapshotsDefinitionH\x00R\x15resticForgetSnapshots\x12>\n" +
+	"\n" +
+	"restic_tag\x18\x1f \x01(\v2\x1d.syncr.v1.ResticTagDefinitionH\x00R\tresticTagB\v\n" +
 	"\toperationJ\x04\b\x03\x10\n" +
-	"J\x04\b\x14\x10\x15J\x04\b\x1a\x10\x1bJ\x04\b\x1c\x10\x1e\"\xf5\x01\n" +
+	"J\x04\b\x14\x10\x15J\x04\b\x1a\x10\x1b\"\xf5\x01\n" +
 	"\x18RcloneTransferDefinition\x120\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x1c.syncr.v1.RcloneTransferModeR\x04mode\x12-\n" +
 	"\x06source\x18\x02 \x01(\v2\x15.syncr.v1.JobLocationR\x06source\x127\n" +
@@ -4700,7 +5030,29 @@ const file_syncr_v1_api_proto_rawDesc = "" +
 	"\toverwrite\x18\b \x01(\x0e2 .syncr.v1.ResticRestoreOverwriteR\toverwriteJ\x04\b\t\x10\x14\"_\n" +
 	"\x1aResticDeleteDataDefinition\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12\x16\n" +
-	"\x06resume\x18\x02 \x01(\bR\x06resumeJ\x04\b\x03\x10\x14\"D\n" +
+	"\x06resume\x18\x02 \x01(\bR\x06resumeJ\x04\b\x03\x10\x14\"b\n" +
+	"\x16ResticUnlockDefinition\x12#\n" +
+	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12\x1d\n" +
+	"\n" +
+	"remove_all\x18\x02 \x01(\bR\tremoveAllJ\x04\b\x03\x10\n" +
+	"\"n\n" +
+	"\x1bResticRepairIndexDefinition\x12#\n" +
+	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12$\n" +
+	"\x0eread_all_packs\x18\x02 \x01(\bR\freadAllPacksJ\x04\b\x03\x10\n" +
+	"\"\x9e\x01\n" +
+	"\x1fResticForgetSnapshotsDefinition\x12#\n" +
+	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12!\n" +
+	"\fsnapshot_ids\x18\x02 \x03(\tR\vsnapshotIds\x12\x14\n" +
+	"\x05prune\x18\x03 \x01(\bR\x05prune\x12\x17\n" +
+	"\adry_run\x18\x04 \x01(\bR\x06dryRunJ\x04\b\x05\x10\n" +
+	"\"\x9f\x01\n" +
+	"\x13ResticTagDefinition\x12#\n" +
+	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12!\n" +
+	"\fsnapshot_ids\x18\x02 \x03(\tR\vsnapshotIds\x12\x19\n" +
+	"\badd_tags\x18\x03 \x03(\tR\aaddTags\x12\x1f\n" +
+	"\vremove_tags\x18\x04 \x03(\tR\n" +
+	"removeTagsJ\x04\b\x05\x10\n" +
+	"\"D\n" +
 	"\vJobLocation\x12\x1b\n" +
 	"\tremote_id\x18\x01 \x01(\tR\bremoteId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04pathJ\x04\b\x03\x10\n" +
@@ -4819,7 +5171,7 @@ func file_syncr_v1_api_proto_rawDescGZIP() []byte {
 }
 
 var file_syncr_v1_api_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_syncr_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
+var file_syncr_v1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 61)
 var file_syncr_v1_api_proto_goTypes = []any{
 	(WorkerStatus)(0),                         // 0: syncr.v1.WorkerStatus
 	(EnrollmentTokenState)(0),                 // 1: syncr.v1.EnrollmentTokenState
@@ -4869,59 +5221,63 @@ var file_syncr_v1_api_proto_goTypes = []any{
 	(*ResticCheckDefinition)(nil),             // 45: syncr.v1.ResticCheckDefinition
 	(*ResticRestoreDefinition)(nil),           // 46: syncr.v1.ResticRestoreDefinition
 	(*ResticDeleteDataDefinition)(nil),        // 47: syncr.v1.ResticDeleteDataDefinition
-	(*JobLocation)(nil),                       // 48: syncr.v1.JobLocation
-	(*RunJobRequest)(nil),                     // 49: syncr.v1.RunJobRequest
-	(*RunJobResponse)(nil),                    // 50: syncr.v1.RunJobResponse
-	(*GetJobRequest)(nil),                     // 51: syncr.v1.GetJobRequest
-	(*GetJobResponse)(nil),                    // 52: syncr.v1.GetJobResponse
-	(*ListJobsRequest)(nil),                   // 53: syncr.v1.ListJobsRequest
-	(*ListJobsResponse)(nil),                  // 54: syncr.v1.ListJobsResponse
-	(*CancelJobRequest)(nil),                  // 55: syncr.v1.CancelJobRequest
-	(*CancelJobResponse)(nil),                 // 56: syncr.v1.CancelJobResponse
-	(*WatchJobRequest)(nil),                   // 57: syncr.v1.WatchJobRequest
-	(*WatchJobResponse)(nil),                  // 58: syncr.v1.WatchJobResponse
-	(*ListJobSamplesRequest)(nil),             // 59: syncr.v1.ListJobSamplesRequest
-	(*ListJobSamplesResponse)(nil),            // 60: syncr.v1.ListJobSamplesResponse
-	(*JobProgress)(nil),                       // 61: syncr.v1.JobProgress
-	(*timestamppb.Timestamp)(nil),             // 62: google.protobuf.Timestamp
-	(WorkerMode)(0),                           // 63: syncr.v1.WorkerMode
-	(*ToolVersion)(nil),                       // 64: syncr.v1.ToolVersion
-	(*HookInfo)(nil),                          // 65: syncr.v1.HookInfo
-	(*RemoteSourceSupport)(nil),               // 66: syncr.v1.RemoteSourceSupport
-	(*durationpb.Duration)(nil),               // 67: google.protobuf.Duration
-	(*JobStats)(nil),                          // 68: syncr.v1.JobStats
-	(*JobError)(nil),                          // 69: syncr.v1.JobError
-	(*JobOutput)(nil),                         // 70: syncr.v1.JobOutput
-	(*HookRun)(nil),                           // 71: syncr.v1.HookRun
-	(*JobHooks)(nil),                          // 72: syncr.v1.JobHooks
-	(RcloneTransferMode)(0),                   // 73: syncr.v1.RcloneTransferMode
-	(*RcloneTransferOptions)(nil),             // 74: syncr.v1.RcloneTransferOptions
-	(*RcloneBisyncOptions)(nil),               // 75: syncr.v1.RcloneBisyncOptions
-	(ResticRemoteSourceMethod)(0),             // 76: syncr.v1.ResticRemoteSourceMethod
-	(*FilterRule)(nil),                        // 77: syncr.v1.FilterRule
-	(*ResticRetentionPolicy)(nil),             // 78: syncr.v1.ResticRetentionPolicy
-	(ResticRestoreOverwrite)(0),               // 79: syncr.v1.ResticRestoreOverwrite
+	(*ResticUnlockDefinition)(nil),            // 48: syncr.v1.ResticUnlockDefinition
+	(*ResticRepairIndexDefinition)(nil),       // 49: syncr.v1.ResticRepairIndexDefinition
+	(*ResticForgetSnapshotsDefinition)(nil),   // 50: syncr.v1.ResticForgetSnapshotsDefinition
+	(*ResticTagDefinition)(nil),               // 51: syncr.v1.ResticTagDefinition
+	(*JobLocation)(nil),                       // 52: syncr.v1.JobLocation
+	(*RunJobRequest)(nil),                     // 53: syncr.v1.RunJobRequest
+	(*RunJobResponse)(nil),                    // 54: syncr.v1.RunJobResponse
+	(*GetJobRequest)(nil),                     // 55: syncr.v1.GetJobRequest
+	(*GetJobResponse)(nil),                    // 56: syncr.v1.GetJobResponse
+	(*ListJobsRequest)(nil),                   // 57: syncr.v1.ListJobsRequest
+	(*ListJobsResponse)(nil),                  // 58: syncr.v1.ListJobsResponse
+	(*CancelJobRequest)(nil),                  // 59: syncr.v1.CancelJobRequest
+	(*CancelJobResponse)(nil),                 // 60: syncr.v1.CancelJobResponse
+	(*WatchJobRequest)(nil),                   // 61: syncr.v1.WatchJobRequest
+	(*WatchJobResponse)(nil),                  // 62: syncr.v1.WatchJobResponse
+	(*ListJobSamplesRequest)(nil),             // 63: syncr.v1.ListJobSamplesRequest
+	(*ListJobSamplesResponse)(nil),            // 64: syncr.v1.ListJobSamplesResponse
+	(*JobProgress)(nil),                       // 65: syncr.v1.JobProgress
+	(*timestamppb.Timestamp)(nil),             // 66: google.protobuf.Timestamp
+	(WorkerMode)(0),                           // 67: syncr.v1.WorkerMode
+	(*ToolVersion)(nil),                       // 68: syncr.v1.ToolVersion
+	(*HookInfo)(nil),                          // 69: syncr.v1.HookInfo
+	(*RemoteSourceSupport)(nil),               // 70: syncr.v1.RemoteSourceSupport
+	(*durationpb.Duration)(nil),               // 71: google.protobuf.Duration
+	(*JobStats)(nil),                          // 72: syncr.v1.JobStats
+	(*JobError)(nil),                          // 73: syncr.v1.JobError
+	(*JobOutput)(nil),                         // 74: syncr.v1.JobOutput
+	(*HookRun)(nil),                           // 75: syncr.v1.HookRun
+	(*JobHooks)(nil),                          // 76: syncr.v1.JobHooks
+	(RcloneTransferMode)(0),                   // 77: syncr.v1.RcloneTransferMode
+	(*RcloneTransferOptions)(nil),             // 78: syncr.v1.RcloneTransferOptions
+	(*RcloneBisyncOptions)(nil),               // 79: syncr.v1.RcloneBisyncOptions
+	(ResticRemoteSourceMethod)(0),             // 80: syncr.v1.ResticRemoteSourceMethod
+	(*FilterRule)(nil),                        // 81: syncr.v1.FilterRule
+	(*ResticRetentionPolicy)(nil),             // 82: syncr.v1.ResticRetentionPolicy
+	(ResticRestoreOverwrite)(0),               // 83: syncr.v1.ResticRestoreOverwrite
 }
 var file_syncr_v1_api_proto_depIdxs = []int32{
 	6,  // 0: syncr.v1.ValidationError.violations:type_name -> syncr.v1.FieldViolation
-	62, // 1: syncr.v1.GetInfoResponse.build_time:type_name -> google.protobuf.Timestamp
-	63, // 2: syncr.v1.Worker.mode:type_name -> syncr.v1.WorkerMode
+	66, // 1: syncr.v1.GetInfoResponse.build_time:type_name -> google.protobuf.Timestamp
+	67, // 2: syncr.v1.Worker.mode:type_name -> syncr.v1.WorkerMode
 	0,  // 3: syncr.v1.Worker.status:type_name -> syncr.v1.WorkerStatus
-	62, // 4: syncr.v1.Worker.last_seen:type_name -> google.protobuf.Timestamp
-	62, // 5: syncr.v1.Worker.created_at:type_name -> google.protobuf.Timestamp
+	66, // 4: syncr.v1.Worker.last_seen:type_name -> google.protobuf.Timestamp
+	66, // 5: syncr.v1.Worker.created_at:type_name -> google.protobuf.Timestamp
 	10, // 6: syncr.v1.Worker.info:type_name -> syncr.v1.WorkerInfo
-	64, // 7: syncr.v1.WorkerInfo.tools:type_name -> syncr.v1.ToolVersion
-	62, // 8: syncr.v1.WorkerInfo.reported_at:type_name -> google.protobuf.Timestamp
-	65, // 9: syncr.v1.WorkerInfo.hooks:type_name -> syncr.v1.HookInfo
-	66, // 10: syncr.v1.WorkerInfo.remote_sources:type_name -> syncr.v1.RemoteSourceSupport
-	67, // 11: syncr.v1.CreateEnrollmentTokenRequest.ttl:type_name -> google.protobuf.Duration
-	62, // 12: syncr.v1.CreateEnrollmentTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	68, // 7: syncr.v1.WorkerInfo.tools:type_name -> syncr.v1.ToolVersion
+	66, // 8: syncr.v1.WorkerInfo.reported_at:type_name -> google.protobuf.Timestamp
+	69, // 9: syncr.v1.WorkerInfo.hooks:type_name -> syncr.v1.HookInfo
+	70, // 10: syncr.v1.WorkerInfo.remote_sources:type_name -> syncr.v1.RemoteSourceSupport
+	71, // 11: syncr.v1.CreateEnrollmentTokenRequest.ttl:type_name -> google.protobuf.Duration
+	66, // 12: syncr.v1.CreateEnrollmentTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
 	18, // 13: syncr.v1.CreateEnrollmentTokenResponse.install_commands:type_name -> syncr.v1.InstallCommand
 	15, // 14: syncr.v1.GetEnrollmentTokenResponse.token:type_name -> syncr.v1.EnrollmentToken
 	1,  // 15: syncr.v1.EnrollmentToken.state:type_name -> syncr.v1.EnrollmentTokenState
-	62, // 16: syncr.v1.EnrollmentToken.created_at:type_name -> google.protobuf.Timestamp
-	62, // 17: syncr.v1.EnrollmentToken.expires_at:type_name -> google.protobuf.Timestamp
-	62, // 18: syncr.v1.EnrollmentToken.used_at:type_name -> google.protobuf.Timestamp
+	66, // 16: syncr.v1.EnrollmentToken.created_at:type_name -> google.protobuf.Timestamp
+	66, // 17: syncr.v1.EnrollmentToken.expires_at:type_name -> google.protobuf.Timestamp
+	66, // 18: syncr.v1.EnrollmentToken.used_at:type_name -> google.protobuf.Timestamp
 	18, // 19: syncr.v1.GetPassiveInstallCommandsResponse.commands:type_name -> syncr.v1.InstallCommand
 	2,  // 20: syncr.v1.InstallCommand.platform:type_name -> syncr.v1.InstallPlatform
 	3,  // 21: syncr.v1.InstallCommand.scope:type_name -> syncr.v1.InstallScope
@@ -4932,22 +5288,22 @@ var file_syncr_v1_api_proto_depIdxs = []int32{
 	18, // 26: syncr.v1.GetWorkerUpgradeCommandsResponse.commands:type_name -> syncr.v1.InstallCommand
 	9,  // 27: syncr.v1.SetWorkerLabelsResponse.worker:type_name -> syncr.v1.Worker
 	4,  // 28: syncr.v1.Job.status:type_name -> syncr.v1.JobStatus
-	62, // 29: syncr.v1.Job.created_at:type_name -> google.protobuf.Timestamp
-	62, // 30: syncr.v1.Job.dispatched_at:type_name -> google.protobuf.Timestamp
-	62, // 31: syncr.v1.Job.started_at:type_name -> google.protobuf.Timestamp
-	62, // 32: syncr.v1.Job.finished_at:type_name -> google.protobuf.Timestamp
-	68, // 33: syncr.v1.Job.stats:type_name -> syncr.v1.JobStats
-	69, // 34: syncr.v1.Job.error:type_name -> syncr.v1.JobError
-	70, // 35: syncr.v1.Job.output:type_name -> syncr.v1.JobOutput
+	66, // 29: syncr.v1.Job.created_at:type_name -> google.protobuf.Timestamp
+	66, // 30: syncr.v1.Job.dispatched_at:type_name -> google.protobuf.Timestamp
+	66, // 31: syncr.v1.Job.started_at:type_name -> google.protobuf.Timestamp
+	66, // 32: syncr.v1.Job.finished_at:type_name -> google.protobuf.Timestamp
+	72, // 33: syncr.v1.Job.stats:type_name -> syncr.v1.JobStats
+	73, // 34: syncr.v1.Job.error:type_name -> syncr.v1.JobError
+	74, // 35: syncr.v1.Job.output:type_name -> syncr.v1.JobOutput
 	38, // 36: syncr.v1.Job.definition:type_name -> syncr.v1.JobDefinition
 	37, // 37: syncr.v1.Job.remotes:type_name -> syncr.v1.JobRemoteRef
 	36, // 38: syncr.v1.Job.schedule:type_name -> syncr.v1.JobScheduleRef
 	34, // 39: syncr.v1.Job.repository:type_name -> syncr.v1.JobRepositoryRef
 	35, // 40: syncr.v1.Job.details:type_name -> syncr.v1.JobDetail
-	67, // 41: syncr.v1.Job.time_limit:type_name -> google.protobuf.Duration
-	71, // 42: syncr.v1.Job.hook_runs:type_name -> syncr.v1.HookRun
-	67, // 43: syncr.v1.JobDefinition.max_runtime:type_name -> google.protobuf.Duration
-	72, // 44: syncr.v1.JobDefinition.hooks:type_name -> syncr.v1.JobHooks
+	71, // 41: syncr.v1.Job.time_limit:type_name -> google.protobuf.Duration
+	75, // 42: syncr.v1.Job.hook_runs:type_name -> syncr.v1.HookRun
+	71, // 43: syncr.v1.JobDefinition.max_runtime:type_name -> google.protobuf.Duration
+	76, // 44: syncr.v1.JobDefinition.hooks:type_name -> syncr.v1.JobHooks
 	39, // 45: syncr.v1.JobDefinition.rclone_transfer:type_name -> syncr.v1.RcloneTransferDefinition
 	40, // 46: syncr.v1.JobDefinition.rclone_bisync:type_name -> syncr.v1.RcloneBisyncDefinition
 	41, // 47: syncr.v1.JobDefinition.restic_backup:type_name -> syncr.v1.ResticBackupDefinition
@@ -4956,70 +5312,74 @@ var file_syncr_v1_api_proto_depIdxs = []int32{
 	45, // 50: syncr.v1.JobDefinition.restic_check:type_name -> syncr.v1.ResticCheckDefinition
 	46, // 51: syncr.v1.JobDefinition.restic_restore:type_name -> syncr.v1.ResticRestoreDefinition
 	47, // 52: syncr.v1.JobDefinition.restic_delete_data:type_name -> syncr.v1.ResticDeleteDataDefinition
-	73, // 53: syncr.v1.RcloneTransferDefinition.mode:type_name -> syncr.v1.RcloneTransferMode
-	48, // 54: syncr.v1.RcloneTransferDefinition.source:type_name -> syncr.v1.JobLocation
-	48, // 55: syncr.v1.RcloneTransferDefinition.destination:type_name -> syncr.v1.JobLocation
-	74, // 56: syncr.v1.RcloneTransferDefinition.options:type_name -> syncr.v1.RcloneTransferOptions
-	48, // 57: syncr.v1.RcloneBisyncDefinition.path1:type_name -> syncr.v1.JobLocation
-	48, // 58: syncr.v1.RcloneBisyncDefinition.path2:type_name -> syncr.v1.JobLocation
-	75, // 59: syncr.v1.RcloneBisyncDefinition.options:type_name -> syncr.v1.RcloneBisyncOptions
-	42, // 60: syncr.v1.ResticBackupDefinition.remote_source:type_name -> syncr.v1.ResticRemoteSourceDefinition
-	76, // 61: syncr.v1.ResticRemoteSourceDefinition.method:type_name -> syncr.v1.ResticRemoteSourceMethod
-	77, // 62: syncr.v1.ResticRemoteSourceDefinition.filters:type_name -> syncr.v1.FilterRule
-	78, // 63: syncr.v1.ResticForgetDefinition.policy:type_name -> syncr.v1.ResticRetentionPolicy
-	79, // 64: syncr.v1.ResticRestoreDefinition.overwrite:type_name -> syncr.v1.ResticRestoreOverwrite
-	38, // 65: syncr.v1.RunJobRequest.definition:type_name -> syncr.v1.JobDefinition
-	33, // 66: syncr.v1.RunJobResponse.job:type_name -> syncr.v1.Job
-	33, // 67: syncr.v1.GetJobResponse.job:type_name -> syncr.v1.Job
-	4,  // 68: syncr.v1.ListJobsRequest.statuses:type_name -> syncr.v1.JobStatus
-	62, // 69: syncr.v1.ListJobsRequest.created_after:type_name -> google.protobuf.Timestamp
-	62, // 70: syncr.v1.ListJobsRequest.created_before:type_name -> google.protobuf.Timestamp
-	33, // 71: syncr.v1.ListJobsResponse.jobs:type_name -> syncr.v1.Job
-	33, // 72: syncr.v1.CancelJobResponse.job:type_name -> syncr.v1.Job
-	33, // 73: syncr.v1.WatchJobResponse.job:type_name -> syncr.v1.Job
-	61, // 74: syncr.v1.WatchJobResponse.progress:type_name -> syncr.v1.JobProgress
-	61, // 75: syncr.v1.ListJobSamplesResponse.samples:type_name -> syncr.v1.JobProgress
-	62, // 76: syncr.v1.JobProgress.time:type_name -> google.protobuf.Timestamp
-	68, // 77: syncr.v1.JobProgress.stats:type_name -> syncr.v1.JobStats
-	7,  // 78: syncr.v1.SystemService.GetInfo:input_type -> syncr.v1.GetInfoRequest
-	11, // 79: syncr.v1.WorkerAdminService.CreateEnrollmentToken:input_type -> syncr.v1.CreateEnrollmentTokenRequest
-	13, // 80: syncr.v1.WorkerAdminService.GetEnrollmentToken:input_type -> syncr.v1.GetEnrollmentTokenRequest
-	16, // 81: syncr.v1.WorkerAdminService.GetPassiveInstallCommands:input_type -> syncr.v1.GetPassiveInstallCommandsRequest
-	19, // 82: syncr.v1.WorkerAdminService.RegisterPassiveWorker:input_type -> syncr.v1.RegisterPassiveWorkerRequest
-	21, // 83: syncr.v1.WorkerAdminService.ListWorkers:input_type -> syncr.v1.ListWorkersRequest
-	23, // 84: syncr.v1.WorkerAdminService.GetWorker:input_type -> syncr.v1.GetWorkerRequest
-	25, // 85: syncr.v1.WorkerAdminService.RenameWorker:input_type -> syncr.v1.RenameWorkerRequest
-	27, // 86: syncr.v1.WorkerAdminService.RemoveWorker:input_type -> syncr.v1.RemoveWorkerRequest
-	31, // 87: syncr.v1.WorkerAdminService.SetWorkerLabels:input_type -> syncr.v1.SetWorkerLabelsRequest
-	29, // 88: syncr.v1.WorkerAdminService.GetWorkerUpgradeCommands:input_type -> syncr.v1.GetWorkerUpgradeCommandsRequest
-	49, // 89: syncr.v1.JobService.RunJob:input_type -> syncr.v1.RunJobRequest
-	51, // 90: syncr.v1.JobService.GetJob:input_type -> syncr.v1.GetJobRequest
-	53, // 91: syncr.v1.JobService.ListJobs:input_type -> syncr.v1.ListJobsRequest
-	55, // 92: syncr.v1.JobService.CancelJob:input_type -> syncr.v1.CancelJobRequest
-	57, // 93: syncr.v1.JobService.WatchJob:input_type -> syncr.v1.WatchJobRequest
-	59, // 94: syncr.v1.JobService.ListJobSamples:input_type -> syncr.v1.ListJobSamplesRequest
-	8,  // 95: syncr.v1.SystemService.GetInfo:output_type -> syncr.v1.GetInfoResponse
-	12, // 96: syncr.v1.WorkerAdminService.CreateEnrollmentToken:output_type -> syncr.v1.CreateEnrollmentTokenResponse
-	14, // 97: syncr.v1.WorkerAdminService.GetEnrollmentToken:output_type -> syncr.v1.GetEnrollmentTokenResponse
-	17, // 98: syncr.v1.WorkerAdminService.GetPassiveInstallCommands:output_type -> syncr.v1.GetPassiveInstallCommandsResponse
-	20, // 99: syncr.v1.WorkerAdminService.RegisterPassiveWorker:output_type -> syncr.v1.RegisterPassiveWorkerResponse
-	22, // 100: syncr.v1.WorkerAdminService.ListWorkers:output_type -> syncr.v1.ListWorkersResponse
-	24, // 101: syncr.v1.WorkerAdminService.GetWorker:output_type -> syncr.v1.GetWorkerResponse
-	26, // 102: syncr.v1.WorkerAdminService.RenameWorker:output_type -> syncr.v1.RenameWorkerResponse
-	28, // 103: syncr.v1.WorkerAdminService.RemoveWorker:output_type -> syncr.v1.RemoveWorkerResponse
-	32, // 104: syncr.v1.WorkerAdminService.SetWorkerLabels:output_type -> syncr.v1.SetWorkerLabelsResponse
-	30, // 105: syncr.v1.WorkerAdminService.GetWorkerUpgradeCommands:output_type -> syncr.v1.GetWorkerUpgradeCommandsResponse
-	50, // 106: syncr.v1.JobService.RunJob:output_type -> syncr.v1.RunJobResponse
-	52, // 107: syncr.v1.JobService.GetJob:output_type -> syncr.v1.GetJobResponse
-	54, // 108: syncr.v1.JobService.ListJobs:output_type -> syncr.v1.ListJobsResponse
-	56, // 109: syncr.v1.JobService.CancelJob:output_type -> syncr.v1.CancelJobResponse
-	58, // 110: syncr.v1.JobService.WatchJob:output_type -> syncr.v1.WatchJobResponse
-	60, // 111: syncr.v1.JobService.ListJobSamples:output_type -> syncr.v1.ListJobSamplesResponse
-	95, // [95:112] is the sub-list for method output_type
-	78, // [78:95] is the sub-list for method input_type
-	78, // [78:78] is the sub-list for extension type_name
-	78, // [78:78] is the sub-list for extension extendee
-	0,  // [0:78] is the sub-list for field type_name
+	48, // 53: syncr.v1.JobDefinition.restic_unlock:type_name -> syncr.v1.ResticUnlockDefinition
+	49, // 54: syncr.v1.JobDefinition.restic_repair_index:type_name -> syncr.v1.ResticRepairIndexDefinition
+	50, // 55: syncr.v1.JobDefinition.restic_forget_snapshots:type_name -> syncr.v1.ResticForgetSnapshotsDefinition
+	51, // 56: syncr.v1.JobDefinition.restic_tag:type_name -> syncr.v1.ResticTagDefinition
+	77, // 57: syncr.v1.RcloneTransferDefinition.mode:type_name -> syncr.v1.RcloneTransferMode
+	52, // 58: syncr.v1.RcloneTransferDefinition.source:type_name -> syncr.v1.JobLocation
+	52, // 59: syncr.v1.RcloneTransferDefinition.destination:type_name -> syncr.v1.JobLocation
+	78, // 60: syncr.v1.RcloneTransferDefinition.options:type_name -> syncr.v1.RcloneTransferOptions
+	52, // 61: syncr.v1.RcloneBisyncDefinition.path1:type_name -> syncr.v1.JobLocation
+	52, // 62: syncr.v1.RcloneBisyncDefinition.path2:type_name -> syncr.v1.JobLocation
+	79, // 63: syncr.v1.RcloneBisyncDefinition.options:type_name -> syncr.v1.RcloneBisyncOptions
+	42, // 64: syncr.v1.ResticBackupDefinition.remote_source:type_name -> syncr.v1.ResticRemoteSourceDefinition
+	80, // 65: syncr.v1.ResticRemoteSourceDefinition.method:type_name -> syncr.v1.ResticRemoteSourceMethod
+	81, // 66: syncr.v1.ResticRemoteSourceDefinition.filters:type_name -> syncr.v1.FilterRule
+	82, // 67: syncr.v1.ResticForgetDefinition.policy:type_name -> syncr.v1.ResticRetentionPolicy
+	83, // 68: syncr.v1.ResticRestoreDefinition.overwrite:type_name -> syncr.v1.ResticRestoreOverwrite
+	38, // 69: syncr.v1.RunJobRequest.definition:type_name -> syncr.v1.JobDefinition
+	33, // 70: syncr.v1.RunJobResponse.job:type_name -> syncr.v1.Job
+	33, // 71: syncr.v1.GetJobResponse.job:type_name -> syncr.v1.Job
+	4,  // 72: syncr.v1.ListJobsRequest.statuses:type_name -> syncr.v1.JobStatus
+	66, // 73: syncr.v1.ListJobsRequest.created_after:type_name -> google.protobuf.Timestamp
+	66, // 74: syncr.v1.ListJobsRequest.created_before:type_name -> google.protobuf.Timestamp
+	33, // 75: syncr.v1.ListJobsResponse.jobs:type_name -> syncr.v1.Job
+	33, // 76: syncr.v1.CancelJobResponse.job:type_name -> syncr.v1.Job
+	33, // 77: syncr.v1.WatchJobResponse.job:type_name -> syncr.v1.Job
+	65, // 78: syncr.v1.WatchJobResponse.progress:type_name -> syncr.v1.JobProgress
+	65, // 79: syncr.v1.ListJobSamplesResponse.samples:type_name -> syncr.v1.JobProgress
+	66, // 80: syncr.v1.JobProgress.time:type_name -> google.protobuf.Timestamp
+	72, // 81: syncr.v1.JobProgress.stats:type_name -> syncr.v1.JobStats
+	7,  // 82: syncr.v1.SystemService.GetInfo:input_type -> syncr.v1.GetInfoRequest
+	11, // 83: syncr.v1.WorkerAdminService.CreateEnrollmentToken:input_type -> syncr.v1.CreateEnrollmentTokenRequest
+	13, // 84: syncr.v1.WorkerAdminService.GetEnrollmentToken:input_type -> syncr.v1.GetEnrollmentTokenRequest
+	16, // 85: syncr.v1.WorkerAdminService.GetPassiveInstallCommands:input_type -> syncr.v1.GetPassiveInstallCommandsRequest
+	19, // 86: syncr.v1.WorkerAdminService.RegisterPassiveWorker:input_type -> syncr.v1.RegisterPassiveWorkerRequest
+	21, // 87: syncr.v1.WorkerAdminService.ListWorkers:input_type -> syncr.v1.ListWorkersRequest
+	23, // 88: syncr.v1.WorkerAdminService.GetWorker:input_type -> syncr.v1.GetWorkerRequest
+	25, // 89: syncr.v1.WorkerAdminService.RenameWorker:input_type -> syncr.v1.RenameWorkerRequest
+	27, // 90: syncr.v1.WorkerAdminService.RemoveWorker:input_type -> syncr.v1.RemoveWorkerRequest
+	31, // 91: syncr.v1.WorkerAdminService.SetWorkerLabels:input_type -> syncr.v1.SetWorkerLabelsRequest
+	29, // 92: syncr.v1.WorkerAdminService.GetWorkerUpgradeCommands:input_type -> syncr.v1.GetWorkerUpgradeCommandsRequest
+	53, // 93: syncr.v1.JobService.RunJob:input_type -> syncr.v1.RunJobRequest
+	55, // 94: syncr.v1.JobService.GetJob:input_type -> syncr.v1.GetJobRequest
+	57, // 95: syncr.v1.JobService.ListJobs:input_type -> syncr.v1.ListJobsRequest
+	59, // 96: syncr.v1.JobService.CancelJob:input_type -> syncr.v1.CancelJobRequest
+	61, // 97: syncr.v1.JobService.WatchJob:input_type -> syncr.v1.WatchJobRequest
+	63, // 98: syncr.v1.JobService.ListJobSamples:input_type -> syncr.v1.ListJobSamplesRequest
+	8,  // 99: syncr.v1.SystemService.GetInfo:output_type -> syncr.v1.GetInfoResponse
+	12, // 100: syncr.v1.WorkerAdminService.CreateEnrollmentToken:output_type -> syncr.v1.CreateEnrollmentTokenResponse
+	14, // 101: syncr.v1.WorkerAdminService.GetEnrollmentToken:output_type -> syncr.v1.GetEnrollmentTokenResponse
+	17, // 102: syncr.v1.WorkerAdminService.GetPassiveInstallCommands:output_type -> syncr.v1.GetPassiveInstallCommandsResponse
+	20, // 103: syncr.v1.WorkerAdminService.RegisterPassiveWorker:output_type -> syncr.v1.RegisterPassiveWorkerResponse
+	22, // 104: syncr.v1.WorkerAdminService.ListWorkers:output_type -> syncr.v1.ListWorkersResponse
+	24, // 105: syncr.v1.WorkerAdminService.GetWorker:output_type -> syncr.v1.GetWorkerResponse
+	26, // 106: syncr.v1.WorkerAdminService.RenameWorker:output_type -> syncr.v1.RenameWorkerResponse
+	28, // 107: syncr.v1.WorkerAdminService.RemoveWorker:output_type -> syncr.v1.RemoveWorkerResponse
+	32, // 108: syncr.v1.WorkerAdminService.SetWorkerLabels:output_type -> syncr.v1.SetWorkerLabelsResponse
+	30, // 109: syncr.v1.WorkerAdminService.GetWorkerUpgradeCommands:output_type -> syncr.v1.GetWorkerUpgradeCommandsResponse
+	54, // 110: syncr.v1.JobService.RunJob:output_type -> syncr.v1.RunJobResponse
+	56, // 111: syncr.v1.JobService.GetJob:output_type -> syncr.v1.GetJobResponse
+	58, // 112: syncr.v1.JobService.ListJobs:output_type -> syncr.v1.ListJobsResponse
+	60, // 113: syncr.v1.JobService.CancelJob:output_type -> syncr.v1.CancelJobResponse
+	62, // 114: syncr.v1.JobService.WatchJob:output_type -> syncr.v1.WatchJobResponse
+	64, // 115: syncr.v1.JobService.ListJobSamples:output_type -> syncr.v1.ListJobSamplesResponse
+	99, // [99:116] is the sub-list for method output_type
+	82, // [82:99] is the sub-list for method input_type
+	82, // [82:82] is the sub-list for extension type_name
+	82, // [82:82] is the sub-list for extension extendee
+	0,  // [0:82] is the sub-list for field type_name
 }
 
 func init() { file_syncr_v1_api_proto_init() }
@@ -5038,10 +5398,14 @@ func file_syncr_v1_api_proto_init() {
 		(*JobDefinition_ResticCheck)(nil),
 		(*JobDefinition_ResticRestore)(nil),
 		(*JobDefinition_ResticDeleteData)(nil),
+		(*JobDefinition_ResticUnlock)(nil),
+		(*JobDefinition_ResticRepairIndex)(nil),
+		(*JobDefinition_ResticForgetSnapshots)(nil),
+		(*JobDefinition_ResticTag)(nil),
 	}
 	file_syncr_v1_api_proto_msgTypes[36].OneofWrappers = []any{}
 	file_syncr_v1_api_proto_msgTypes[37].OneofWrappers = []any{}
-	file_syncr_v1_api_proto_msgTypes[53].OneofWrappers = []any{
+	file_syncr_v1_api_proto_msgTypes[57].OneofWrappers = []any{
 		(*WatchJobResponse_Job)(nil),
 		(*WatchJobResponse_Progress)(nil),
 	}
@@ -5051,7 +5415,7 @@ func file_syncr_v1_api_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_syncr_v1_api_proto_rawDesc), len(file_syncr_v1_api_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   57,
+			NumMessages:   61,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

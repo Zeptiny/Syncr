@@ -101,8 +101,10 @@ export function transferModeLabel(mode: RcloneTransferMode): string {
 }
 
 /**
- * jobKinds are the kinds the jobs list can filter by. Restores and data
- * deletions are listed here, though no form can start them.
+ * jobKinds are the kinds the jobs list can filter by. Restores, data
+ * deletions and the maintenance kinds (unlock, repair index, forgetting
+ * chosen snapshots, tags) are listed here, though no form can start them:
+ * the repository and snapshot pages do.
  */
 export const jobKinds: string[] = [
   "rclone_transfer",
@@ -113,6 +115,10 @@ export const jobKinds: string[] = [
   "restic_prune",
   "restic_restore",
   "restic_delete_data",
+  "restic_unlock",
+  "restic_repair_index",
+  "restic_forget_snapshots",
+  "restic_tag",
 ];
 
 /** isResticKind reports whether a job kind works on a restic repository. */
@@ -139,6 +145,14 @@ export function kindLabel(kind: string): string {
       return "Restore";
     case "restic_delete_data":
       return "Delete data";
+    case "restic_unlock":
+      return "Unlock";
+    case "restic_repair_index":
+      return "Repair index";
+    case "restic_forget_snapshots":
+      return "Forget snapshots";
+    case "restic_tag":
+      return "Tag snapshots";
     default:
       return kind.replaceAll("_", " ");
   }
@@ -176,6 +190,7 @@ const errorCodes: Partial<Record<JobErrorCode, string>> = {
   [JobErrorCode.SAFETY_ABORT]: "Safety check stopped the sync",
   [JobErrorCode.SIDE_UNAVAILABLE]: "A folder looked unavailable",
   [JobErrorCode.SOURCE_EMPTY]: "The remote folder is empty",
+  [JobErrorCode.INDEX_REPAIR_NEEDED]: "Index repair needed",
 };
 
 /** errorCodeLabel names a job error code. */

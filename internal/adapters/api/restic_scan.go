@@ -17,6 +17,9 @@ import (
 // cases scope them and check their input. Each waits for one heavy probe
 // (probeProcedure), and none accepts GET: they have no NO_SIDE_EFFECTS
 // option, so a cross-site link cannot start a scan.
+//
+// RefreshRepositoryStats reads a repository's storage statistics, a heavy
+// probe too (restic_stats), with the same rules.
 
 // MeasureSnapshotFolder measures a folder of a snapshot of one of the
 // caller's repositories.
@@ -73,6 +76,31 @@ func (h *resticHandler) CompareSnapshots(ctx context.Context, req *connect.Reque
 		return nil, h.fail(ctx, syncrv1connect.ResticServiceCompareSnapshotsProcedure, err)
 	}
 	return connect.NewResponse(compareResponse(c)), nil
+}
+
+// RefreshRepositoryStats measures the storage statistics of one of the
+// caller's repositories (restic stats --mode=raw-data) and returns the
+// repository with them.
+func (h *resticHandler) RefreshRepositoryStats(ctx context.Context, req *connect.Request[syncrv1.RefreshRepositoryStatsRequest]) (*connect.Response[syncrv1.RefreshRepositoryStatsResponse], error) {
+	const procedure = syncrv1connect.ResticServiceRefreshRepositoryStatsProcedure
+	id, err := parseRepositoryID("repository_id", req.Msg.GetRepositoryId())
+	if err != nil {
+		return nil, err
+	}
+	workerID, err := optionalWorkerID(req.Msg.GetWorkerId())
+	if err != nil {
+		return nil, err
+	}
+	actor, _ := ActorFrom(ctx)
+	res, err := h.restic.RefreshStats(ctx, actor, id, workerID)
+	if err != nil {
+		return nil, h.fail(ctx, procedure, err)
+	}
+	msg, err := h.protoRepository(ctx, res.Repo)
+	if err != nil {
+		return nil, h.fail(ctx, procedure, err)
+	}
+	return connect.NewResponse(&syncrv1.RefreshRepositoryStatsResponse{Repository: msg, Worker: probeWorkerRef(res.WorkerID, res.WorkerName)}), nil
 }
 
 // findQueryFromProto is the search a request asks for; the restic use

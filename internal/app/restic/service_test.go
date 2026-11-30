@@ -41,17 +41,21 @@ var t0 = time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 // calls.
 type fakeProber struct {
 	mu sync.Mutex
-	// verifyErr, snapshotsErr and listErr fail the next calls.
-	verifyErr, snapshotsErr, listErr error
-	config                           restic.VerifyResult
-	snapshots                        restic.SnapshotsResult
-	listing                          restic.Listing
-	// onSnapshots runs inside Snapshots (e.g. to advance the clock).
+	// verifyErr, snapshotsErr, statsErr and listErr fail the next calls.
+	verifyErr, snapshotsErr, statsErr, listErr error
+	config                                     restic.VerifyResult
+	snapshots                                  restic.SnapshotsResult
+	stats                                      restic.StatsResult
+	listing                                    restic.Listing
+	// onSnapshots runs inside Snapshots (e.g. to advance the clock);
+	// onStats runs inside Stats.
 	onSnapshots func()
+	onStats     func()
 
-	verifies  []verifyCall
-	snapCalls []restic.Target
-	listCalls []listCall
+	verifies   []verifyCall
+	snapCalls  []restic.Target
+	statsCalls []restic.Target
+	listCalls  []listCall
 
 	// scanErr fails the next scans (Measure, Find, Diff); measurement,
 	// found and comparison are their results; scans records them.
@@ -103,6 +107,19 @@ func (p *fakeProber) Snapshots(_ context.Context, _ domain.UserID, t restic.Targ
 		return restic.SnapshotsResult{}, p.snapshotsErr
 	}
 	return p.snapshots, nil
+}
+
+func (p *fakeProber) Stats(_ context.Context, _ domain.UserID, t restic.Target) (restic.StatsResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.statsCalls = append(p.statsCalls, t)
+	if p.onStats != nil {
+		p.onStats()
+	}
+	if p.statsErr != nil {
+		return restic.StatsResult{}, p.statsErr
+	}
+	return p.stats, nil
 }
 
 func (p *fakeProber) List(_ context.Context, _ domain.UserID, t restic.Target, snapshot, path string) (restic.Listing, error) {
@@ -1660,5 +1677,112 @@ func TestFinishDeletionsNothingFound(t *testing.T) {
 	}
 	if rr, err := e.svc.Resolve(ctx, e.alice.UserID, r.ID); err != nil || rr.Password != sentinel {
 		t.Errorf("Resolve after it: %v", err)
+	}
+}
+
+func TestRefreshStats(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+
+	r := e.create()
+	if !r.Stats.StatsStale() {
+		t.Error("new repo StatsStale = false, want true")
+	}
+	e.prober.stats = restic.StatsResult{
+		Stats: restic.StatsSnapshot{
+			RawSizeBytes:          1024 * 1024,
+			UncompressedSizeBytes: 4 * 1024 * 1024,
+			BlobCount:             42,
+		},
+		WorkerID:   e.worker,
+		WorkerName: "nas-01",
+	}
+	askedAt := t0.Add(5 * time.Minute)
+	e.clock.Set(askedAt)
+	e.prober.onStats = func() { e.clock.Advance(30 * time.Second) }
+
+	res, err := e.svc.RefreshStats(ctx, e.alice, r.ID, e.worker)
+	if err != nil {
+		t.Fatalf("RefreshStats = %v", err)
+	}
+	if res.WorkerID != e.worker || res.WorkerName != "nas-01" {
+		t.Errorf("RefreshStats worker = (%v, %q), want (%v, %q)", res.WorkerID, res.WorkerName, e.worker, "nas-01")
+	}
+	st := res.Repo.Stats
+	if st.RawSizeBytes == nil || *st.RawSizeBytes != 1024*1024 ||
+		st.UncompressedSizeBytes == nil || *st.UncompressedSizeBytes != 4*1024*1024 ||
+		st.BlobCount == nil || *st.BlobCount != 42 {
+		t.Errorf("Stats = (%v, %v, %v), want (1048576, 4194304, 42)", st.RawSizeBytes, st.UncompressedSizeBytes, st.BlobCount)
+	}
+	if !st.StatsRefreshedAt.Equal(askedAt) {
+		t.Errorf("StatsRefreshedAt = %v, want %v (when worker was asked)", st.StatsRefreshedAt, askedAt)
+	}
+	if st.StatsStale() {
+		t.Error("StatsStale after refresh = true, want false")
+	}
+
+	// Foreign / unknown repository returns ErrUnknownRepository.
+	if _, err := e.svc.RefreshStats(ctx, e.bob, r.ID, domain.WorkerID{}); !errors.Is(err, restic.ErrUnknownRepository) {
+		t.Errorf("RefreshStats(foreign) = %v, want ErrUnknownRepository", err)
+	}
+
+	// Path not allowed maps to worker_id validation error; plain errors scrub password.
+	e.prober.statsErr = &restic.ProbeError{Code: "path_not_allowed", Message: "denied"}
+	_, err = e.svc.RefreshStats(ctx, e.alice, r.ID, e.worker)
+	var verr *domain.ValidationError
+	if !errors.As(err, &verr) || len(verr.Fields) == 0 || verr.Fields[0].Field != "worker_id" {
+		t.Errorf("RefreshStats(path_not_allowed) = %v, want validation on worker_id", err)
+	}
+
+	e.prober.statsErr = errors.Join(domain.ErrUnavailable, errors.New("broken "+sentinel))
+	if _, err := e.svc.RefreshStats(ctx, e.alice, r.ID, domain.WorkerID{}); err == nil || strings.Contains(err.Error(), sentinel) || !errors.Is(err, domain.ErrUnavailable) {
+		t.Errorf("RefreshStats(scrub) = %v", err)
+	}
+	e.prober.statsErr = nil
+
+	// Deleting repository rejects RefreshStats with ErrRepositoryDeleting.
+	delRepo := e.deleting("del-stats")
+	if _, err := e.svc.RefreshStats(ctx, e.alice, delRepo.ID, domain.WorkerID{}); !errors.Is(err, restic.ErrRepositoryDeleting) {
+		t.Errorf("RefreshStats(deleting) = %v, want ErrRepositoryDeleting", err)
+	}
+}
+
+// TestRefreshStatsKeepsNewer: a measurement whose answer arrives after
+// that of one asked for later is dropped, and RefreshStats returns the
+// stored, newer one.
+func TestRefreshStatsKeepsNewer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+
+	r := e.create()
+	askedAt := t0.Add(5 * time.Minute)
+	e.clock.Set(askedAt)
+	e.prober.stats = restic.StatsResult{
+		Stats:    restic.StatsSnapshot{RawSizeBytes: 1024, UncompressedSizeBytes: 4096, BlobCount: 42},
+		WorkerID: e.worker, WorkerName: "nas-01",
+	}
+	newerAt := askedAt.Add(10 * time.Second)
+	newerMark := restic.ChangeMark{Jobs: 1, LastFinishedAt: askedAt}
+	e.prober.onStats = func() {
+		// A refresh asked for while this one runs ends first.
+		newer := restic.StatsSnapshot{RawSizeBytes: 2048, UncompressedSizeBytes: 8192, BlobCount: 84}
+		if err := e.store.SetRepoStats(ctx, r.ID, newer, newerAt, newerMark); err != nil {
+			t.Errorf("SetRepoStats(newer) = %v", err)
+		}
+	}
+
+	res, err := e.svc.RefreshStats(ctx, e.alice, r.ID, e.worker)
+	if err != nil {
+		t.Fatalf("RefreshStats = %v", err)
+	}
+	st := res.Repo.Stats
+	if st.RawSizeBytes == nil || *st.RawSizeBytes != 2048 || st.BlobCount == nil || *st.BlobCount != 84 ||
+		!st.StatsRefreshedAt.Equal(newerAt) || !st.StatsMark.Equal(newerMark) {
+		t.Errorf("Stats = %+v, want the newer measurement (2048 bytes, 84 blobs, at %v)", st, newerAt)
+	}
+	if res.WorkerID != e.worker {
+		t.Errorf("RefreshStats worker = %v, want %v", res.WorkerID, e.worker)
 	}
 }

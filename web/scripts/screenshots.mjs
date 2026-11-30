@@ -10,7 +10,8 @@
 //   SYNCR_UI_PASSWORD       sign-in password (default syncr-demo-admin)
 //   SYNCR_SCREENSHOT_SET    m6 (default), m5, m4, m3, hooks, bisync, browser,
 //                           remote-backup, crypt, remote-types, dashboard,
-//                           docs, schedules or readme: which shot list
+//                           docs, schedules, maintenance or readme: which
+//                           shot list
 //   SYNCR_SCREENSHOT_DIR    output directory (default ../docs/screenshots/<set>)
 //   SYNCR_SCREENSHOT_ONLY   comma-separated shot names to take (default all)
 //   SYNCR_SCREENSHOT_MOBILE 1 to also take 390px-wide shots
@@ -47,6 +48,7 @@ const set = [
   "dashboard",
   "docs",
   "schedules",
+  "maintenance",
   "readme",
 ].includes(process.env.SYNCR_SCREENSHOT_SET)
   ? process.env.SYNCR_SCREENSHOT_SET
@@ -1919,6 +1921,147 @@ async function schedulesSet(browser) {
   }
 }
 
+// The restic maintenance shots. They expect the dev seed
+// (internal/devseed/maintenance_data.go): NAS documents measured an hour
+// before the seed, its maintenance jobs on nas-01 (a prune that met a lock
+// of ada-laptop, the unlock, a prune that needed the index repaired, the
+// repair, a forget and a tag) and its snapshots after them (one forgotten,
+// one retagged keep).
+
+// nasDocs opens the NAS documents repository's page and returns its ID.
+async function nasDocs(page) {
+  const { repos } = await seedIds(page);
+  const repo = repos["NAS documents"];
+  await open(page, `/repositories/${repo}`, 700);
+  await page.getByRole("group", { name: "Data in snapshots" }).waitFor();
+  return repo;
+}
+
+// maintenanceMenu opens the repository's Maintenance menu and, with item,
+// the dialog of that item.
+async function maintenanceMenu(page, item) {
+  await page.getByRole("button", { name: "Maintenance" }).click();
+  await page.getByRole("menu").waitFor();
+  if (item) {
+    await page.getByRole("menuitem", { name: item }).click();
+    await page.getByRole("dialog").waitFor();
+  }
+  await settle(page, 300);
+}
+
+// cachedSnapshots is a repository's cached snapshot list, newest first.
+async function cachedSnapshots(page, repoId) {
+  const { snapshots = [] } = await api(page, "ResticService/ListSnapshots", {
+    repositoryId: repoId,
+  });
+  return snapshots.toSorted((a, b) => Date.parse(b.time) - Date.parse(a.time));
+}
+
+// selectSnapshots brings the snapshot list to the top of the page, ticks
+// the snapshots and opens the selection's action (Edit tags…, Forget…).
+async function selectSnapshots(page, snapshots, action) {
+  await scrollTo(page, page.getByRole("tab", { name: "Snapshots" }), 24);
+  for (const s of snapshots)
+    await page.getByRole("checkbox", { name: `Select snapshot ${s.id.slice(0, 8)}` }).click();
+  await page
+    .getByRole("region", { name: "Selected snapshots" })
+    .getByRole("button", { name: action })
+    .click();
+  await page.getByRole("dialog").waitFor();
+  await settle(page, 300);
+}
+
+// maintenanceJob opens the newest job of kind on NAS documents that match
+// accepts.
+async function maintenanceJob(page, kind, match = () => true) {
+  const { repos } = await seedIds(page);
+  const { jobs = [] } = await api(page, "JobService/ListJobs", {
+    repositoryId: repos["NAS documents"],
+    kinds: [kind],
+    pageSize: 100,
+  });
+  const job = jobs.find(match);
+  if (!job) throw new Error(`no ${kind} job on NAS documents`);
+  await open(page, `/jobs/${job.id}`, 700);
+}
+
+const maintenanceShots = [
+  ["01-repository-size", {}, async (p) => nasDocs(p)],
+  [
+    "02-maintenance-menu",
+    {},
+    async (p) => {
+      await nasDocs(p);
+      await maintenanceMenu(p);
+    },
+  ],
+  [
+    "03-unlock-dialog",
+    {},
+    async (p) => {
+      await nasDocs(p);
+      await maintenanceMenu(p, "Remove stale locks…");
+      await p.getByRole("checkbox", { name: /Remove all locks/ }).click();
+      await settle(p, 300);
+    },
+  ],
+  [
+    "04-forget-selection",
+    {},
+    async (p) => {
+      const snaps = await cachedSnapshots(p, await nasDocs(p));
+      await selectSnapshots(p, snaps.slice(2, 5), /^Forget 3 snapshots/);
+    },
+  ],
+  [
+    "05-tag-dialog",
+    {},
+    async (p) => {
+      // The retagged snapshot (keep) and the one after it: keep is added to
+      // the one that lacks it.
+      const snaps = await cachedSnapshots(p, await nasDocs(p));
+      const kept = snaps.findIndex((s) => s.tags?.includes("keep"));
+      await selectSnapshots(p, snaps.slice(kept - 1, kept + 1), "Edit tags…");
+      await p.locator("#tags-add").pressSequentially("keep", { delay: 30 });
+      await p.keyboard.press("Enter");
+      await settle(p, 300);
+    },
+  ],
+  [
+    "06-job-locked",
+    {},
+    async (p) =>
+      maintenanceJob(
+        p,
+        "restic_prune",
+        (j) => j.error?.code === "JOB_ERROR_CODE_REPOSITORY_LOCKED",
+      ),
+  ],
+  [
+    "07-job-tag-result",
+    {},
+    async (p) => {
+      await maintenanceJob(p, "restic_tag");
+      await p.getByRole("heading", { name: "Tag result" }).waitFor();
+    },
+  ],
+];
+
+// maintenanceSet signs in once and reuses the session for every shot.
+async function maintenanceSet(browser) {
+  const first = await newPage(browser);
+  await signIn(first);
+  const storageState = await first.context().storageState();
+  await first.context().close();
+  for (const [name, opts, go, full] of maintenanceShots) {
+    if (!wanted(name)) continue;
+    const p = await newPage(browser, { ...opts, storageState });
+    await go(p);
+    await shot(p, name, full ? { full: true } : undefined);
+    await p.context().close();
+  }
+}
+
 // The README shots: one page per feature from the same seeded controller,
 // each in light and dark so the README can follow the reader's theme.
 const readmeShots = [
@@ -1999,6 +2142,10 @@ async function main() {
     }
     if (set === "docs") {
       await docsSet(browser);
+      return;
+    }
+    if (set === "maintenance") {
+      await maintenanceSet(browser);
       return;
     }
     if (set === "remote-types") {

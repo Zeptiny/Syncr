@@ -23,6 +23,7 @@ import { ScheduleSchema, ScheduleService } from "@/gen/syncr/v1/schedules_pb";
 import { csrfHeader } from "@/lib/transport";
 import * as hooksMock from "@/mock/hooks";
 import * as m5 from "@/mock/m5";
+import * as maintenanceMock from "@/mock/maintenance";
 import * as m6 from "@/mock/m6";
 import { applyTransfer, applyWorkers as applyM7Workers, registerM7 } from "@/mock/m7";
 import * as remoteBackupMock from "@/mock/remote-backup";
@@ -68,6 +69,12 @@ export interface M5Options {
    * checks of a backup of a remote.
    */
   remoteBackup?: boolean;
+  /**
+   * maintenance adds the restic maintenance (mock/maintenance.ts): workers
+   * that run it and measure repositories, the repositories' measured
+   * sizes, and the maintenance history of NAS documents.
+   */
+  maintenance?: boolean;
 }
 
 /**
@@ -93,6 +100,12 @@ export function m5Api(now: number, user: "admin" | "alice" = "admin", opts: M5Op
     const h = remoteBackupMock.history(now, repo);
     jobs.push(...h.jobs);
     schedules.push(h.schedule);
+  }
+  if (opts.maintenance) {
+    maintenanceMock.applyWorkers(workers);
+    const docs = data.repositories.find((r) => r.repo.id === m5.ids.nasDocs)!;
+    jobs.push(...maintenanceMock.history(now, docs));
+    maintenanceMock.applyStats(data.repositories, now);
   }
   const remotes = fx.remotes(now);
   const me = fx.users(now).find((u) => u.username === user)!;
@@ -256,6 +269,16 @@ export function m5Api(now: number, user: "admin" | "alice" = "admin", opts: M5Op
         repositories: () => data.repositories,
         files: api.files,
         busy,
+      });
+      // Restic maintenance: measuring a repository.
+      maintenanceMock.registerMaintenance(router, {
+        me: () => me,
+        workers,
+        remotes: () => remotes,
+        repositories: () => data.repositories,
+        invalid,
+        sleep: () => Promise.resolve(),
+        probeDelay: 0,
       });
     },
     { transport: { interceptors: [csrfHeader, record] } },

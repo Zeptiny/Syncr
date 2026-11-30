@@ -189,6 +189,8 @@ resumption and authorization of its own; probes carry at most 4 MiB and
 jobs carry no data back. It is a separate design. The same goes for new
 folder, rename and delete, which write and therefore need job kinds of
 their own, and for forgetting single snapshots and editing tags.
+(Forgetting chosen snapshots and editing tags followed as job kinds of
+their own, [ADR 0025](0025-restic-maintenance.md).)
 
 ## Consequences
 

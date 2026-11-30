@@ -97,7 +97,8 @@ type Result struct {
 	ExitCode int
 
 	// Output is the kind-specific output (e.g. the snapshot ID of a restic
-	// backup). Nil for kinds without output and for failed runs.
+	// backup). Nil for kinds without output and for failed runs (but see
+	// Kept).
 	Output *syncrv1.JobOutput
 
 	// Warnings are non-fatal problems of a run that returned a nil error,
@@ -105,6 +106,14 @@ type Result struct {
 	// created its snapshot. They are reported as JobResult.warnings. Runners
 	// scrub them of secrets and bound them with LimitWarnings.
 	Warnings []string
+
+	// Kept, with an error, says that a step of the operation finished
+	// before a later one failed and that Output and Warnings report it: a
+	// restic forget whose prune stopped in its checks had removed its
+	// snapshots. The job is reported failed with them, as a job whose
+	// operation succeeded keeps its output when a hook fails afterwards.
+	// Runners set it only where the tool's output proves the step done.
+	Kept bool
 }
 
 // Bounds of Result.Warnings, matching the JobResult.warnings contract.

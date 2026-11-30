@@ -25,6 +25,10 @@ func TestKindOf(t *testing.T) {
 		{spec: &syncrv1.JobSpec{Operation: &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{}}}, want: "restic_restore"},
 		{spec: &syncrv1.JobSpec{Operation: &syncrv1.JobSpec_ResticSnapshots{ResticSnapshots: &syncrv1.ResticSnapshots{}}}, want: "restic_snapshots"},
 		{spec: &syncrv1.JobSpec{Operation: &syncrv1.JobSpec_ResticDeleteData{ResticDeleteData: &syncrv1.ResticDeleteData{}}}, want: "restic_delete_data"},
+		{spec: &syncrv1.JobSpec{Operation: &syncrv1.JobSpec_ResticUnlock{ResticUnlock: &syncrv1.ResticUnlock{}}}, want: "restic_unlock"},
+		{spec: &syncrv1.JobSpec{Operation: &syncrv1.JobSpec_ResticRepairIndex{ResticRepairIndex: &syncrv1.ResticRepairIndex{}}}, want: "restic_repair_index"},
+		{spec: &syncrv1.JobSpec{Operation: &syncrv1.JobSpec_ResticForgetSnapshots{ResticForgetSnapshots: &syncrv1.ResticForgetSnapshots{}}}, want: "restic_forget_snapshots"},
+		{spec: &syncrv1.JobSpec{Operation: &syncrv1.JobSpec_ResticTag{ResticTag: &syncrv1.ResticTag{}}}, want: "restic_tag"},
 	}
 	for _, tt := range tests {
 		if got := KindOf(tt.spec); got != tt.want {
@@ -39,6 +43,7 @@ func TestKinds(t *testing.T) {
 		"rclone_transfer", "rclone_bisync",
 		"restic_init", "restic_backup", "restic_forget", "restic_prune",
 		"restic_check", "restic_restore", "restic_snapshots", "restic_delete_data",
+		"restic_unlock", "restic_repair_index", "restic_forget_snapshots", "restic_tag",
 	}
 	if got := Kinds(); !slices.Equal(got, want) {
 		t.Errorf("Kinds() = %q, want %q", got, want)

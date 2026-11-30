@@ -105,6 +105,10 @@ const (
 	// (WORKER_OUTDATED otherwise), and picks only such workers for a probe
 	// on one.
 	FeatureRcloneGCS = "rclone.backend.gcs"
+	// FeatureResticDay2: the worker runs the restic day-2 maintenance kinds
+	// (restic_unlock, restic_repair_index, restic_forget_snapshots,
+	// restic_tag) and the restic_stats probe.
+	FeatureResticDay2 = "restic.day2"
 )
 
 // Features returns every link feature this build defines, in a fixed order.
@@ -114,6 +118,7 @@ func Features() []string {
 		FeatureProbe, FeatureResticV2, FeatureResticDelete, FeatureJobTimeLimit, FeatureJobHooks,
 		FeatureRcloneBisync, FeatureResticRestoreSubfolderPaths, FeatureResticRemoteSource, FeatureRcloneCrypt,
 		FeatureRcloneSMB, FeatureRcloneFTP, FeatureRcloneAzureBlob, FeatureRcloneGCS,
+		FeatureResticDay2,
 	}
 }
 

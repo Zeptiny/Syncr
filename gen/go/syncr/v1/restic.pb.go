@@ -410,8 +410,15 @@ type RepositoryStats struct {
 	LastCheck  *RepositoryJobRef `protobuf:"bytes,8,opt,name=last_check,json=lastCheck,proto3" json:"last_check,omitempty"`
 	// Schedules that use the repository.
 	ScheduleCount int32 `protobuf:"varint,9,opt,name=schedule_count,json=scheduleCount,proto3" json:"schedule_count,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Cached storage stats from restic stats --mode=raw-data; unset until
+	// measured at least once.
+	RawSizeBytes          *int64                 `protobuf:"varint,10,opt,name=raw_size_bytes,json=rawSizeBytes,proto3,oneof" json:"raw_size_bytes,omitempty"`
+	UncompressedSizeBytes *int64                 `protobuf:"varint,11,opt,name=uncompressed_size_bytes,json=uncompressedSizeBytes,proto3,oneof" json:"uncompressed_size_bytes,omitempty"`
+	BlobCount             *int64                 `protobuf:"varint,12,opt,name=blob_count,json=blobCount,proto3,oneof" json:"blob_count,omitempty"`
+	StatsRefreshedAt      *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=stats_refreshed_at,json=statsRefreshedAt,proto3" json:"stats_refreshed_at,omitempty"`
+	StatsStale            bool                   `protobuf:"varint,14,opt,name=stats_stale,json=statsStale,proto3" json:"stats_stale,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RepositoryStats) Reset() {
@@ -505,6 +512,41 @@ func (x *RepositoryStats) GetScheduleCount() int32 {
 		return x.ScheduleCount
 	}
 	return 0
+}
+
+func (x *RepositoryStats) GetRawSizeBytes() int64 {
+	if x != nil && x.RawSizeBytes != nil {
+		return *x.RawSizeBytes
+	}
+	return 0
+}
+
+func (x *RepositoryStats) GetUncompressedSizeBytes() int64 {
+	if x != nil && x.UncompressedSizeBytes != nil {
+		return *x.UncompressedSizeBytes
+	}
+	return 0
+}
+
+func (x *RepositoryStats) GetBlobCount() int64 {
+	if x != nil && x.BlobCount != nil {
+		return *x.BlobCount
+	}
+	return 0
+}
+
+func (x *RepositoryStats) GetStatsRefreshedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StatsRefreshedAt
+	}
+	return nil
+}
+
+func (x *RepositoryStats) GetStatsStale() bool {
+	if x != nil {
+		return x.StatsStale
+	}
+	return false
 }
 
 // RepositoryInput describes a repository to create.
@@ -1929,6 +1971,113 @@ func (x *CompareSnapshotsResponse) GetWorker() *ProbeWorkerRef {
 	return nil
 }
 
+// RefreshRepositoryStatsRequest names the repository to measure.
+type RefreshRepositoryStatsRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	RepositoryId string                 `protobuf:"bytes,1,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	// The worker to measure through; empty lets the controller choose.
+	WorkerId      string `protobuf:"bytes,2,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RefreshRepositoryStatsRequest) Reset() {
+	*x = RefreshRepositoryStatsRequest{}
+	mi := &file_syncr_v1_restic_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefreshRepositoryStatsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefreshRepositoryStatsRequest) ProtoMessage() {}
+
+func (x *RefreshRepositoryStatsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_restic_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefreshRepositoryStatsRequest.ProtoReflect.Descriptor instead.
+func (*RefreshRepositoryStatsRequest) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_restic_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *RefreshRepositoryStatsRequest) GetRepositoryId() string {
+	if x != nil {
+		return x.RepositoryId
+	}
+	return ""
+}
+
+func (x *RefreshRepositoryStatsRequest) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+// RefreshRepositoryStatsResponse returns the updated repository and worker.
+type RefreshRepositoryStatsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Repository    *Repository            `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"`
+	Worker        *ProbeWorkerRef        `protobuf:"bytes,2,opt,name=worker,proto3" json:"worker,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RefreshRepositoryStatsResponse) Reset() {
+	*x = RefreshRepositoryStatsResponse{}
+	mi := &file_syncr_v1_restic_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefreshRepositoryStatsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefreshRepositoryStatsResponse) ProtoMessage() {}
+
+func (x *RefreshRepositoryStatsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_restic_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefreshRepositoryStatsResponse.ProtoReflect.Descriptor instead.
+func (*RefreshRepositoryStatsResponse) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_restic_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *RefreshRepositoryStatsResponse) GetRepository() *Repository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
+func (x *RefreshRepositoryStatsResponse) GetWorker() *ProbeWorkerRef {
+	if x != nil {
+		return x.Worker
+	}
+	return nil
+}
+
 var File_syncr_v1_restic_proto protoreflect.FileDescriptor
 
 const file_syncr_v1_restic_proto_rawDesc = "" +
@@ -1963,7 +2112,7 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12;\n" +
 	"\vfinished_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"finishedAtJ\x04\b\x05\x10\n" +
-	"\"\x87\x04\n" +
+	"\"\xbc\x06\n" +
 	"\x0fRepositoryStats\x12%\n" +
 	"\x0esnapshot_count\x18\x01 \x01(\x05R\rsnapshotCount\x12H\n" +
 	"\x12latest_snapshot_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x10latestSnapshotAt\x122\n" +
@@ -1975,8 +2124,18 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"lastBackup\x129\n" +
 	"\n" +
 	"last_check\x18\b \x01(\v2\x1a.syncr.v1.RepositoryJobRefR\tlastCheck\x12%\n" +
-	"\x0eschedule_count\x18\t \x01(\x05R\rscheduleCountJ\x04\b\n" +
-	"\x10\x14\"\xeb\x01\n" +
+	"\x0eschedule_count\x18\t \x01(\x05R\rscheduleCount\x12)\n" +
+	"\x0eraw_size_bytes\x18\n" +
+	" \x01(\x03H\x00R\frawSizeBytes\x88\x01\x01\x12;\n" +
+	"\x17uncompressed_size_bytes\x18\v \x01(\x03H\x01R\x15uncompressedSizeBytes\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"blob_count\x18\f \x01(\x03H\x02R\tblobCount\x88\x01\x01\x12H\n" +
+	"\x12stats_refreshed_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\x10statsRefreshedAt\x12\x1f\n" +
+	"\vstats_stale\x18\x0e \x01(\bR\n" +
+	"statsStaleB\x11\n" +
+	"\x0f_raw_size_bytesB\x1a\n" +
+	"\x18_uncompressed_size_bytesB\r\n" +
+	"\v_blob_countJ\x04\b\x0f\x10\x14\"\xeb\x01\n" +
 	"\x0fRepositoryInput\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1b\n" +
@@ -2092,6 +2251,16 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x1a\n" +
 	"\bcomplete\x18\x04 \x01(\bR\bcomplete\x120\n" +
 	"\x06worker\x18\x05 \x01(\v2\x18.syncr.v1.ProbeWorkerRefR\x06workerJ\x04\b\x06\x10\n" +
+	"\"g\n" +
+	"\x1dRefreshRepositoryStatsRequest\x12#\n" +
+	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12\x1b\n" +
+	"\tworker_id\x18\x02 \x01(\tR\bworkerIdJ\x04\b\x03\x10\n" +
+	"\"\x8e\x01\n" +
+	"\x1eRefreshRepositoryStatsResponse\x124\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2\x14.syncr.v1.RepositoryR\n" +
+	"repository\x120\n" +
+	"\x06worker\x18\x02 \x01(\v2\x18.syncr.v1.ProbeWorkerRefR\x06workerJ\x04\b\x03\x10\n" +
 	"*\x83\x01\n" +
 	"\x14RepositoryCreateMode\x12&\n" +
 	"\"REPOSITORY_CREATE_MODE_UNSPECIFIED\x10\x00\x12\x1f\n" +
@@ -2100,7 +2269,7 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"\x19RepositoryDeletionOutcome\x12+\n" +
 	"'REPOSITORY_DELETION_OUTCOME_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"REPOSITORY_DELETION_OUTCOME_FAILED\x10\x01\x12)\n" +
-	"%REPOSITORY_DELETION_OUTCOME_CANCELLED\x10\x022\xb4\a\n" +
+	"%REPOSITORY_DELETION_OUTCOME_CANCELLED\x10\x022\xa3\b\n" +
 	"\rResticService\x12^\n" +
 	"\x10ListRepositories\x12!.syncr.v1.ListRepositoriesRequest\x1a\".syncr.v1.ListRepositoriesResponse\"\x03\x90\x02\x01\x12U\n" +
 	"\rGetRepository\x12\x1e.syncr.v1.GetRepositoryRequest\x1a\x1f.syncr.v1.GetRepositoryResponse\"\x03\x90\x02\x01\x12[\n" +
@@ -2111,7 +2280,8 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"\x0eBrowseSnapshot\x12\x1f.syncr.v1.BrowseSnapshotRequest\x1a .syncr.v1.BrowseSnapshotResponse\"\x03\x90\x02\x01\x12j\n" +
 	"\x15MeasureSnapshotFolder\x12&.syncr.v1.MeasureSnapshotFolderRequest\x1a'.syncr.v1.MeasureSnapshotFolderResponse\"\x00\x12[\n" +
 	"\x10FindInRepository\x12!.syncr.v1.FindInRepositoryRequest\x1a\".syncr.v1.FindInRepositoryResponse\"\x00\x12[\n" +
-	"\x10CompareSnapshots\x12!.syncr.v1.CompareSnapshotsRequest\x1a\".syncr.v1.CompareSnapshotsResponse\"\x00B\x8e\x01\n" +
+	"\x10CompareSnapshots\x12!.syncr.v1.CompareSnapshotsRequest\x1a\".syncr.v1.CompareSnapshotsResponse\"\x00\x12m\n" +
+	"\x16RefreshRepositoryStats\x12'.syncr.v1.RefreshRepositoryStatsRequest\x1a(.syncr.v1.RefreshRepositoryStatsResponse\"\x00B\x8e\x01\n" +
 	"\fcom.syncr.v1B\vResticProtoP\x01Z0github.com/Zeptiny/Syncr/gen/go/syncr/v1;syncrv1\xa2\x02\x03SXX\xaa\x02\bSyncr.V1\xca\x02\bSyncr\\V1\xe2\x02\x14Syncr\\V1\\GPBMetadata\xea\x02\tSyncr::V1b\x06proto3"
 
 var (
@@ -2127,106 +2297,113 @@ func file_syncr_v1_restic_proto_rawDescGZIP() []byte {
 }
 
 var file_syncr_v1_restic_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_syncr_v1_restic_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_syncr_v1_restic_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_syncr_v1_restic_proto_goTypes = []any{
-	(RepositoryCreateMode)(0),             // 0: syncr.v1.RepositoryCreateMode
-	(RepositoryDeletionOutcome)(0),        // 1: syncr.v1.RepositoryDeletionOutcome
-	(*Repository)(nil),                    // 2: syncr.v1.Repository
-	(*RepositoryJobRef)(nil),              // 3: syncr.v1.RepositoryJobRef
-	(*RepositoryStats)(nil),               // 4: syncr.v1.RepositoryStats
-	(*RepositoryInput)(nil),               // 5: syncr.v1.RepositoryInput
-	(*ListRepositoriesRequest)(nil),       // 6: syncr.v1.ListRepositoriesRequest
-	(*ListRepositoriesResponse)(nil),      // 7: syncr.v1.ListRepositoriesResponse
-	(*GetRepositoryRequest)(nil),          // 8: syncr.v1.GetRepositoryRequest
-	(*GetRepositoryResponse)(nil),         // 9: syncr.v1.GetRepositoryResponse
-	(*CreateRepositoryRequest)(nil),       // 10: syncr.v1.CreateRepositoryRequest
-	(*CreateRepositoryResponse)(nil),      // 11: syncr.v1.CreateRepositoryResponse
-	(*UpdateRepositoryRequest)(nil),       // 12: syncr.v1.UpdateRepositoryRequest
-	(*UpdateRepositoryResponse)(nil),      // 13: syncr.v1.UpdateRepositoryResponse
-	(*DeleteRepositoryRequest)(nil),       // 14: syncr.v1.DeleteRepositoryRequest
-	(*DeleteRepositoryResponse)(nil),      // 15: syncr.v1.DeleteRepositoryResponse
-	(*ListSnapshotsRequest)(nil),          // 16: syncr.v1.ListSnapshotsRequest
-	(*ListSnapshotsResponse)(nil),         // 17: syncr.v1.ListSnapshotsResponse
-	(*BrowseSnapshotRequest)(nil),         // 18: syncr.v1.BrowseSnapshotRequest
-	(*BrowseSnapshotResponse)(nil),        // 19: syncr.v1.BrowseSnapshotResponse
-	(*MeasureSnapshotFolderRequest)(nil),  // 20: syncr.v1.MeasureSnapshotFolderRequest
-	(*MeasureSnapshotFolderResponse)(nil), // 21: syncr.v1.MeasureSnapshotFolderResponse
-	(*FindInRepositoryRequest)(nil),       // 22: syncr.v1.FindInRepositoryRequest
-	(*FindInRepositoryResponse)(nil),      // 23: syncr.v1.FindInRepositoryResponse
-	(*CompareSnapshotsRequest)(nil),       // 24: syncr.v1.CompareSnapshotsRequest
-	(*CompareSnapshotsResponse)(nil),      // 25: syncr.v1.CompareSnapshotsResponse
-	(*JobRemoteRef)(nil),                  // 26: syncr.v1.JobRemoteRef
-	(*timestamppb.Timestamp)(nil),         // 27: google.protobuf.Timestamp
-	(JobStatus)(0),                        // 28: syncr.v1.JobStatus
-	(*ProbeWorkerRef)(nil),                // 29: syncr.v1.ProbeWorkerRef
-	(*ResticSnapshot)(nil),                // 30: syncr.v1.ResticSnapshot
-	(*ProbeEntry)(nil),                    // 31: syncr.v1.ProbeEntry
-	(*ProbeMeasurement)(nil),              // 32: syncr.v1.ProbeMeasurement
-	(*durationpb.Duration)(nil),           // 33: google.protobuf.Duration
-	(*ResticFindMatch)(nil),               // 34: syncr.v1.ResticFindMatch
-	(*ResticDiffChange)(nil),              // 35: syncr.v1.ResticDiffChange
-	(*ResticDiffStats)(nil),               // 36: syncr.v1.ResticDiffStats
+	(RepositoryCreateMode)(0),              // 0: syncr.v1.RepositoryCreateMode
+	(RepositoryDeletionOutcome)(0),         // 1: syncr.v1.RepositoryDeletionOutcome
+	(*Repository)(nil),                     // 2: syncr.v1.Repository
+	(*RepositoryJobRef)(nil),               // 3: syncr.v1.RepositoryJobRef
+	(*RepositoryStats)(nil),                // 4: syncr.v1.RepositoryStats
+	(*RepositoryInput)(nil),                // 5: syncr.v1.RepositoryInput
+	(*ListRepositoriesRequest)(nil),        // 6: syncr.v1.ListRepositoriesRequest
+	(*ListRepositoriesResponse)(nil),       // 7: syncr.v1.ListRepositoriesResponse
+	(*GetRepositoryRequest)(nil),           // 8: syncr.v1.GetRepositoryRequest
+	(*GetRepositoryResponse)(nil),          // 9: syncr.v1.GetRepositoryResponse
+	(*CreateRepositoryRequest)(nil),        // 10: syncr.v1.CreateRepositoryRequest
+	(*CreateRepositoryResponse)(nil),       // 11: syncr.v1.CreateRepositoryResponse
+	(*UpdateRepositoryRequest)(nil),        // 12: syncr.v1.UpdateRepositoryRequest
+	(*UpdateRepositoryResponse)(nil),       // 13: syncr.v1.UpdateRepositoryResponse
+	(*DeleteRepositoryRequest)(nil),        // 14: syncr.v1.DeleteRepositoryRequest
+	(*DeleteRepositoryResponse)(nil),       // 15: syncr.v1.DeleteRepositoryResponse
+	(*ListSnapshotsRequest)(nil),           // 16: syncr.v1.ListSnapshotsRequest
+	(*ListSnapshotsResponse)(nil),          // 17: syncr.v1.ListSnapshotsResponse
+	(*BrowseSnapshotRequest)(nil),          // 18: syncr.v1.BrowseSnapshotRequest
+	(*BrowseSnapshotResponse)(nil),         // 19: syncr.v1.BrowseSnapshotResponse
+	(*MeasureSnapshotFolderRequest)(nil),   // 20: syncr.v1.MeasureSnapshotFolderRequest
+	(*MeasureSnapshotFolderResponse)(nil),  // 21: syncr.v1.MeasureSnapshotFolderResponse
+	(*FindInRepositoryRequest)(nil),        // 22: syncr.v1.FindInRepositoryRequest
+	(*FindInRepositoryResponse)(nil),       // 23: syncr.v1.FindInRepositoryResponse
+	(*CompareSnapshotsRequest)(nil),        // 24: syncr.v1.CompareSnapshotsRequest
+	(*CompareSnapshotsResponse)(nil),       // 25: syncr.v1.CompareSnapshotsResponse
+	(*RefreshRepositoryStatsRequest)(nil),  // 26: syncr.v1.RefreshRepositoryStatsRequest
+	(*RefreshRepositoryStatsResponse)(nil), // 27: syncr.v1.RefreshRepositoryStatsResponse
+	(*JobRemoteRef)(nil),                   // 28: syncr.v1.JobRemoteRef
+	(*timestamppb.Timestamp)(nil),          // 29: google.protobuf.Timestamp
+	(JobStatus)(0),                         // 30: syncr.v1.JobStatus
+	(*ProbeWorkerRef)(nil),                 // 31: syncr.v1.ProbeWorkerRef
+	(*ResticSnapshot)(nil),                 // 32: syncr.v1.ResticSnapshot
+	(*ProbeEntry)(nil),                     // 33: syncr.v1.ProbeEntry
+	(*ProbeMeasurement)(nil),               // 34: syncr.v1.ProbeMeasurement
+	(*durationpb.Duration)(nil),            // 35: google.protobuf.Duration
+	(*ResticFindMatch)(nil),                // 36: syncr.v1.ResticFindMatch
+	(*ResticDiffChange)(nil),               // 37: syncr.v1.ResticDiffChange
+	(*ResticDiffStats)(nil),                // 38: syncr.v1.ResticDiffStats
 }
 var file_syncr_v1_restic_proto_depIdxs = []int32{
-	26, // 0: syncr.v1.Repository.remote:type_name -> syncr.v1.JobRemoteRef
+	28, // 0: syncr.v1.Repository.remote:type_name -> syncr.v1.JobRemoteRef
 	4,  // 1: syncr.v1.Repository.stats:type_name -> syncr.v1.RepositoryStats
-	27, // 2: syncr.v1.Repository.created_at:type_name -> google.protobuf.Timestamp
-	27, // 3: syncr.v1.Repository.updated_at:type_name -> google.protobuf.Timestamp
-	27, // 4: syncr.v1.Repository.deletion_requested_at:type_name -> google.protobuf.Timestamp
+	29, // 2: syncr.v1.Repository.created_at:type_name -> google.protobuf.Timestamp
+	29, // 3: syncr.v1.Repository.updated_at:type_name -> google.protobuf.Timestamp
+	29, // 4: syncr.v1.Repository.deletion_requested_at:type_name -> google.protobuf.Timestamp
 	1,  // 5: syncr.v1.Repository.deletion_outcome:type_name -> syncr.v1.RepositoryDeletionOutcome
-	28, // 6: syncr.v1.RepositoryJobRef.status:type_name -> syncr.v1.JobStatus
-	27, // 7: syncr.v1.RepositoryJobRef.created_at:type_name -> google.protobuf.Timestamp
-	27, // 8: syncr.v1.RepositoryJobRef.finished_at:type_name -> google.protobuf.Timestamp
-	27, // 9: syncr.v1.RepositoryStats.latest_snapshot_at:type_name -> google.protobuf.Timestamp
-	27, // 10: syncr.v1.RepositoryStats.snapshots_refreshed_at:type_name -> google.protobuf.Timestamp
+	30, // 6: syncr.v1.RepositoryJobRef.status:type_name -> syncr.v1.JobStatus
+	29, // 7: syncr.v1.RepositoryJobRef.created_at:type_name -> google.protobuf.Timestamp
+	29, // 8: syncr.v1.RepositoryJobRef.finished_at:type_name -> google.protobuf.Timestamp
+	29, // 9: syncr.v1.RepositoryStats.latest_snapshot_at:type_name -> google.protobuf.Timestamp
+	29, // 10: syncr.v1.RepositoryStats.snapshots_refreshed_at:type_name -> google.protobuf.Timestamp
 	3,  // 11: syncr.v1.RepositoryStats.last_backup:type_name -> syncr.v1.RepositoryJobRef
 	3,  // 12: syncr.v1.RepositoryStats.last_check:type_name -> syncr.v1.RepositoryJobRef
-	0,  // 13: syncr.v1.RepositoryInput.mode:type_name -> syncr.v1.RepositoryCreateMode
-	2,  // 14: syncr.v1.ListRepositoriesResponse.repositories:type_name -> syncr.v1.Repository
-	2,  // 15: syncr.v1.GetRepositoryResponse.repository:type_name -> syncr.v1.Repository
-	5,  // 16: syncr.v1.CreateRepositoryRequest.input:type_name -> syncr.v1.RepositoryInput
-	2,  // 17: syncr.v1.CreateRepositoryResponse.repository:type_name -> syncr.v1.Repository
-	29, // 18: syncr.v1.CreateRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	2,  // 19: syncr.v1.UpdateRepositoryResponse.repository:type_name -> syncr.v1.Repository
-	29, // 20: syncr.v1.DeleteRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	30, // 21: syncr.v1.ListSnapshotsResponse.snapshots:type_name -> syncr.v1.ResticSnapshot
-	27, // 22: syncr.v1.ListSnapshotsResponse.refreshed_at:type_name -> google.protobuf.Timestamp
-	29, // 23: syncr.v1.ListSnapshotsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	31, // 24: syncr.v1.BrowseSnapshotResponse.entries:type_name -> syncr.v1.ProbeEntry
-	29, // 25: syncr.v1.BrowseSnapshotResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	32, // 26: syncr.v1.MeasureSnapshotFolderResponse.measurement:type_name -> syncr.v1.ProbeMeasurement
-	29, // 27: syncr.v1.MeasureSnapshotFolderResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	33, // 28: syncr.v1.MeasureSnapshotFolderResponse.elapsed:type_name -> google.protobuf.Duration
-	34, // 29: syncr.v1.FindInRepositoryResponse.matches:type_name -> syncr.v1.ResticFindMatch
-	29, // 30: syncr.v1.FindInRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	35, // 31: syncr.v1.CompareSnapshotsResponse.changes:type_name -> syncr.v1.ResticDiffChange
-	36, // 32: syncr.v1.CompareSnapshotsResponse.stats:type_name -> syncr.v1.ResticDiffStats
-	29, // 33: syncr.v1.CompareSnapshotsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	6,  // 34: syncr.v1.ResticService.ListRepositories:input_type -> syncr.v1.ListRepositoriesRequest
-	8,  // 35: syncr.v1.ResticService.GetRepository:input_type -> syncr.v1.GetRepositoryRequest
-	10, // 36: syncr.v1.ResticService.CreateRepository:input_type -> syncr.v1.CreateRepositoryRequest
-	12, // 37: syncr.v1.ResticService.UpdateRepository:input_type -> syncr.v1.UpdateRepositoryRequest
-	14, // 38: syncr.v1.ResticService.DeleteRepository:input_type -> syncr.v1.DeleteRepositoryRequest
-	16, // 39: syncr.v1.ResticService.ListSnapshots:input_type -> syncr.v1.ListSnapshotsRequest
-	18, // 40: syncr.v1.ResticService.BrowseSnapshot:input_type -> syncr.v1.BrowseSnapshotRequest
-	20, // 41: syncr.v1.ResticService.MeasureSnapshotFolder:input_type -> syncr.v1.MeasureSnapshotFolderRequest
-	22, // 42: syncr.v1.ResticService.FindInRepository:input_type -> syncr.v1.FindInRepositoryRequest
-	24, // 43: syncr.v1.ResticService.CompareSnapshots:input_type -> syncr.v1.CompareSnapshotsRequest
-	7,  // 44: syncr.v1.ResticService.ListRepositories:output_type -> syncr.v1.ListRepositoriesResponse
-	9,  // 45: syncr.v1.ResticService.GetRepository:output_type -> syncr.v1.GetRepositoryResponse
-	11, // 46: syncr.v1.ResticService.CreateRepository:output_type -> syncr.v1.CreateRepositoryResponse
-	13, // 47: syncr.v1.ResticService.UpdateRepository:output_type -> syncr.v1.UpdateRepositoryResponse
-	15, // 48: syncr.v1.ResticService.DeleteRepository:output_type -> syncr.v1.DeleteRepositoryResponse
-	17, // 49: syncr.v1.ResticService.ListSnapshots:output_type -> syncr.v1.ListSnapshotsResponse
-	19, // 50: syncr.v1.ResticService.BrowseSnapshot:output_type -> syncr.v1.BrowseSnapshotResponse
-	21, // 51: syncr.v1.ResticService.MeasureSnapshotFolder:output_type -> syncr.v1.MeasureSnapshotFolderResponse
-	23, // 52: syncr.v1.ResticService.FindInRepository:output_type -> syncr.v1.FindInRepositoryResponse
-	25, // 53: syncr.v1.ResticService.CompareSnapshots:output_type -> syncr.v1.CompareSnapshotsResponse
-	44, // [44:54] is the sub-list for method output_type
-	34, // [34:44] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	29, // 13: syncr.v1.RepositoryStats.stats_refreshed_at:type_name -> google.protobuf.Timestamp
+	0,  // 14: syncr.v1.RepositoryInput.mode:type_name -> syncr.v1.RepositoryCreateMode
+	2,  // 15: syncr.v1.ListRepositoriesResponse.repositories:type_name -> syncr.v1.Repository
+	2,  // 16: syncr.v1.GetRepositoryResponse.repository:type_name -> syncr.v1.Repository
+	5,  // 17: syncr.v1.CreateRepositoryRequest.input:type_name -> syncr.v1.RepositoryInput
+	2,  // 18: syncr.v1.CreateRepositoryResponse.repository:type_name -> syncr.v1.Repository
+	31, // 19: syncr.v1.CreateRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	2,  // 20: syncr.v1.UpdateRepositoryResponse.repository:type_name -> syncr.v1.Repository
+	31, // 21: syncr.v1.DeleteRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	32, // 22: syncr.v1.ListSnapshotsResponse.snapshots:type_name -> syncr.v1.ResticSnapshot
+	29, // 23: syncr.v1.ListSnapshotsResponse.refreshed_at:type_name -> google.protobuf.Timestamp
+	31, // 24: syncr.v1.ListSnapshotsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	33, // 25: syncr.v1.BrowseSnapshotResponse.entries:type_name -> syncr.v1.ProbeEntry
+	31, // 26: syncr.v1.BrowseSnapshotResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	34, // 27: syncr.v1.MeasureSnapshotFolderResponse.measurement:type_name -> syncr.v1.ProbeMeasurement
+	31, // 28: syncr.v1.MeasureSnapshotFolderResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	35, // 29: syncr.v1.MeasureSnapshotFolderResponse.elapsed:type_name -> google.protobuf.Duration
+	36, // 30: syncr.v1.FindInRepositoryResponse.matches:type_name -> syncr.v1.ResticFindMatch
+	31, // 31: syncr.v1.FindInRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	37, // 32: syncr.v1.CompareSnapshotsResponse.changes:type_name -> syncr.v1.ResticDiffChange
+	38, // 33: syncr.v1.CompareSnapshotsResponse.stats:type_name -> syncr.v1.ResticDiffStats
+	31, // 34: syncr.v1.CompareSnapshotsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	2,  // 35: syncr.v1.RefreshRepositoryStatsResponse.repository:type_name -> syncr.v1.Repository
+	31, // 36: syncr.v1.RefreshRepositoryStatsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	6,  // 37: syncr.v1.ResticService.ListRepositories:input_type -> syncr.v1.ListRepositoriesRequest
+	8,  // 38: syncr.v1.ResticService.GetRepository:input_type -> syncr.v1.GetRepositoryRequest
+	10, // 39: syncr.v1.ResticService.CreateRepository:input_type -> syncr.v1.CreateRepositoryRequest
+	12, // 40: syncr.v1.ResticService.UpdateRepository:input_type -> syncr.v1.UpdateRepositoryRequest
+	14, // 41: syncr.v1.ResticService.DeleteRepository:input_type -> syncr.v1.DeleteRepositoryRequest
+	16, // 42: syncr.v1.ResticService.ListSnapshots:input_type -> syncr.v1.ListSnapshotsRequest
+	18, // 43: syncr.v1.ResticService.BrowseSnapshot:input_type -> syncr.v1.BrowseSnapshotRequest
+	20, // 44: syncr.v1.ResticService.MeasureSnapshotFolder:input_type -> syncr.v1.MeasureSnapshotFolderRequest
+	22, // 45: syncr.v1.ResticService.FindInRepository:input_type -> syncr.v1.FindInRepositoryRequest
+	24, // 46: syncr.v1.ResticService.CompareSnapshots:input_type -> syncr.v1.CompareSnapshotsRequest
+	26, // 47: syncr.v1.ResticService.RefreshRepositoryStats:input_type -> syncr.v1.RefreshRepositoryStatsRequest
+	7,  // 48: syncr.v1.ResticService.ListRepositories:output_type -> syncr.v1.ListRepositoriesResponse
+	9,  // 49: syncr.v1.ResticService.GetRepository:output_type -> syncr.v1.GetRepositoryResponse
+	11, // 50: syncr.v1.ResticService.CreateRepository:output_type -> syncr.v1.CreateRepositoryResponse
+	13, // 51: syncr.v1.ResticService.UpdateRepository:output_type -> syncr.v1.UpdateRepositoryResponse
+	15, // 52: syncr.v1.ResticService.DeleteRepository:output_type -> syncr.v1.DeleteRepositoryResponse
+	17, // 53: syncr.v1.ResticService.ListSnapshots:output_type -> syncr.v1.ListSnapshotsResponse
+	19, // 54: syncr.v1.ResticService.BrowseSnapshot:output_type -> syncr.v1.BrowseSnapshotResponse
+	21, // 55: syncr.v1.ResticService.MeasureSnapshotFolder:output_type -> syncr.v1.MeasureSnapshotFolderResponse
+	23, // 56: syncr.v1.ResticService.FindInRepository:output_type -> syncr.v1.FindInRepositoryResponse
+	25, // 57: syncr.v1.ResticService.CompareSnapshots:output_type -> syncr.v1.CompareSnapshotsResponse
+	27, // 58: syncr.v1.ResticService.RefreshRepositoryStats:output_type -> syncr.v1.RefreshRepositoryStatsResponse
+	48, // [48:59] is the sub-list for method output_type
+	37, // [37:48] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_syncr_v1_restic_proto_init() }
@@ -2237,13 +2414,14 @@ func file_syncr_v1_restic_proto_init() {
 	file_syncr_v1_api_proto_init()
 	file_syncr_v1_link_proto_init()
 	file_syncr_v1_probe_proto_init()
+	file_syncr_v1_restic_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_syncr_v1_restic_proto_rawDesc), len(file_syncr_v1_restic_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   24,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

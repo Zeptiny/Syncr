@@ -187,6 +187,34 @@ func (p *Probes) measureRemote(remotes []*syncrv1.RemoteDefinition, op *syncrv1.
 	return m, nil
 }
 
+// statsOutput is what restic stats --mode=raw-data reports of r
+// (demoStats; an empty repository, created through restic_init, reports
+// zeros).
+func statsOutput(r probeRepo, start time.Time) *syncrv1.ResticStatsOutput {
+	if r.demo == nil {
+		return &syncrv1.ResticStatsOutput{}
+	}
+	return demoStats(*r.demo, start)
+}
+
+// demoStats is what restic stats --mode=raw-data reports of d: what its
+// first backup read plus a twentieth of it for every later snapshot,
+// compressed to two thirds, in blobs of about 1 MiB (zeros without
+// snapshots).
+func demoStats(d demoRepo, start time.Time) *syncrv1.ResticStatsOutput {
+	snaps := int64(len(d.snapshots(start)))
+	if snaps == 0 {
+		return &syncrv1.ResticStatsOutput{}
+	}
+	uncompressed := d.processed + (snaps-1)*(d.processed/20)
+	raw := uncompressed / 3 * 2
+	return &syncrv1.ResticStatsOutput{
+		TotalSizeBytes: raw, TotalUncompressedBytes: uncompressed,
+		CompressionRatio: float64(uncompressed) / float64(max(raw, 1)), CompressionSpaceSaving: 100 * (1 - float64(raw)/float64(max(uncompressed, 1))),
+		TotalBlobCount: uncompressed/mib + d.fileCount, SnapshotsCount: int32(min(snaps, 1<<31-1)),
+	}
+}
+
 // resticMeasure measures a folder of a demo snapshot.
 func (p *Probes) resticMeasure(remotes []*syncrv1.RemoteDefinition, op *syncrv1.ProbeResticMeasure) (*syncrv1.ProbeMeasurement, error) {
 	r, err := p.open(remotes, op.GetRepository())

@@ -31,6 +31,7 @@ import { formatBytes, tsDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import { BackendIcon } from "../remotes/backend-icon";
+import { storageFigures } from "./maintenance";
 
 const col = createColumnHelper<Repository>();
 
@@ -154,12 +155,28 @@ export function RepositoriesPage() {
       }),
       col.display({
         id: "size",
-        header: "Latest size",
-        cell: ({ row: { original: r } }) => (
-          <span className={cn("tabular text-[13px]", r.deleting && "opacity-60")}>
-            {r.stats?.latestSnapshotAt ? formatBytes(r.stats.latestSnapshotBytes) : "–"}
-          </span>
-        ),
+        header: "Size",
+        cell: ({ row: { original: r } }) => {
+          const stored = storageFigures(r.stats);
+          return (
+            <div className={cn("flex flex-col gap-0.5", r.deleting && "opacity-60")}>
+              <span
+                className="tabular text-[13px] whitespace-nowrap"
+                title="Processed by the latest backup"
+              >
+                {r.stats?.latestSnapshotAt ? formatBytes(r.stats.latestSnapshotBytes) : "–"}
+              </span>
+              {stored && (
+                <span
+                  className="tabular text-xs whitespace-nowrap text-muted-foreground"
+                  title={`Data in snapshots, deduplicated and compressed${stored.stale ? "; a job changed the repository since it was measured" : ""}`}
+                >
+                  {formatBytes(stored.stored)} stored
+                </span>
+              )}
+            </div>
+          );
+        },
       }),
       col.display({
         id: "backup",

@@ -129,6 +129,20 @@ func TestSeedMilestone7Probes(t *testing.T) {
 		t.Errorf("a missing folder = %v", res)
 	}
 
+	// The repository's statistics: compressed, deduplicated figures of its
+	// 30 snapshots; a wrong password is refused.
+	stats := func(r *syncrv1.ResticRepository) *syncrv1.ProbeResult {
+		return run(&syncrv1.ProbeSpec{Remotes: remote("b2"), Op: &syncrv1.ProbeSpec_ResticStats{ResticStats: &syncrv1.ProbeResticStats{Repository: r}}})
+	}
+	if st := stats(repo).GetResticStats(); st.GetSnapshotsCount() != 30 || st.GetTotalSizeBytes() <= 0 ||
+		st.GetTotalSizeBytes() >= st.GetTotalUncompressedBytes() || st.GetTotalBlobCount() <= 0 || st.GetCompressionRatio() <= 1 {
+		t.Errorf("the photo repository's statistics = %v", st)
+	}
+	wrong := &syncrv1.ResticRepository{Location: repo.GetLocation(), Password: "nope"}
+	if res := stats(wrong); !failedWith(res, syncrv1.JobErrorCode_JOB_ERROR_CODE_WRONG_PASSWORD, "wrong password") {
+		t.Errorf("statistics with a wrong password = %v", res)
+	}
+
 	// Searches: every snapshot has the album list, in versions that differ
 	// in size and time.
 	find := func(patterns []string, ignoreCase bool, ids ...string) *syncrv1.ProbeResult {

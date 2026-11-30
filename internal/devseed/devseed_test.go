@@ -707,7 +707,7 @@ func TestSeedRestic(t *testing.T) {
 	for _, r := range repos {
 		byName[r.Name] = r
 	}
-	for name, snapshots := range map[string]int{"Photos vault": 30, "NAS documents": 14, "Office laptop": 10, "Old laptop": 6, "Nextcloud photos": 12} {
+	for name, snapshots := range map[string]int{"Photos vault": 30, "NAS documents": 13, "Office laptop": 10, "Old laptop": 6, "Nextcloud photos": 12} {
 		r, ok := byName[name]
 		if !ok {
 			t.Fatalf("no repository %q among %v", name, slices.Collect(maps.Keys(byName)))
@@ -817,7 +817,10 @@ func TestSeedRestic(t *testing.T) {
 	for _, j := range all.Jobs {
 		kinds[j.Kind] = true
 	}
-	for _, k := range []string{"rclone_transfer", "restic_backup", "restic_forget", "restic_check", "restic_restore", "restic_delete_data"} {
+	for _, k := range []string{
+		"rclone_transfer", "restic_backup", "restic_forget", "restic_check", "restic_restore", "restic_delete_data",
+		"restic_prune", "restic_unlock", "restic_repair_index", "restic_forget_snapshots", "restic_tag",
+	} {
 		if !kinds[k] {
 			t.Errorf("no %s job", k)
 		}

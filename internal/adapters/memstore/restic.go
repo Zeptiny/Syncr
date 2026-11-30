@@ -30,6 +30,20 @@ type resticRow struct {
 	mark restic.ChangeMark
 	// snaps are newest first (Time descending, then ID).
 	snaps []restic.Snapshot
+
+	statsRawBytes          *int64
+	statsUncompressedBytes *int64
+	statsBlobCount         *int64
+	statsRefreshedAt       time.Time
+	statsMark              restic.ChangeMark
+}
+
+func cloneInt64Ptr(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func cloneRepo(r restic.Repo) restic.Repo {
@@ -129,11 +143,16 @@ func (s *Store) checkRepoLocked(r restic.Repo) error {
 func (s *Store) withStatsLocked(row resticRow) restic.Repo {
 	r := cloneRepo(row.repo)
 	st := restic.RepoStats{
-		SnapshotCount:        len(row.snaps),
-		SnapshotsRefreshedAt: row.refreshedAt,
-		SnapshotsTruncated:   row.truncated,
-		SnapshotsMark:        row.mark,
-		ChangeMark:           s.changeMarkLocked(r.ID),
+		SnapshotCount:         len(row.snaps),
+		SnapshotsRefreshedAt:  row.refreshedAt,
+		SnapshotsTruncated:    row.truncated,
+		SnapshotsMark:         row.mark,
+		ChangeMark:            s.changeMarkLocked(r.ID),
+		RawSizeBytes:          cloneInt64Ptr(row.statsRawBytes),
+		UncompressedSizeBytes: cloneInt64Ptr(row.statsUncompressedBytes),
+		BlobCount:             cloneInt64Ptr(row.statsBlobCount),
+		StatsRefreshedAt:      row.statsRefreshedAt,
+		StatsMark:             row.statsMark,
 	}
 	if len(row.snaps) > 0 {
 		st.LatestSnapshotAt = row.snaps[0].Time
@@ -446,6 +465,28 @@ func (s *Store) ListSnapshots(_ context.Context, id domain.ResticRepoID) (restic
 		Snapshots: cloneSnapshots(row.snaps), RefreshedAt: row.refreshedAt, Truncated: row.truncated,
 		Mark: row.mark, CurrentMark: s.changeMarkLocked(id),
 	}, nil
+}
+
+// SetRepoStats implements restic.Repository.
+func (s *Store) SetRepoStats(_ context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.repos[id]
+	if !ok || row.repo.Deleted() {
+		return fmt.Errorf("repository %s: %w", id, domain.ErrNotFound)
+	}
+	if row.statsRefreshedAt.After(refreshedAt) {
+		return nil // a later measurement is stored: it stays
+	}
+	if stats.RawSizeBytes < 0 || stats.UncompressedSizeBytes < 0 || stats.BlobCount < 0 {
+		return fmt.Errorf("stats of repository %s: %w: negative stat", id, domain.ErrInvalidArgument)
+	}
+	raw, uncomp, blobs := stats.RawSizeBytes, stats.UncompressedSizeBytes, stats.BlobCount
+	mark.Jobs = max(mark.Jobs, 0)
+	row.statsRawBytes, row.statsUncompressedBytes, row.statsBlobCount = &raw, &uncomp, &blobs
+	row.statsRefreshedAt, row.statsMark = refreshedAt, mark
+	s.repos[id] = row
+	return nil
 }
 
 // repositoryOnRemoteLocked returns the name of a live repository on remote

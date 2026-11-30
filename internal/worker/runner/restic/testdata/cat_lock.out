@@ -1,0 +1,9 @@
+{
+  "time": "2026-11-30T14:22:56.219296484-03:00",
+  "exclusive": false,
+  "hostname": "worker-01",
+  "username": "syncr",
+  "pid": 546594,
+  "uid": 1000,
+  "gid": 1000
+}

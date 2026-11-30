@@ -20,11 +20,12 @@
 //     because the API cannot import controller packages.
 //   - The heavy probes (Milestone 7, link.HeavyProbeOps, scan.go):
 //     measure_local and measure_remote (Service), restic_measure,
-//     restic_find and restic_diff (Runner, for the repository use cases).
-//     They run with Config.ScanTimeout; the worker stops them at a soft
-//     deadline before it and answers OK with what it found
-//     (complete=false), which is passed through as a success. A worker
-//     runs one at a time and refuses another as BUSY.
+//     restic_find, restic_diff and restic_stats (Runner, for the
+//     repository use cases). They run with Config.ScanTimeout; the worker
+//     stops the first five at a soft deadline before it and answers OK
+//     with what it found (complete=false), which is passed through as a
+//     success (restic_stats has no partial answer and times out instead).
+//     A worker runs one at a time and refuses another as BUSY.
 //   - DataDeleter starts a repository's restic_delete_data job
 //     (restic.Deletions). It is here because it shares the worker pick and
 //     needs the job kinds and the job service, which app packages cannot
@@ -65,6 +66,9 @@
 //	WRONG_PASSWORD                                    domain.ErrFailedPrecondition
 //	REPOSITORY_NOT_FOUND                              domain.ErrFailedPrecondition
 //	TIMEOUT, BUSY, cancelled, no answer, offline      domain.ErrUnavailable
+//	TIMEOUT of restic_stats (stopped at the scan's    domain.ErrUnavailable ("restic stats did not
+//	  soft deadline, no partial answer)                 finish within ...; the repository's cache
+//	                                                    on that worker may be cold ...")
 //	BUSY of a heavy probe, its heavy slot taken       domain.ErrUnavailable ("is already measuring
 //	  (link.ProbeBusyHeavy)                             or searching; try again in a moment")
 //	BUSY, normal slots full                           domain.ErrUnavailable ("is busy with other
