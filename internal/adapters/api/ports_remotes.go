@@ -41,27 +41,29 @@ var _ RemoteService = (*remotes.Service)(nil)
 
 // checkWithRemotes runs kinds.CheckWith for the checked definition def
 // with the infos of refs' remotes (those of owner) and returns refs with
-// the concurrency keys it computed. With no infos port, or a remote that
-// is not a live remote of owner (domain.ErrNotFound), refs come back as
-// they are: the use case that stores the job or schedule reports such a
-// remote as before ("remote not found"). Errors are CheckWith's
-// *domain.ValidationError, or the port's other errors.
-func checkWithRemotes(ctx context.Context, kinds *jobkind.Registry, infos RemoteInfos, owner domain.UserID, def *syncrv1.JobDefinition, refs jobkind.Refs) (jobkind.Refs, error) {
+// the concurrency keys it computed, plus the remote backend types used by
+// those remotes (including union members and wrapped remotes). With no
+// infos port, or a remote that is not a live remote of owner
+// (domain.ErrNotFound), refs come back as they are: the use case that
+// stores the job or schedule reports such a remote as before ("remote not
+// found"). Errors are CheckWith's *domain.ValidationError, or the port's
+// other errors.
+func checkWithRemotes(ctx context.Context, kinds *jobkind.Registry, infos RemoteInfos, owner domain.UserID, def *syncrv1.JobDefinition, refs jobkind.Refs) (jobkind.Refs, []string, error) {
 	if infos == nil {
-		return refs, nil
+		return refs, nil, nil
 	}
 	got, err := infos.Infos(ctx, owner, refs.RemoteIDs)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
-		return refs, nil
+		return refs, nil, nil
 	case err != nil:
-		return jobkind.Refs{}, fmt.Errorf("check the job's remotes: %w", err)
+		return jobkind.Refs{}, nil, fmt.Errorf("check the job's remotes: %w", err)
 	}
 	_, checked, err := kinds.CheckWith(def, kindInfos(got))
 	if err != nil {
-		return jobkind.Refs{}, err
+		return jobkind.Refs{}, nil, err
 	}
-	return checked, nil
+	return checked, backendTypesFromInfos(got), nil
 }
 
 // kindInfos converts the remotes service's infos for jobkind.

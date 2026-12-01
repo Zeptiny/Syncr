@@ -50,7 +50,6 @@ import {
   sidebarCookieOpen,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { WhatsNewNotice } from "@/features/docs/whats-new";
 import { AuthService } from "@/gen/syncr/v1/auth_pb";
 import { displayName, endSession, useSession } from "@/hooks/use-session";
 import { useTheme, type Theme } from "@/lib/theme";
@@ -249,7 +248,13 @@ function UserMenu() {
  * AppShell is the signed-in layout: the sidebar (navigation, run-job
  * shortcut, user menu and theme) and the page area.
  */
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  notice,
+  children,
+}: {
+  notice?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   const { isAdmin } = useSession();
   // The app pages and the docs each mount a shell: both start the sidebar
   // as the reader left it (also after a reload).
@@ -312,7 +317,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
         </header>
         <div className="mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-8 sm:py-8">
-          <WhatsNewNotice />
+          {notice}
           {children}
         </div>
       </SidebarInset>

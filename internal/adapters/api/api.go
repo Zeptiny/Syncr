@@ -96,8 +96,11 @@ type Deps struct {
 	// without it the field is unset for them; a dispatched job shows the
 	// limit stored when its worker accepted it).
 	Jobs       JobService
+	Activity   DashboardJobs
 	Kinds      *jobkind.Registry
 	TimeLimits TimeLimits
+	// Clock supplies the current time for dashboard windows (defaults to time.Now).
+	Clock func() time.Time
 	// Remotes serves RemoteService (*remotes.Service).
 	Remotes RemoteService
 	// Backends serves BackendService: the backend type descriptors.
@@ -257,12 +260,12 @@ func mountProtected(mux *http.ServeMux, deps Deps, logger *slog.Logger, opts []c
 	} else {
 		disabled(syncrv1connect.RemoteServiceName)
 	}
-	mountMilestone4(mux, deps, errs, disabled, opts)
-	mountMilestone5(mux, deps, errs, disabled, opts)
+	mountSchedulesAndNotifications(mux, deps, errs, disabled, opts)
+	mountResticAndProbes(mux, deps, errs, disabled, opts)
 }
 
-// mountMilestone5 adds the restic repository and probe services.
-func mountMilestone5(mux *http.ServeMux, deps Deps, errs errorMapper, disabled func(string), opts []connect.HandlerOption) {
+// mountResticAndProbes adds the restic repository and probe services.
+func mountResticAndProbes(mux *http.ServeMux, deps Deps, errs errorMapper, disabled func(string), opts []connect.HandlerOption) {
 	if deps.Restic != nil {
 		path, handler := syncrv1connect.NewResticServiceHandler(&resticHandler{
 			restic: deps.Restic, remotes: remoteNames(deps), workers: workerNames(deps), errs: errs,
@@ -279,13 +282,14 @@ func mountMilestone5(mux *http.ServeMux, deps Deps, errs errorMapper, disabled f
 	}
 }
 
-// mountMilestone4 adds the schedule, notification and dashboard services.
-func mountMilestone4(mux *http.ServeMux, deps Deps, errs errorMapper, disabled func(string), opts []connect.HandlerOption) {
+// mountSchedulesAndNotifications adds the schedule, notification, dashboard,
+// and Prometheus metrics services.
+func mountSchedulesAndNotifications(mux *http.ServeMux, deps Deps, errs errorMapper, disabled func(string), opts []connect.HandlerOption) {
 	if deps.Schedules != nil {
 		mux.Handle(syncrv1connect.NewScheduleServiceHandler(&scheduleHandler{
 			schedules: deps.Schedules, kinds: deps.Kinds, remotes: deps.Remotes, contacts: deps.Contacts,
 			repos: repositoryNames(deps), sources: remoteSourceChecker(deps), workers: workerNames(deps),
-			infos: remoteInfos(deps), errs: errs,
+			infos: remoteInfos(deps), limits: deps.TimeLimits, errs: errs,
 		}, opts...))
 	} else {
 		disabled(syncrv1connect.ScheduleServiceName)
@@ -302,16 +306,20 @@ func mountMilestone4(mux *http.ServeMux, deps Deps, errs errorMapper, disabled f
 	} else {
 		disabled(syncrv1connect.ChannelServiceName)
 	}
-	activity, ok := deps.Jobs.(DashboardJobs)
-	if ok && deps.Workers != nil && deps.Schedules != nil {
+	activity := deps.Activity
+	if activity == nil {
+		activity, _ = deps.Jobs.(DashboardJobs)
+	}
+	if activity != nil && deps.Workers != nil && deps.Schedules != nil {
 		mux.Handle(syncrv1connect.NewDashboardServiceHandler(&dashboardHandler{
 			jobs: deps.Jobs, activity: activity, workers: deps.Workers, schedules: deps.Schedules, remotes: deps.Remotes,
-			kinds: deps.Kinds, repos: repositoryNames(deps), restic: deps.Restic, version: deps.Install.Version, errs: errs,
+			kinds: deps.Kinds, repos: repositoryNames(deps), restic: deps.Restic, version: deps.Install.Version,
+			errs: errs, now: deps.Clock,
 		}, opts...))
 	} else {
 		disabled(syncrv1connect.DashboardServiceName)
 	}
-	if ok && deps.Workers != nil && deps.Schedules != nil {
+	if activity != nil && deps.Workers != nil && deps.Schedules != nil {
 		mux.Handle("GET "+MetricsPath, newMetricsHandler(deps, deps.Auth, activity, errs.log))
 	} else {
 		disabled(MetricsPath)

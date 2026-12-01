@@ -1,6 +1,5 @@
 import { useLocation } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, ExternalLink } from "lucide-react";
-import type { DocContent } from "virtual:syncr-docs/manifest";
 import { useEffect, useMemo, useRef } from "react";
 
 import { DocBody } from "./doc-body";
@@ -9,7 +8,7 @@ import { focusSection, keepInView } from "./doc-navigation";
 import { DocToc } from "./doc-toc";
 import type { DocPage } from "./docs.gen";
 import { useFirstLocationKey } from "./docs-layout";
-import { githubFileUrl, pageInfo, pinHtml } from "./manifest";
+import { githubFileUrl, pageInfo, pinHtml, type DocContent } from "./manifest";
 import { useDocumentTitle } from "./use-document-title";
 import { useGithubRef } from "./version-label";
 import { acknowledgeRelease } from "./whats-new";

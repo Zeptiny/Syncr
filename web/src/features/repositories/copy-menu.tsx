@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { Repository } from "@/gen/syncr/v1/restic_pb";
 
-import { copyDraft } from "../files/job-drafts";
+import { copyDraft } from "../jobs/drafts";
 
 /**
  * CopyMenu is the Copy button above a repository's snapshots: copy them

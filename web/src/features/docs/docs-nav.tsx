@@ -1,12 +1,11 @@
 import { useLocation } from "@tanstack/react-router";
 import { ChevronRight, ExternalLink } from "lucide-react";
-import type { DocNavItem } from "virtual:syncr-docs/manifest";
 import { useId, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
 import { DocLink } from "./doc-link";
-import { manifest, pinRef } from "./manifest";
+import { manifest, pinRef, type DocNavItem } from "./manifest";
 import { useGithubRef } from "./version-label";
 
 const itemClass =

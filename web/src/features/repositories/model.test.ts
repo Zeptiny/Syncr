@@ -229,26 +229,33 @@ describe("repository model", () => {
       workerId: "",
     });
 
-    expect(canDelete(repo, { deleteData: false, typedName: "", workerId: "" })).toBe(true);
-    expect(canDelete(repo, { deleteData: true, typedName: "", workerId: "" })).toBe(false);
-    expect(canDelete(repo, { deleteData: true, typedName: "photos vault", workerId: "" })).toBe(
-      false,
-    );
-    expect(canDelete(repo, { deleteData: true, typedName: "Photos vault", workerId: "" })).toBe(
+    const backends = new Map(fx.backends.map((b) => [b.id, b]));
+    expect(canDelete(repo, { deleteData: false, typedName: "", workerId: "" }, backends)).toBe(
       true,
     );
+    expect(canDelete(repo, { deleteData: true, typedName: "", workerId: "" }, backends)).toBe(
+      false,
+    );
+    expect(
+      canDelete(repo, { deleteData: true, typedName: "photos vault", workerId: "" }, backends),
+    ).toBe(false);
+    expect(
+      canDelete(repo, { deleteData: true, typedName: "Photos vault", workerId: "" }, backends),
+    ).toBe(true);
     const local = create(RepositorySchema, {
       id: "repo-1",
       name: "Photos vault",
       remote: { id: "r", name: "Media disk", backendType: "local" },
     });
-    expect(canDelete(local, { deleteData: true, typedName: "Photos vault", workerId: "" })).toBe(
-      false,
-    );
-    expect(canDelete(local, { deleteData: true, typedName: "Photos vault", workerId: "w1" })).toBe(
+    expect(
+      canDelete(local, { deleteData: true, typedName: "Photos vault", workerId: "" }, backends),
+    ).toBe(false);
+    expect(
+      canDelete(local, { deleteData: true, typedName: "Photos vault", workerId: "w1" }, backends),
+    ).toBe(true);
+    expect(canDelete(local, { deleteData: false, typedName: "", workerId: "" }, backends)).toBe(
       true,
     );
-    expect(canDelete(local, { deleteData: false, typedName: "", workerId: "" })).toBe(true);
 
     expect(locationText(repo)).toBe("B2 offsite: restic/photos");
     expect(

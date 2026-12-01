@@ -38,6 +38,7 @@ import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { ProbeEntryType, type ProbeEntry, type ResticSnapshot } from "@/gen/syncr/v1/link_pb";
 import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
+import { useBackendMap } from "@/hooks/use-backends";
 import { useFolderMeasure } from "@/hooks/use-folder-measure";
 import { sourceKey, type PathSource } from "@/hooks/use-path-listing";
 import { formatBytes, formatCount, formatDateTime, formatDuration, tsDate } from "@/lib/format";
@@ -95,7 +96,9 @@ export function SnapshotBrowserPage({
   const setRestore = (what: RestoreWhat | undefined) => setRestoring(what ? { what } : undefined);
   const [versionsOf, setVersionsOf] = useState<ProbeEntry | undefined>();
   const [changing, setChanging] = useState<"tags" | "forget" | undefined>();
-  const waiting = isLocalRepository(repoQ.data?.repository) && !worker;
+  const backends = useBackendMap();
+  const local = isLocalRepository(repoQ.data?.repository, backends);
+  const waiting = (backends.size === 0 || local) && !worker;
   const measure = useFolderMeasure(source, path, { enabled: !!repoQ.data && !waiting });
 
   if (repoQ.error) return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
@@ -121,7 +124,6 @@ export function SnapshotBrowserPage({
       search: { path: to === "/" ? undefined : to, worker: via },
     });
   const go = (to: string) => open(snapshotId, to);
-  const local = isLocalRepository(repo);
   const duration =
     sum?.backupStart && sum.backupEnd
       ? (tsDate(sum.backupEnd)!.getTime() - tsDate(sum.backupStart)!.getTime()) / 1000

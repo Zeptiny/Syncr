@@ -53,6 +53,9 @@ type workerDeps struct {
 	// detectMount finds out whether the worker can mount remotes; nil
 	// means (*mount.Mounter).Detect.
 	detectMount func(ctx context.Context, m *mount.Mounter, opts mount.DetectOptions) (ok bool, reason string)
+	// sweepMounts unmounts stale remote mounts at startup before touching
+	// the data directory or resolving tools; nil means mount.SweepStale.
+	sweepMounts func(ctx context.Context, sup mount.Starter, dir string, log *slog.Logger) ([]string, error)
 	// configFile is the config file the worker read, if any. Jobs may not
 	// use it (reservedPaths).
 	configFile string
@@ -112,7 +115,26 @@ func buildWorker(ctx context.Context, cfg workerconfig.Config, deps workerDeps, 
 		dataDir:    dataDir,
 		scratchDir: paths.ScratchDir(dataDir),
 		cacheDir:   paths.CacheDir(dataDir),
+		supervisor: proc.New(proc.Options{MaxLineBytes: maxToolLineBytes, Logger: log}),
 	}
+	// Sweep stale remote mounts before touching anything else under dataDir
+	// or resolving tools (ADR 0020): stat on a hung FUSE mount blocks.
+	if w.sources, err = sourcestate.New(sourcestate.Config{Root: paths.SourcesDir(w.dataDir)}); err != nil {
+		return nil, fmt.Errorf("set up the folder of backups of remotes: %w", err)
+	}
+	mlog := log.With("component", "mount")
+	sweep := deps.sweepMounts
+	if sweep == nil {
+		sweep = mount.SweepStale
+	}
+	swept, sweepErr := sweep(ctx, w.supervisor, w.sources.MountsDir(), mlog)
+	if len(swept) > 0 {
+		mlog.Warn("unmounted remotes that an earlier worker process left mounted", "mount_points", swept)
+	}
+	if sweepErr != nil {
+		mlog.Warn("could not unmount every remote an earlier worker process left mounted; the next mount there tries again", "error", sweepErr.Error())
+	}
+
 	resticCache := filepath.Join(w.cacheDir, "restic")
 	for _, dir := range []string{w.scratchDir, resticCache} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -155,8 +177,6 @@ func buildWorker(ctx context.Context, cfg workerconfig.Config, deps workerDeps, 
 			}
 		}
 	}
-
-	w.supervisor = proc.New(proc.Options{MaxLineBytes: maxToolLineBytes, Logger: log})
 
 	w.tools, err = resolveTools(ctx, cfg, deps, w.supervisor, toolsDir, log)
 	if err != nil {
@@ -235,34 +255,24 @@ const dataMarkerText = "This folder is the data directory of a Syncr worker. Bac
 // mirrorOffReason is the reason when the configuration turns mirrors off.
 const mirrorOffReason = "remote_sources.mirror is off in worker.yaml"
 
-// setupRemoteSources prepares backups of a folder of a remote: the store
-// of mirrors and mount points (<data_dir>/sources) and the mounter. It
-// first sweeps the mounts a killed worker left (before anything else could
-// stat them), then finds out whether this machine can mount (static checks
-// and, with remote_sources.mount auto, a trial mount) and records what the
-// Hello reports.
+// setupRemoteSources finishes setting up backups of a folder of a remote
+// once tools are resolved: it builds the mounter over the pinned rclone,
+// ensures the mounts folder and its .syncr-sources marker exist (stale
+// mounts were already swept before touching the data directory), and probes
+// whether this machine can mount (static checks and, with mount: auto, a
+// trial mount) so Hello reports it.
 func setupRemoteSources(ctx context.Context, w *worker, cfg workerconfig.RemoteSourcesConfig, deps workerDeps, log *slog.Logger) error {
 	var err error
 	w.remoteCfg = cfg
-	if w.sources, err = sourcestate.New(sourcestate.Config{Root: paths.SourcesDir(w.dataDir)}); err != nil {
-		return fmt.Errorf("set up the folder of backups of remotes: %w", err)
-	}
 	mlog := log.With("component", "mount")
 	if w.mounter, err = mount.New(mount.Config{Rclone: w.tools[toolRclone].Path, Supervisor: w.supervisor, Logger: mlog}); err != nil {
 		return fmt.Errorf("set up mounting: %w", err)
 	}
-	swept, err := w.mounter.SweepAll(ctx, w.sources.MountsDir())
 	// The folder exists from now on (the trial mounts in it), with the
 	// marker file that keeps backups and copies of a folder holding it out
 	// of it.
 	if perr := w.sources.Prepare(w.sources.MountsDir()); perr != nil {
 		return fmt.Errorf("prepare the folder of backups of remotes: %w (set data_dir or SYNCR_DATA_DIR to a directory this user can write)", perr)
-	}
-	if len(swept) > 0 {
-		mlog.Warn("unmounted remotes that an earlier worker process left mounted", "mount_points", swept)
-	}
-	if err != nil {
-		mlog.Warn("could not unmount every remote an earlier worker process left mounted; the next mount there tries again", "error", err.Error())
 	}
 
 	detect := deps.detectMount

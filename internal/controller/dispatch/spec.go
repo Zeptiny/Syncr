@@ -285,53 +285,41 @@ func (s *Specs) Build(ctx context.Context, j jobs.Job, w workers.Info) (*syncrv1
 	if kind != j.Kind {
 		return nil, fmt.Errorf("job %s: %w: the definition is a %q, the job a %q", j.ID, domain.ErrInvalidArgument, kind, j.Kind)
 	}
-	// The operating system first: upgrading the worker cannot change it.
-	if req := s.kinds.RequiredOS(def); !req.Allows(w.OS) {
-		return nil, fmt.Errorf("job %s: %w", j.ID, &WrongOSError{Required: req, OS: w.OS})
-	}
-	for _, f := range s.kinds.RequiredFeatures(kind) {
-		if !w.HasFeatures(f) {
-			return nil, fmt.Errorf("job %s: %w: it lacks the feature %q that %s jobs need", j.ID, ErrWorkerOutdated, f, kind)
-		}
-	}
-	// Some options need a newer worker than their kind (e.g. selected items
-	// of a restore's subfolder), which an older one refuses or misreads.
-	for _, f := range s.kinds.DefinitionFeatures(def) {
-		if w.HasFeatures(f) {
-			continue
-		}
-		cause := ErrWorkerOutdated
-		if f == link.FeatureResticRemoteSource {
-			cause = ErrRemoteSourceUnsupported
-		}
-		return nil, fmt.Errorf("job %s: %w: it lacks the feature %q that this %s job needs", j.ID, cause, f, kind)
-	}
-	// A backup of a remote needs a worker that can use its method, which
-	// depends on the worker's machine, not its version (Hello.remote_sources).
-	if m, ok := jobkind.RemoteSourceMethod(def); ok {
-		rs := w.RemoteSources
-		support := &syncrv1.RemoteSourceSupport{Mirror: rs.Mirror, Mount: rs.Mount, MirrorReason: rs.MirrorReason, MountReason: rs.MountReason}
-		if why := jobkind.RemoteSourceUnavailable(m, support); why != "" {
-			return nil, fmt.Errorf("job %s: %w", j.ID, &SourceMethodError{Why: why})
-		}
-	}
-	// A worker that ignores max_runtime would run the job without a limit.
 	limit := s.TimeLimit(def)
-	if limit > 0 && !w.HasFeatures(link.FeatureJobTimeLimit) {
-		return nil, fmt.Errorf("job %s: %w: it lacks the feature %q (the job's time limit is %v)",
-			j.ID, ErrTimeLimitUnsupported, link.FeatureJobTimeLimit, limit)
+	rs := w.RemoteSources
+	caps := jobkind.WorkerCaps{
+		Strict:   true,
+		Reported: true,
+		OS:       w.OS,
+		Features: w.Features,
+		Hooks:    w.HookNames(),
+		RemoteSources: &syncrv1.RemoteSourceSupport{
+			Mirror: rs.Mirror, Mount: rs.Mount, MirrorReason: rs.MirrorReason, MountReason: rs.MountReason,
+		},
 	}
-	// A worker that ignores hooks would run the operation without them: a
-	// backup of a database that was never dumped, of an app that was never
-	// stopped. And one that does not define a hook can only fail the job;
-	// failing it here names the worker.
-	if hooks := jobkind.HookNames(def); len(hooks) > 0 {
-		if !w.HasFeatures(link.FeatureJobHooks) {
+	req := s.kinds.Requirements(def, nil, limit > 0)
+	if inc := req.Check(caps, jobkind.CheckOptions{}); !inc.OK() {
+		switch inc.Kind {
+		case jobkind.IncompatibleOS:
+			return nil, fmt.Errorf("job %s: %w", j.ID, &WrongOSError{Required: inc.OS, OS: inc.WorkerOS})
+		case jobkind.IncompatibleKindFeature:
+			return nil, fmt.Errorf("job %s: %w: it lacks the feature %q that %s jobs need", j.ID, ErrWorkerOutdated, inc.Feature, kind)
+		case jobkind.IncompatibleDefinitionFeature:
+			cause := ErrWorkerOutdated
+			if inc.Feature == link.FeatureResticRemoteSource {
+				cause = ErrRemoteSourceUnsupported
+			}
+			return nil, fmt.Errorf("job %s: %w: it lacks the feature %q that this %s job needs", j.ID, cause, inc.Feature, kind)
+		case jobkind.IncompatibleRemoteSourceMethod:
+			return nil, fmt.Errorf("job %s: %w", j.ID, &SourceMethodError{Why: inc.SourceReason})
+		case jobkind.IncompatibleTimeLimit:
+			return nil, fmt.Errorf("job %s: %w: it lacks the feature %q (the job's time limit is %v)",
+				j.ID, ErrTimeLimitUnsupported, link.FeatureJobTimeLimit, limit)
+		case jobkind.IncompatibleHooksFeature:
 			return nil, fmt.Errorf("job %s: %w: it lacks the feature %q (the job names the hooks %q)",
-				j.ID, ErrHooksUnsupported, link.FeatureJobHooks, hooks)
-		}
-		if missing := jobkind.MissingHooks(def, w.HookNames()); len(missing) > 0 {
-			return nil, fmt.Errorf("job %s: %w", j.ID, &MissingHooksError{Hooks: missing})
+				j.ID, ErrHooksUnsupported, link.FeatureJobHooks, req.Hooks)
+		case jobkind.IncompatibleMissingHooks:
+			return nil, fmt.Errorf("job %s: %w", j.ID, &MissingHooksError{Hooks: inc.MissingHooks})
 		}
 	}
 	in := jobkind.Resolved{Remotes: make(map[domain.RemoteID]jobkind.Remote)}
@@ -382,11 +370,9 @@ func (s *Specs) Build(ctx context.Context, j jobs.Job, w workers.Info) (*syncrv1
 	if err != nil {
 		return nil, fmt.Errorf("job %s: %w", j.ID, err)
 	}
-	// A remote backend an older worker refuses (an encrypted remote).
-	for _, d := range spec.GetRemotes() {
-		if f := jobkind.BackendFeature(d.GetBackendType()); f != "" && !w.HasFeatures(f) {
-			return nil, fmt.Errorf("job %s: %w", j.ID, &RemoteFeatureError{Backend: d.GetBackendType(), Feature: f})
-		}
+	// A remote backend an older worker refuses (e.g. crypt, smb, ftp, azureblob, gcs).
+	if inc := jobkind.CheckRemoteBackends(caps, jobkind.BackendTypesFromDefs(spec.GetRemotes())); !inc.OK() {
+		return nil, fmt.Errorf("job %s: %w", j.ID, &RemoteFeatureError{Backend: inc.Backend, Feature: inc.Feature})
 	}
 	spec.MaxRuntime = nil
 	if limit > 0 {

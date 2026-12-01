@@ -43,7 +43,10 @@ type scheduleHandler struct {
 	// infos tells the definition checks what its remotes are (jobkind's
 	// Registry.CheckWith); nil checks without them.
 	infos RemoteInfos
-	errs  errorMapper
+	// limits computes a definition's effective time limit for worker
+	// eligibility checks; nil checks only def.max_runtime.
+	limits TimeLimits
+	errs   errorMapper
 }
 
 var _ syncrv1connect.ScheduleServiceHandler = (*scheduleHandler)(nil)
@@ -338,11 +341,12 @@ func (h *scheduleHandler) input(ctx context.Context, procedure string, m *syncrv
 				return schedules.Input{}, h.fail(ctx, procedure, err)
 			}
 			// What the remotes are (a remote that keeps no checksums, an
-			// encrypted remote's folder); the scheduler checks again when a
-			// run launches.
+			// encrypted remote's folder, backend types); the scheduler checks
+			// again when a run launches.
 			actor, _ := ActorFrom(ctx)
 			var remErr *domain.ValidationError
-			if _, err := checkWithRemotes(ctx, h.kinds, h.infos, actor.UserID, def, refs); errors.As(err, &remErr) {
+			_, remoteBackends, err := checkWithRemotes(ctx, h.kinds, h.infos, actor.UserID, def, refs)
+			if errors.As(err, &remErr) {
 				v.AddAll("", remErr.Fields)
 			} else if err != nil {
 				return schedules.Input{}, h.fail(ctx, procedure, err)
@@ -355,11 +359,15 @@ func (h *scheduleHandler) input(ctx context.Context, procedure string, m *syncrv
 					v.Add("target.worker_label", why)
 				}
 			}
-			// A label's workers are checked when a run picks one.
-			if req, goos, wrong := wrongWorkerOS(ctx, h.kinds, h.workers, in.Target.WorkerID, def); wrong {
-				v.Add(req.Field, req.FieldMessage()+"; this worker runs "+goos)
-			}
-			v.AddAll("", unrunnableHooks(ctx, h.workers, in.Target.WorkerID, def))
+			// A label's workers are checked when a run picks one. For a
+			// pinned worker, check all worker capabilities through the shared
+			// jobkind evaluator (except remote_sources method availability,
+			// which a worker may gain via FUSE/config later).
+			v.AddAll("", checkWorkerEligibility(
+				ctx, h.kinds, h.workers, in.Target.WorkerID, def, remoteBackends,
+				definitionHasTimeLimit(h.limits, def), "target.worker_id",
+				jobkind.CheckOptions{SkipRemoteSourceMethod: true},
+			))
 			// A backup of a remote: its folder against its repository. A
 			// worker that cannot use the method is not refused here (it may
 			// be offline or set up later): its runs fail with

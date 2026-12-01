@@ -21,6 +21,10 @@ func (e *StartError) Error() string {
 // Unwrap returns the underlying error.
 func (e *StartError) Unwrap() error { return e.Err }
 
+// IsToolStartError marks StartError for runner error classification without
+// coupling internal/worker/runner to internal/worker/proc.
+func (*StartError) IsToolStartError() bool { return true }
+
 // ExitError reports that a child exited unsuccessfully on its own (not
 // because Run's context was done).
 type ExitError struct {
@@ -43,6 +47,10 @@ func (e *ExitError) Error() string {
 // Unwrap returns the underlying error.
 func (e *ExitError) Unwrap() error { return e.Err }
 
+// IsToolExitError marks ExitError for runner error classification without
+// coupling internal/worker/runner to internal/worker/proc.
+func (*ExitError) IsToolExitError() bool { return true }
+
 // CanceledError reports that Run's context was done before the child exited
 // on its own. The child was stopped (gracefully if it exited within the grace
 // period, otherwise killed).
@@ -63,3 +71,7 @@ func (e *CanceledError) Error() string {
 // Unwrap returns the cancellation cause, so errors.Is(err, context.Canceled)
 // works.
 func (e *CanceledError) Unwrap() error { return e.Cause }
+
+// IsProcessCanceled marks CanceledError for runner error classification
+// without coupling internal/worker/runner to internal/worker/proc.
+func (*CanceledError) IsProcessCanceled() bool { return true }

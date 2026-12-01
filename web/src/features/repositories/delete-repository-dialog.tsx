@@ -16,6 +16,7 @@ import {
   type Repository,
 } from "@/gen/syncr/v1/restic_pb";
 import { ScheduleService, type Schedule } from "@/gen/syncr/v1/schedules_pb";
+import { useBackendMap } from "@/hooks/use-backends";
 import { fieldViolations } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 
@@ -75,10 +76,11 @@ function Body({
   const [workerId, setWorkerId] = useState("");
   const [nameError, setNameError] = useState<string | undefined>();
   const [workerError, setWorkerError] = useState<string | undefined>();
-  const local = isLocalRepository(repo);
+  const backends = useBackendMap();
+  const local = isLocalRepository(repo, backends);
   const where = locationText(repo);
   // The typed name is checked by TypedConfirmDialog; here only the worker.
-  const ready = canDelete(repo, { deleteData, typedName: repo.name, workerId });
+  const ready = canDelete(repo, { deleteData, typedName: repo.name, workerId }, backends);
 
   const confirm = async (typed: string) => {
     setNameError(undefined);
