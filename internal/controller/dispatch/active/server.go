@@ -84,6 +84,9 @@ type Options struct {
 	// proxy overwrites it.
 	ClientKey ClientKeyFunc
 
+	// Now supplies the current time for extending Poll connection deadlines;
+	// nil defaults to time.Now.
+	Now func() time.Time
 	// Logger defaults to discarding.
 	Logger *slog.Logger
 }
@@ -97,6 +100,7 @@ type Server struct {
 	limiter   Limiter
 	clientKey ClientKeyFunc
 	pollGrace time.Duration
+	now       func() time.Time
 	log       *slog.Logger
 
 	mux *http.ServeMux
@@ -117,8 +121,12 @@ func New(opts Options) (*Server, error) {
 		limiter:   opts.EnrollLimiter,
 		clientKey: opts.ClientKey,
 		pollGrace: cmp.Or(opts.PollGrace, DefaultPollGrace),
+		now:       opts.Now,
 		log:       opts.Logger,
 		mux:       http.NewServeMux(),
+	}
+	if s.now == nil {
+		s.now = time.Now
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -207,7 +215,7 @@ func (s *Server) extendPollDeadlines(next http.Handler) http.Handler {
 			return
 		}
 		rc := http.NewResponseController(w)
-		deadline := time.Now().Add(s.disp.MaxWait() + s.pollGrace)
+		deadline := s.now().Add(s.disp.MaxWait() + s.pollGrace)
 		if err := errors.Join(rc.SetReadDeadline(deadline), rc.SetWriteDeadline(deadline)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			s.log.WarnContext(r.Context(), "cannot extend the deadlines of a long poll", "error", err.Error())
 		}

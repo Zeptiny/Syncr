@@ -65,9 +65,12 @@ type Deps struct {
 	// DeleteData fail with ErrFailedPrecondition ("data deletion is not
 	// available").
 	Deletions Deletions
-	Cipher    Cipher
-	Clock     Clock
-	IDs       IDGenerator
+	// Signal wakes Run when a restic_delete_data job ends; optional (New
+	// creates a private one when nil).
+	Signal *Signal
+	Cipher Cipher
+	Clock  Clock
+	IDs    IDGenerator
 	// Logger defaults to discarding. The service never logs an Input, an
 	// Update or a password.
 	Logger *slog.Logger
@@ -76,6 +79,7 @@ type Deps struct {
 // Service implements the repository use cases (see the package
 // documentation). It is safe for concurrent use.
 type Service struct {
+	*Lookup
 	repo      Repository
 	remotes   RemoteChecker
 	prober    Prober
@@ -86,7 +90,7 @@ type Service struct {
 	ids       IDGenerator
 	log       *slog.Logger
 	cfg       Config
-	wake      chan struct{}
+	signal    *Signal
 }
 
 // New returns a Service.
@@ -102,9 +106,18 @@ func New(d Deps, cfg Config) (*Service, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	sig := d.Signal
+	if sig == nil {
+		sig = NewSignal()
+	}
+	lookup, err := NewLookup(d.Repo, d.Cipher)
+	if err != nil {
+		return nil, err
+	}
 	return &Service{
-		repo: d.Repo, remotes: d.Remotes, prober: d.Prober, backends: d.Backends, deletions: d.Deletions,
-		cipher: d.Cipher, clock: d.Clock, ids: d.IDs, log: log, cfg: cfg, wake: make(chan struct{}, 1),
+		Lookup: lookup,
+		repo:   d.Repo, remotes: d.Remotes, prober: d.Prober, backends: d.Backends, deletions: d.Deletions,
+		cipher: d.Cipher, clock: d.Clock, ids: d.IDs, log: log, cfg: cfg, signal: sig,
 	}, nil
 }
 
@@ -555,65 +568,7 @@ func (s *Service) RefreshStats(ctx context.Context, actor domain.Actor, id domai
 // equal to its DeletionJobID; zero for jobs run by hand and for
 // schedules): ErrRepositoryDeleting otherwise. It implements the jobs and
 // schedules services' RepositoryChecker.
-func (s *Service) UsableRepository(ctx context.Context, owner domain.UserID, id domain.ResticRepoID, jobID domain.JobID) (name string, remoteID domain.RemoteID, err error) {
-	r, err := s.owned(ctx, owner, id)
-	if err != nil {
-		return "", domain.RemoteID{}, fmt.Errorf("check repository: %w", err)
-	}
-	if r.Deleting && (jobID.IsZero() || jobID != r.DeletionJobID) {
-		return "", domain.RemoteID{}, fmt.Errorf("check repository %s: %w", id, ErrRepositoryDeleting)
-	}
-	return r.Name, r.RemoteID, nil
-}
-
-// Names returns display references of ids, of any owner and deleted ones
-// included; missing ones are omitted. It is for listings of objects that
-// refer to repositories (jobs, schedules), never for using them.
-func (s *Service) Names(ctx context.Context, ids []domain.ResticRepoID) (map[domain.ResticRepoID]Ref, error) {
-	out := make(map[domain.ResticRepoID]Ref, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-	rs, err := s.repo.GetRepos(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("repository names: %w", err)
-	}
-	for _, r := range rs {
-		out[r.ID] = Ref{ID: r.ID, OwnerID: r.OwnerID, Name: r.Name, RemoteID: r.RemoteID, Deleted: r.Deleted()}
-	}
-	return out, nil
-}
-
-// Resolve returns the live repository id of owner with its decrypted
-// password, for a job or probe spec: ErrUnknownRepository (which matches
-// ErrNotFound) otherwise. A repository whose data is being deleted
-// resolves too: its older jobs and its deletion job still run. A stored
-// password that cannot be decrypted (a lost or rotated-out secrets key)
-// is ErrFailedPrecondition: retrying cannot help. The result holds the
-// password: never log or store it.
-func (s *Service) Resolve(ctx context.Context, owner domain.UserID, id domain.ResticRepoID) (Resolved, error) {
-	r, err := s.owned(ctx, owner, id)
-	if err != nil {
-		return Resolved{}, fmt.Errorf("resolve repository: %w", err)
-	}
-	password, err := s.open(r)
-	if err != nil {
-		return Resolved{}, fmt.Errorf("resolve repository %s: %w", id, err)
-	}
-	return Resolved{ID: r.ID, OwnerID: r.OwnerID, Name: r.Name, RemoteID: r.RemoteID, Path: r.Path, Password: password, ResticID: r.ResticID}, nil
-}
-
-// open decrypts r's password. The cause of a failure names no secret.
-func (s *Service) open(r Repo) (string, error) {
-	if len(r.PasswordEnc) == 0 {
-		return "", fmt.Errorf("%w: the repository has no stored password", domain.ErrFailedPrecondition)
-	}
-	plain, err := s.cipher.Decrypt(r.PasswordEnc, PasswordAD(r.ID))
-	if err != nil {
-		return "", fmt.Errorf("%w: the repository's password cannot be read: %w", domain.ErrFailedPrecondition, err)
-	}
-	return string(plain), nil
-}
+// UsableRepository, Names, Resolve and open are provided by the embedded *Lookup.
 
 // ---------------------------------------------------------------------------
 // Pure helpers

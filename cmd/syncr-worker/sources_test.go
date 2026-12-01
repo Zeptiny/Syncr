@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,38 @@ import (
 	"github.com/Zeptiny/Syncr/internal/worker/paths"
 	"github.com/Zeptiny/Syncr/internal/worker/sourcestate"
 )
+
+// TestBuildWorkerSweepsMountsBeforeTouchingDataDir proves ADR 0020's startup
+// invariant: stale mounts under <data_dir>/sources/mount are swept before
+// buildWorker creates directories, writes the data marker, or resolves tools.
+func TestBuildWorkerSweepsMountsBeforeTouchingDataDir(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var order []string
+	f.deps.sweepMounts = func(_ context.Context, _ mount.Starter, dir string, _ *slog.Logger) ([]string, error) {
+		order = append(order, "sweep")
+		if dir != paths.MountsDir(f.cfg.DataDir) {
+			t.Errorf("sweep dir = %q, want %q", dir, paths.MountsDir(f.cfg.DataDir))
+		}
+		if _, err := os.Lstat(filepath.Join(f.cfg.DataDir, paths.DataMarkerName)); err == nil {
+			t.Errorf("data marker already exists before mount sweep")
+		}
+		if _, err := os.Lstat(paths.ScratchDir(f.cfg.DataDir)); err == nil {
+			t.Errorf("scratch dir already exists before mount sweep")
+		}
+		return nil, nil
+	}
+	f.deps.detectMount = func(_ context.Context, _ *mount.Mounter, _ mount.DetectOptions) (bool, string) {
+		order = append(order, "detect")
+		return false, mount.ReasonOff
+	}
+	if _, err := f.build(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []string{"sweep", "detect"}) {
+		t.Errorf("startup order = %v, want [sweep detect]", order)
+	}
+}
 
 // fakeDetect answers the mount detection and records its options.
 type fakeDetect struct {

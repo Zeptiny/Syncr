@@ -15,6 +15,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/backend"
 	"github.com/Zeptiny/Syncr/internal/domain"
 	"github.com/Zeptiny/Syncr/internal/jobkind"
+	"github.com/Zeptiny/Syncr/internal/link"
 )
 
 // addCrypt makes a live encrypted remote of alice that stores its data at
@@ -36,7 +37,7 @@ func (e *env) addCrypt(name string, wrapped domain.RemoteID, path string) domain
 func TestLaunchChecksWithRemotes(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	w := e.addWorker(worker{name: "nas", online: true, kinds: []string{"rclone_transfer", "rclone_bisync"}, features: []string{"rclone.bisync"}})
+	w := e.addWorker(worker{name: "nas", online: true, kinds: []string{"rclone_transfer", "rclone_bisync"}, features: []string{link.FeatureRcloneBisync, link.FeatureRcloneCrypt}})
 	bucket := e.addRemote("bucket")
 	vault := e.addCrypt("vault", bucket, "vault")
 
@@ -96,4 +97,44 @@ func mustDefinition(t *testing.T, raw string) *syncrv1.JobDefinition {
 		t.Fatal(err)
 	}
 	return def
+}
+
+// TestLabelScheduleChecksRemoteBackendFeature: on a mixed-version fleet, a
+// label schedule whose job uses a feature-gated backend (e.g. crypt) skips
+// workers that lack that backend's link feature and picks one that has it.
+func TestLabelScheduleChecksRemoteBackendFeature(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	// "a-old" sorts before "b-new" and is idle, so without the backend feature
+	// check the scheduler would pick "a-old" and fail at dispatch.
+	e.addWorker(worker{
+		name: "a-old", online: true, labels: []string{"cloud"},
+		kinds:    []string{"rclone_transfer"},
+		features: slices.DeleteFunc(link.Features(), func(f string) bool { return f == link.FeatureRcloneCrypt }),
+	})
+	upgraded := e.addWorker(worker{
+		name: "b-new", online: true, labels: []string{"cloud"},
+		kinds:    []string{"rclone_transfer"},
+		features: link.Features(),
+	})
+
+	bucket := e.addRemote("bucket")
+	vault := e.addCrypt("vault", bucket, "vault")
+	in := e.input("encrypted-copy", schedules.Target{Label: "cloud"})
+	in.Definition = []byte(fmt.Sprintf(
+		`{"rclone_transfer":{"mode":"RCLONE_TRANSFER_MODE_COPY","source":{"path":"/data"},"destination":{"remote_id":%q,"path":"docs"}}}`,
+		vault,
+	))
+	in.RemoteIDs = []domain.RemoteID{vault}
+	sc := e.create(in)
+
+	e.clock.Set(t0.Add(time.Hour))
+	s := e.newScheduler(nil, nil)
+	e.heartbeat()
+	e.tick(s)
+
+	js := e.jobsOf(sc.ID)
+	if len(js) != 1 || js[0].WorkerID != upgraded {
+		t.Fatalf("jobs = %+v, want 1 job on upgraded worker %s", js, upgraded)
+	}
 }

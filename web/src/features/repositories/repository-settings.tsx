@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
+import { useBackendMap } from "@/hooks/use-backends";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 
@@ -58,17 +59,18 @@ export function RepositorySettings({
   const [workerId, setWorkerId] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [saving, setSaving] = useState<"details" | "password" | undefined>();
+  const backends = useBackendMap();
   const locked = repo.deleting;
-  const local = isLocalRepository(repo);
+  const local = isLocalRepository(repo, backends);
 
   const save = async (what: "details" | "password") => {
-    const local: Errors = {};
-    if (what === "details" && !name.trim()) local.name = "Give the repository a name.";
-    if (what === "password" && !password) local.password = "Enter the repository's password.";
-    if (what === "password" && isLocalRepository(repo) && !workerId)
-      local.worker = "Choose the worker whose disk holds this repository.";
-    setErrors(local);
-    if (Object.keys(local).length) return;
+    const localErrors: Errors = {};
+    if (what === "details" && !name.trim()) localErrors.name = "Give the repository a name.";
+    if (what === "password" && !password) localErrors.password = "Enter the repository's password.";
+    if (what === "password" && local && !workerId)
+      localErrors.worker = "Choose the worker whose disk holds this repository.";
+    setErrors(localErrors);
+    if (Object.keys(localErrors).length) return;
     setSaving(what);
     try {
       await update.mutateAsync({

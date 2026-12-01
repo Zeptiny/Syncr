@@ -170,6 +170,62 @@ func TestDashboardQueriesUsePartialIndexes(t *testing.T) {
 	}
 }
 
+// TestJobTotalsUsesIndexOnlyScan proves that the all-time metrics query
+// (queries/activity.sql:JobTotals) is served as an Index Only Scan of
+// jobs_totals_idx without touching the jobs heap. Any new column read by
+// JobTotals must join jobs_totals_idx's INCLUDE list.
+func TestJobTotalsUsesIndexOnlyScan(t *testing.T) {
+	s := newMigratedStore(t)
+	ctx := t.Context()
+	owner := seedUser(t, s)
+	w := newTestWorker()
+	if err := s.CreateWorker(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO jobs (id, worker_id, owner_id, kind, status, definition, created_at, queued_at, dispatched_at, started_at, finished_at)
+		SELECT gen_random_uuid(), $2, $1, 'rclone_transfer', 'succeeded', '{"rclone_transfer":{}}',
+		       now() - interval '2 minutes', now() - interval '2 minutes', now() - interval '90 seconds', now() - interval '1 minute', now()
+		FROM generate_series(1, 5000)`,
+		pgID(owner), pgID(w.ID),
+	); err != nil {
+		t.Fatal(err)
+	}
+	// VACUUM populates the visibility map so Postgres can choose an Index Only Scan.
+	if _, err := s.pool.Exec(ctx, "VACUUM ANALYZE jobs"); err != nil {
+		t.Fatal(err)
+	}
+	query := `
+		SELECT kind, worker_id, status, error_code, run_bucket,
+		       count(*)::bigint AS jobs,
+		       coalesce(sum(stat_bytes), 0)::bigint AS bytes,
+		       coalesce(sum(stat_files), 0)::bigint AS files,
+		       count(run_us)::bigint AS started,
+		       coalesce(sum(run_us), 0)::bigint AS run_us,
+		       count(wait_us)::bigint AS dispatched,
+		       coalesce(sum(wait_us), 0)::bigint AS wait_us
+		FROM (
+		    SELECT kind, worker_id, status, error_code, stat_bytes, stat_files, run_us, wait_us,
+		           (CASE WHEN run_us IS NULL THEN -1
+		                 ELSE (SELECT count(*) FROM unnest('{1000000,10000000}'::bigint[]) AS b WHERE b < run_us)
+		            END)::integer AS run_bucket
+		    FROM (
+		        SELECT kind, worker_id, status, error_code, stat_bytes, stat_files,
+		               CASE WHEN started_at IS NOT NULL AND finished_at >= started_at
+		                    THEN (extract(epoch FROM finished_at - started_at) * 1000000)::bigint END AS run_us,
+		               CASE WHEN dispatched_at IS NOT NULL AND dispatched_at >= created_at
+		                    THEN (extract(epoch FROM dispatched_at - created_at) * 1000000)::bigint END AS wait_us
+		        FROM jobs
+		        WHERE finished_at IS NOT NULL
+		    ) f
+		) j
+		GROUP BY kind, worker_id, status, error_code, run_bucket`
+	plan := explain(t, s, query, false)
+	if !strings.Contains(plan, "Index Only Scan") || !strings.Contains(plan, "jobs_totals_idx") {
+		t.Errorf("JobTotals plan did not use Index Only Scan on jobs_totals_idx:\n%s", plan)
+	}
+}
+
 // explain returns the plan of query. noSeqScan makes sequential scans
 // unattractive, so that on an empty table the plan shows whether an index
 // is usable at all.

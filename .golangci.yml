@@ -220,10 +220,16 @@ linters:
               desc: adapters must not import each other; wire them in cmd/
             - pkg: github.com/Zeptiny/Syncr/internal/adapters/memstore
               desc: adapters must not import each other; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/adapters/broker
+              desc: adapters must not import each other; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/adapters/password
+              desc: adapters must not import each other; wire them in cmd/
             - pkg: github.com/Zeptiny/Syncr/internal/adapters/secrets
               desc: adapters must not import each other; wire them in cmd/
             - pkg: github.com/Zeptiny/Syncr/internal/adapters/idgen
               desc: adapters must not import each other; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/backend
+              desc: the store persists app types; backend rules stay in internal/app
             - pkg: github.com/Zeptiny/Syncr/internal/controller
               desc: the store implements app ports and knows nothing else
             - pkg: github.com/Zeptiny/Syncr/internal/worker
@@ -244,16 +250,51 @@ linters:
               desc: adapters must not import each other; wire them in cmd/
             - pkg: github.com/Zeptiny/Syncr/internal/adapters/memstore
               desc: adapters must not import each other; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/adapters/broker
+              desc: adapters must not import each other; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/adapters/password
+              desc: adapters must not import each other; wire them in cmd/
             - pkg: github.com/Zeptiny/Syncr/internal/adapters/secrets
               desc: adapters must not import each other; wire them in cmd/
             - pkg: github.com/Zeptiny/Syncr/internal/adapters/idgen
               desc: adapters must not import each other; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/adapters/storetest
+              desc: storetest is test support; channels must not import it
             - pkg: github.com/Zeptiny/Syncr/internal/app
               desc: channels implement internal/notify only; the use cases call them
             - pkg: github.com/Zeptiny/Syncr/internal/controller
               desc: channels implement internal/notify and know nothing else
             - pkg: github.com/Zeptiny/Syncr/internal/worker
               desc: controller code must not import worker code
+
+        # Test-helper packages must never be imported by production code.
+        no-test-helpers-in-prod:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/adapters/storetest/**"
+            - "!**/internal/backend/backendtest/**"
+            - "!**/internal/notify/notifytest/**"
+            - "!**/internal/worker/ftptest/**"
+          deny:
+            - pkg: github.com/Zeptiny/Syncr/internal/adapters/storetest
+              desc: test helper package; import only from *_test.go
+            - pkg: github.com/Zeptiny/Syncr/internal/backend/backendtest
+              desc: test helper package; import only from *_test.go
+            - pkg: github.com/Zeptiny/Syncr/internal/notify/notifytest
+              desc: test helper package; import only from *_test.go
+            - pkg: github.com/Zeptiny/Syncr/internal/worker/ftptest
+              desc: test helper package; import only from *_test.go
+
+        # The development seed is wired only from the controller composition root.
+        no-devseed:
+          files:
+            - "$all"
+            - "!**/cmd/syncr-controller/**"
+            - "!**/internal/devseed/**"
+          deny:
+            - pkg: github.com/Zeptiny/Syncr/internal/devseed
+              desc: devseed is only wired from cmd/syncr-controller
 
         # Every adapter implements app ports; none knows controller internals
         # or worker code.
@@ -398,6 +439,63 @@ linters:
               desc: tests use the in-memory adapters (memstore, broker, idgen, secrets)
             - pkg: github.com/Zeptiny/Syncr/internal/adapters/notify
               desc: tests use the in-memory adapters (memstore, broker, idgen, secrets)
+
+        # Controller sibling subsystems stay independent; cmd/syncr-controller wires them.
+        controller-config:
+          list-mode: strict
+          files: ["**/internal/controller/config/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/internal/link$
+            - github.com/Zeptiny/Syncr/internal/platform/logging
+            - github.com/Zeptiny/Syncr/internal/platform/netguard
+            - github.com/Zeptiny/Syncr/internal/platform/redact
+            - github.com/Zeptiny/Syncr/internal/controller/config
+        controller-describe:
+          list-mode: strict
+          files: ["**/internal/controller/describe/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/internal/domain
+            - github.com/Zeptiny/Syncr/internal/notify$
+            - github.com/Zeptiny/Syncr/internal/jobkind
+            - github.com/Zeptiny/Syncr/internal/app/notifications
+            - github.com/Zeptiny/Syncr/internal/app/remotes
+            - github.com/Zeptiny/Syncr/internal/app/restic
+            - github.com/Zeptiny/Syncr/internal/controller/describe
+        controller-scheduler:
+          files: ["**/internal/controller/scheduler/**", "!$test"]
+          deny:
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/config
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/describe
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/dispatch
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/probe
+              desc: controller siblings stay independent; wire them in cmd/
+        controller-probe:
+          files: ["**/internal/controller/probe/**", "!$test"]
+          deny:
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/config
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/describe
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/dispatch
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/scheduler
+              desc: controller siblings stay independent; wire them in cmd/
+        controller-dispatch:
+          files: ["**/internal/controller/dispatch/**", "!$test"]
+          deny:
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/config
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/describe
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/probe
+              desc: controller siblings stay independent; wire them in cmd/
+            - pkg: github.com/Zeptiny/Syncr/internal/controller/scheduler
+              desc: controller siblings stay independent; wire them in cmd/
         worker:
           files: ["**/internal/worker/**"]
           deny:
@@ -520,6 +618,99 @@ linters:
               desc: link e2e tests use the in-memory adapters (memstore, broker, idgen, secrets)
             - pkg: github.com/Zeptiny/Syncr/cmd
               desc: link e2e tests wire the packages themselves
+
+        # Worker leaf packages stay strictly bounded so concrete runners,
+        # transports and OS primitives never leak downward.
+        worker-paths:
+          list-mode: strict
+          files: ["**/internal/worker/paths/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/internal/worker/paths
+        worker-filelock:
+          list-mode: strict
+          files: ["**/internal/worker/filelock/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/internal/worker/filelock
+        worker-atomicfile:
+          list-mode: strict
+          files: ["**/internal/worker/atomicfile/**", "!$test"]
+          allow:
+            - $gostd
+            - golang.org/x/sys
+            - github.com/Zeptiny/Syncr/internal/worker/atomicfile
+        worker-localfs:
+          list-mode: strict
+          files: ["**/internal/worker/localfs/**", "!$test"]
+          allow:
+            - $gostd
+            - golang.org/x/sys
+            - github.com/Zeptiny/Syncr/internal/worker/localfs
+        worker-proc:
+          list-mode: strict
+          files: ["**/internal/worker/proc/**", "!$test"]
+          allow:
+            - $gostd
+            - golang.org/x/sys
+            - github.com/Zeptiny/Syncr/internal/worker/proc
+        worker-datadir:
+          list-mode: strict
+          files: ["**/internal/worker/datadir/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/internal/worker/filelock
+            - github.com/Zeptiny/Syncr/internal/worker/proc
+            - github.com/Zeptiny/Syncr/internal/worker/datadir
+        worker-rcloneenv:
+          list-mode: strict
+          files: ["**/internal/worker/rcloneenv/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/gen
+            - github.com/Zeptiny/Syncr/internal/worker/rcloneenv
+        worker-hooks:
+          list-mode: strict
+          files: ["**/internal/worker/hooks/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/gen
+            - google.golang.org/protobuf
+            - github.com/Zeptiny/Syncr/internal/link$
+            - github.com/Zeptiny/Syncr/internal/worker/proc
+            - github.com/Zeptiny/Syncr/internal/worker/hooks
+        worker-tlscert:
+          list-mode: strict
+          files: ["**/internal/worker/tlscert/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/internal/worker/atomicfile
+            - github.com/Zeptiny/Syncr/internal/worker/tlscert
+        # The runner contract package defines interfaces and error helpers only;
+        # it must not import proc or concrete runners.
+        worker-runner-core:
+          list-mode: strict
+          files: ["**/internal/worker/runner/*.go", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/gen
+            - google.golang.org/protobuf
+            - github.com/Zeptiny/Syncr/internal/link$
+            - github.com/Zeptiny/Syncr/internal/worker/runner$
+        worker-runner-scrub:
+          list-mode: strict
+          files: ["**/internal/worker/runner/scrub/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/internal/worker/runner/scrub
+        worker-runner-tally:
+          list-mode: strict
+          files: ["**/internal/worker/runner/tally/**", "!$test"]
+          allow:
+            - $gostd
+            - github.com/Zeptiny/Syncr/gen
+            - github.com/Zeptiny/Syncr/internal/worker/runner$
+            - github.com/Zeptiny/Syncr/internal/worker/runner/tally
 
         # The state of two-way syncs on the worker (ADR 0018): the layout of
         # a pair's state directory, its lock and the pruning of old state. A

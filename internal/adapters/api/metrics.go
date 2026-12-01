@@ -14,6 +14,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/Zeptiny/Syncr/internal/app/dashboard"
 	"github.com/Zeptiny/Syncr/internal/app/jobs"
 	"github.com/Zeptiny/Syncr/internal/app/restic"
 	"github.com/Zeptiny/Syncr/internal/app/schedules"
@@ -31,26 +32,6 @@ func metricsRunTimeBounds() []time.Duration {
 		time.Second, 10 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute,
 		30 * time.Minute, time.Hour, 2 * time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour,
 	}
-}
-
-// Last-run states of syncr_schedule_last_run_status (an OpenMetrics state
-// set: one series per state, the current one 1). A run that is pending or
-// launching, or whose job has not finished, is active; one that launched
-// takes its job's terminal status; missed is a run that could not start in
-// time, not_started one that could not start at all, cancelled also a run
-// cancelled because its schedule was paused.
-const (
-	runStateActive      = "active"
-	runStateSucceeded   = "succeeded"
-	runStateFailed      = "failed"
-	runStateInterrupted = "interrupted"
-	runStateCancelled   = "cancelled"
-	runStateMissed      = "missed"
-	runStateNotStarted  = "not_started"
-)
-
-func runStates() []string {
-	return []string{runStateActive, runStateSucceeded, runStateFailed, runStateInterrupted, runStateCancelled, runStateMissed, runStateNotStarted}
 }
 
 // metricsHandler serves GET /metrics in the Prometheus text format (or
@@ -295,8 +276,8 @@ func (h *metricsHandler) collectSchedules(ctx context.Context, set *metricSet, a
 		}
 		set.timestamp(d.scheduleLastRun, hs.LatestRun.ScheduledFor, sc.Name)
 		if state, ok := lastRunState(hs.LatestRun); ok {
-			for _, s := range runStates() {
-				set.gauge(d.scheduleLastRunStatus, boolValue(s == state), sc.Name, s)
+			for _, s := range dashboard.AllRunStates() {
+				set.gauge(d.scheduleLastRunStatus, boolValue(s == state), sc.Name, string(s))
 			}
 		}
 	}
@@ -305,28 +286,28 @@ func (h *metricsHandler) collectSchedules(ctx context.Context, set *metricSet, a
 
 // lastRunState is the state of r in syncr_schedule_last_run_status; false
 // for a launched run whose job is unknown.
-func lastRunState(r schedules.Run) (string, bool) {
+func lastRunState(r schedules.Run) (dashboard.RunState, bool) {
 	switch r.Status {
 	case schedules.RunPending, schedules.RunLaunching:
-		return runStateActive, true
+		return dashboard.RunStateActive, true
 	case schedules.RunMissed:
-		return runStateMissed, true
+		return dashboard.RunStateMissed, true
 	case schedules.RunFailed:
-		return runStateNotStarted, true
+		return dashboard.RunStateNotStarted, true
 	case schedules.RunCancelled:
-		return runStateCancelled, true
+		return dashboard.RunStateCancelled, true
 	case schedules.RunLaunched:
 		switch r.JobStatus {
 		case domain.JobQueued, domain.JobDispatched, domain.JobRunning:
-			return runStateActive, true
+			return dashboard.RunStateActive, true
 		case domain.JobSucceeded:
-			return runStateSucceeded, true
+			return dashboard.RunStateSucceeded, true
 		case domain.JobFailed:
-			return runStateFailed, true
+			return dashboard.RunStateFailed, true
 		case domain.JobInterrupted:
-			return runStateInterrupted, true
+			return dashboard.RunStateInterrupted, true
 		case domain.JobCancelled:
-			return runStateCancelled, true
+			return dashboard.RunStateCancelled, true
 		}
 	}
 	return "", false

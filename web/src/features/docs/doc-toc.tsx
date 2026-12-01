@@ -1,5 +1,4 @@
 import { ChevronDown, TableOfContents } from "lucide-react";
-import type { DocHeading } from "virtual:syncr-docs/manifest";
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -7,6 +6,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { cn } from "@/lib/utils";
 
 import { useDocLinkHandlers } from "./doc-navigation";
+import type { DocHeading } from "./manifest";
 
 /**
  * useActiveHeading follows the heading being read: the first one in the

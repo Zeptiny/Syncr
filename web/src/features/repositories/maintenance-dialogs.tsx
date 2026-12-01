@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { docTarget, HelpLink, type DocTarget } from "@/features/docs/doc-link";
 import { JobService, type RunJobRequestSchema, type Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
+import { useBackendMap } from "@/hooks/use-backends";
 import { formatBytes } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
 import { isOnline } from "@/lib/workers";
@@ -121,6 +122,7 @@ export function MaintenanceWorkerField({
   /** help replaces the field's usual explanation. */
   help?: string;
 }) {
+  const backends = useBackendMap();
   const w = workers.find((x) => x.id === value);
   return (
     <FieldShell
@@ -130,7 +132,7 @@ export function MaintenanceWorkerField({
       help={
         w && !isOnline(w)
           ? `${w.name} is offline: the job waits until it is back.`
-          : isLocalRepository(repository)
+          : isLocalRepository(repository, backends)
             ? "This repository is on a worker's disk: choose that worker."
             : (help ?? "The worker that runs restic.")
       }

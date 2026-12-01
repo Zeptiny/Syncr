@@ -2,9 +2,8 @@
 // every query word must match the start of a word in the section's page
 // title, heading or text; matches in titles and headings rank higher.
 
-import type { DocSearchIndex } from "virtual:syncr-docs/search";
-
 import type { DocPage } from "./docs.gen";
+import type { DocSearchIndex } from "./load";
 
 /** normalize lowercases and drops diacritics, so "Resumé" finds "resume". */
 export function normalize(text: string): string {

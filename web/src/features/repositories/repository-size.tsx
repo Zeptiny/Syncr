@@ -15,6 +15,7 @@ import {
 import { DocLink } from "@/features/docs/doc-link";
 import type { Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
+import { useBackendMap } from "@/hooks/use-backends";
 import { errorMessage } from "@/lib/errors";
 import { formatBytes, formatCount } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
@@ -86,12 +87,13 @@ export function RepositorySizeCard({
   pending: boolean;
   onMeasure: (workerId: string) => void;
 }) {
+  const backends = useBackendMap();
   const f = storageFigures(repo.stats);
   // Compression's saving, in whole percent; none below half a percent.
   const saved = f?.saving !== undefined && f.saving >= 0.5 ? Math.round(f.saving) : undefined;
   const off = pending || repo.deleting;
   const label = f ? "Measure again" : "Measure";
-  const local = isLocalRepository(repo);
+  const local = isLocalRepository(repo, backends);
   const choices = (
     <DropdownMenuContent align="end" className="min-w-52">
       <DropdownMenuLabel className="text-xs text-muted-foreground">
