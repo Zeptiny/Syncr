@@ -75,6 +75,6 @@
   },
   "overrides": {
     "@connectrpc/connect-query-core": "2.2.0",
-    "@tanstack/query-core": "5.100.14"
+    "@tanstack/query-core": "5.108.6"
   }
 }
