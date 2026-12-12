@@ -20,18 +20,24 @@
 //     worker), one not reachable keeps it waiting (offline, never
 //     connected, or not seen within workers.LaunchWithin, 30s, although
 //     still shown online: a worker that just went to sleep), and a
-//     reachable one that reports it cannot run the kind (it does not list
-//     it, or lacks a link feature it requires) fails it and pauses the
-//     schedule (worker_outdated), as does a reachable one that cannot run
-//     hooks when the definition names some (worker_outdated) or does not
-//     define one of them (invalid_definition, naming them); a label
-//     without a worker that may run it fails it (no_worker_with_label, no
-//     pause), and otherwise the least busy reachable worker with the label
-//     that runs the kind, with its link features and operating system, and
-//     that defines every hook the definition names, is
-//     chosen (fewest unfinished jobs, then name), or the run waits. What
-//     the workers reported is their latest Hello, a hint: the dispatcher
-//     checks the chosen worker's current process again.
+//     reachable one is checked with jobkind's WorkerRequirements (what the
+//     schedule's remotes are, read only now, once per pass, also for the
+//     job's creation, and the effective time limit, Deps.TimeLimits): one
+//     that cannot run the kind (it does not list it, or lacks a link
+//     feature it requires), the definition (a feature of its options), its
+//     remotes' backends (an encrypted remote) or its time limit (its own,
+//     or jobs.default_max_runtime) fails it and pauses the schedule
+//     (worker_outdated), as does one that cannot run hooks when the
+//     definition names some (worker_outdated) or does not define one of
+//     them (invalid_definition, naming them); a label without a worker that
+//     may run it fails it (no_worker_with_label, no pause), and otherwise
+//     the least busy reachable worker with the label that passes the same
+//     checks is chosen (fewest unfinished jobs, then name), or the run
+//     waits. Whether a worker can use a backup of a remote's method (mount,
+//     mirror) is left to the dispatcher (tool_unavailable, no pause): the
+//     worker's machine may be set up meanwhile. What the workers reported
+//     is their latest Hello, a hint: the dispatcher checks the chosen
+//     worker's current process again.
 //  3. launches in two idempotent phases: MarkLaunching reserves a job ID on
 //     the run (pending -> launching, a compare-and-swap), jobs.Create
 //     creates the job with that ID (ErrAlreadyExists counts as success),

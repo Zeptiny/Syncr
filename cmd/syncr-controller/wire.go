@@ -13,7 +13,6 @@ import (
 	"os"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -37,6 +36,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/backend"
 	"github.com/Zeptiny/Syncr/internal/backend/builtin"
 	controllerconfig "github.com/Zeptiny/Syncr/internal/controller/config"
+	"github.com/Zeptiny/Syncr/internal/controller/describe"
 	"github.com/Zeptiny/Syncr/internal/controller/dispatch"
 	"github.com/Zeptiny/Syncr/internal/controller/dispatch/active"
 	"github.com/Zeptiny/Syncr/internal/controller/dispatch/passive"
@@ -183,7 +183,7 @@ type services struct {
 
 	// describer describes jobs for their notifications (the outbox's and
 	// the dev seed's).
-	describer jobDescriber
+	describer *describe.JobDescriber
 
 	// restic are the repository use cases; its Run loop completes data
 	// deletions. probes serves the API's ProbeService, and seedProbes are
@@ -215,61 +215,6 @@ func passiveClientConfig(p controllerconfig.Probe) passive.ClientConfig {
 	return passive.ClientConfig{ProbeTimeout: probeConfig(p).Wait()}
 }
 
-// lazyRestic is the restic service as the services built before it use it:
-// the jobs service (the repository of a new job), the job describer (the
-// repositories' names), the jobFinished notifier (Wake) and the
-// dispatcher's spec builder (a job's repository with its password). The
-// restic service needs the probe runner, which needs the jobs and workers
-// services, which need these; set breaks that cycle. Nothing calls it
-// before newServices has set it.
-type lazyRestic struct {
-	svc atomic.Pointer[restic.Service]
-}
-
-var (
-	_ jobs.RepositoryChecker = (*lazyRestic)(nil)
-	_ repositoryNames        = (*lazyRestic)(nil)
-	_ dispatch.Repos         = (*lazyRestic)(nil)
-)
-
-func (l *lazyRestic) set(s *restic.Service) { l.svc.Store(s) }
-
-// UsableRepository implements jobs.RepositoryChecker. Before set it fails
-// closed, as a job service without repositories does.
-func (l *lazyRestic) UsableRepository(ctx context.Context, owner domain.UserID, id domain.ResticRepoID, jobID domain.JobID) (string, domain.RemoteID, error) {
-	s := l.svc.Load()
-	if s == nil {
-		return "", domain.RemoteID{}, fmt.Errorf("repositories are not available yet: %w", domain.ErrUnavailable)
-	}
-	return s.UsableRepository(ctx, owner, id, jobID)
-}
-
-// Names implements repositoryNames.
-func (l *lazyRestic) Names(ctx context.Context, ids []domain.ResticRepoID) (map[domain.ResticRepoID]restic.Ref, error) {
-	s := l.svc.Load()
-	if s == nil {
-		return nil, fmt.Errorf("repositories are not available yet: %w", domain.ErrUnavailable)
-	}
-	return s.Names(ctx, ids)
-}
-
-// Resolve implements dispatch.Repos. Before set the repository is
-// unavailable, as a spec built then is retried.
-func (l *lazyRestic) Resolve(ctx context.Context, owner domain.UserID, id domain.ResticRepoID) (restic.Resolved, error) {
-	s := l.svc.Load()
-	if s == nil {
-		return restic.Resolved{}, fmt.Errorf("repositories are not available yet: %w", domain.ErrUnavailable)
-	}
-	return s.Resolve(ctx, owner, id)
-}
-
-// Wake asks the restic service to complete data deletions soon.
-func (l *lazyRestic) Wake() {
-	if s := l.svc.Load(); s != nil {
-		s.Wake()
-	}
-}
-
 // loginLimits are the rate limits of credential checks: per client IP
 // burst 10, then 1 every 30 s; per username burst 5, then 1 a minute;
 // setup attempts burst 5, then 1 a minute, globally.
@@ -296,17 +241,11 @@ func sendTestLimit() ratelimit.Config {
 // service (a saved schedule or Run now wakes it) and the scheduler, which
 // breaks their construction cycle.
 //
-// Restic (Milestone 5), in construction order: the probe broker shares
-// the Hub and is the dispatcher's Probes; the probe runner asks workers
-// through it (on a seeded controller through devseed.Probes, whose demo
-// workers do not exist); the data deleter starts restic_delete_data jobs;
-// the restic service uses both, checks the repository of new jobs and
-// schedules, and resolves repositories with their passwords when the
-// dispatcher builds a spec. A finished restic_delete_data job wakes it
-// (jobFinished) to complete the deletion. lazyRestic breaks the cycle
-// restic -> probe runner -> jobs -> restic. The dispatcher's spec builder
-// is built before the jobs service, which records the time limit it
-// computes when a worker accepts a job (Job.time_limit).
+// Restic (acyclic construction): restic.NewLookup supplies the store-backed
+// repository read/resolve operations needed by jobs, dispatch and
+// notifications, and restic.NewSignal supplies the wake-up channel for
+// finished restic_delete_data jobs, so every service is constructed once
+// with pure constructor injection.
 func newServices(cfg controllerconfig.Config, st store, cipher *secrets.Keyring, log *slog.Logger) (*services, error) {
 	hub := dispatch.NewHub()
 	clk := clock.System{}
@@ -327,9 +266,13 @@ func newServices(cfg controllerconfig.Config, st store, cipher *secrets.Keyring,
 	if err != nil {
 		return nil, fmt.Errorf("job kinds: %w", err)
 	}
-	repos := &lazyRestic{}
-	describer := jobDescriber{kinds: kinds, remotes: rs, repos: repos}
-	specs, err := dispatch.NewSpecs(rs, repos, kinds, dispatch.SpecsConfig{DefaultMaxRuntime: cfg.Jobs.DefaultMaxRuntime})
+	repoLookup, err := restic.NewLookup(st, cipher)
+	if err != nil {
+		return nil, fmt.Errorf("restic lookup: %w", err)
+	}
+	resticSig := restic.NewSignal()
+	describer := describe.New(kinds, rs, repoLookup)
+	specs, err := dispatch.NewSpecs(rs, repoLookup, kinds, dispatch.SpecsConfig{DefaultMaxRuntime: cfg.Jobs.DefaultMaxRuntime})
 	if err != nil {
 		return nil, fmt.Errorf("jobs.default_max_runtime: %w", err)
 	}
@@ -361,7 +304,7 @@ func newServices(cfg controllerconfig.Config, st store, cipher *secrets.Keyring,
 	sig := scheduler.NewSignal()
 	js, err := jobs.New(jobs.Deps{
 		Jobs: st, Samples: st, Activity: st, Clock: clk, IDs: ids,
-		Broker: broker.New(), Notifier: jobFinished{ns, sig, repos}, Waker: hub, Remotes: rs, Repositories: repos,
+		Broker: broker.New(), Notifier: jobFinished{ns, sig, resticSig}, Waker: hub, Remotes: rs, Repositories: repoLookup,
 		TimeLimits: specs, Logger: log.With("component", "jobs"),
 	}, jobs.Config{SampleRetention: cfg.Jobs.SampleRetention, KeepSamples: cfg.Jobs.KeepSamples()})
 	if err != nil {
@@ -407,13 +350,12 @@ func newServices(cfg controllerconfig.Config, st store, cipher *secrets.Keyring,
 		return nil, fmt.Errorf("data deleter: %w", err)
 	}
 	resticSvc, err := restic.New(restic.Deps{
-		Repo: st, Remotes: rs, Prober: runner, Deletions: deleter, Backends: backends, Cipher: cipher, Clock: clk, IDs: ids,
+		Repo: st, Remotes: rs, Prober: runner, Deletions: deleter, Signal: resticSig, Backends: backends, Cipher: cipher, Clock: clk, IDs: ids,
 		Logger: log.With("component", "restic"),
 	}, restic.Config{})
 	if err != nil {
 		return nil, fmt.Errorf("restic service: %w", err)
 	}
-	repos.set(resticSvc)
 	dcfg := dispatch.DefaultConfig()
 	dcfg.LostAfter = cfg.Workers.LostAfter
 	disp, err := dispatch.New(dispatch.Deps{
@@ -436,7 +378,7 @@ func newServices(cfg controllerconfig.Config, st store, cipher *secrets.Keyring,
 	}
 	sched, err := scheduler.New(scheduler.Deps{
 		Schedules: notifyingSchedules{Service: ss, outbox: ns}, Jobs: js, Workers: ws, Kinds: kinds, Remotes: rs, Owners: us,
-		IDs: ids, Clock: clk, Signal: sig, Logger: log.With("component", "scheduler"),
+		TimeLimits: specs, IDs: ids, Clock: clk, Signal: sig, Logger: log.With("component", "scheduler"),
 	}, scheduler.Config{Tick: cfg.Schedules.Tick})
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
@@ -545,76 +487,6 @@ func (a adminChecker) IsAdmin(ctx context.Context, id domain.UserID) (bool, erro
 		return false, fmt.Errorf("get user %s: %w", id, err)
 	}
 	return u.Role == domain.RoleAdmin, nil
-}
-
-// remoteNames is the remotes service as jobDescriber uses it.
-type remoteNames interface {
-	Names(ctx context.Context, ids []domain.RemoteID) (map[domain.RemoteID]remotes.Ref, error)
-}
-
-// repositoryNames is the restic service as jobDescriber uses it.
-type repositoryNames interface {
-	Names(ctx context.Context, ids []domain.ResticRepoID) (map[domain.ResticRepoID]restic.Ref, error)
-}
-
-// jobDescriber is the notification outbox's notifications.JobDescriber: it
-// decodes a job's stored definition, names the remotes and the restic
-// repository it refers to (remotes.Names and restic.Names: deleted ones
-// included, so a job whose remote or repository was deleted since still
-// names it) and describes it with its kind (jobkind.Registry.Describe), as
-// the web UI's jobs list does. It also gives the kind's label ("Backup")
-// and the details of the job's result (jobkind.Registry.Summarize), as the
-// job's page shows them. Only remotes and repositories of the job's owner
-// are named; any other (which a checked definition cannot refer to) is an
-// "Unknown remote" or "Unknown repository". repos may be nil: no
-// repository is named then.
-type jobDescriber struct {
-	kinds   *jobkind.Registry
-	remotes remoteNames
-	repos   repositoryNames
-}
-
-var _ notifications.JobDescriber = jobDescriber{}
-
-// DescribeJob implements notifications.JobDescriber. A definition that
-// cannot be decoded, or is not of kind, gets no description; a definition
-// the current rules reject is described without names.
-func (d jobDescriber) DescribeJob(ctx context.Context, owner domain.UserID, kind string, definition, output []byte) (notifications.JobDescription, error) {
-	def, err := jobkind.Unmarshal(definition)
-	if err != nil || jobkind.KindOf(def) != kind {
-		// Not an error to retry: the definition will not decode later.
-		return notifications.JobDescription{}, nil
-	}
-	names := jobkind.Names{Remotes: map[domain.RemoteID]string{}, Repositories: map[domain.ResticRepoID]string{}}
-	if _, refs, err := d.kinds.Check(def); err == nil {
-		if len(refs.RemoteIDs) > 0 {
-			rs, err := d.remotes.Names(ctx, refs.RemoteIDs)
-			if err != nil {
-				return notifications.JobDescription{}, fmt.Errorf("describe a %s job: %w", kind, err)
-			}
-			for id, r := range rs {
-				if r.OwnerID == owner {
-					names.Remotes[id] = r.Name
-				}
-			}
-		}
-		if ids := refs.RepositoryIDs(); len(ids) > 0 && d.repos != nil {
-			rs, err := d.repos.Names(ctx, ids)
-			if err != nil {
-				return notifications.JobDescription{}, fmt.Errorf("describe a %s job: %w", kind, err)
-			}
-			for id, r := range rs {
-				if r.OwnerID == owner {
-					names.Repositories[id] = r.Name
-				}
-			}
-		}
-	}
-	desc := notifications.JobDescription{Text: d.kinds.Describe(def, names), KindLabel: d.kinds.Label(kind)}
-	for _, detail := range d.kinds.Summarize(kind, def, output) {
-		desc.Details = append(desc.Details, notify.Fact{Label: detail.Label, Value: detail.Value})
-	}
-	return desc, nil
 }
 
 // workerChecker adapts the workers service to schedules.WorkerChecker: its
@@ -812,7 +684,9 @@ func newHandler(lifetime context.Context, cfg controllerconfig.Config, ac apiCon
 		Users:            svc.users,
 		Workers:          svc.adminWorkers,
 		Jobs:             svc.jobs,
+		Activity:         svc.jobs,
 		TimeLimits:       svc.specs,
+		Clock:            clock.System{}.Now,
 		Kinds:            svc.kinds,
 		Remotes:          svc.remotes,
 		Backends:         svc.backends,
@@ -838,6 +712,7 @@ func newHandler(lifetime context.Context, cfg controllerconfig.Config, ac apiCon
 		Workers:    svc.adminWorkers,
 		Lifetime:   lifetime,
 		ClientKey:  enrollClientKey(cfg.HTTP, ac.clientIP),
+		Now:        clock.System{}.Now,
 		Logger:     log.With("component", "link"),
 	})
 	if err != nil {
@@ -919,9 +794,9 @@ func serve(ctx context.Context, cfg controllerconfig.Config, info version.Info, 
 	if err != nil {
 		return err
 	}
-	var certs *certReloader
+	var certs *httpserver.CertReloader
 	if cfg.HTTP.TLS() {
-		if certs, err = newCertReloader(cfg.HTTP.TLSCertFile, cfg.HTTP.TLSKeyFile, log); err != nil {
+		if certs, err = httpserver.NewCertReloader(cfg.HTTP.TLSCertFile, cfg.HTTP.TLSKeyFile, log); err != nil {
 			return err
 		}
 	}
@@ -988,6 +863,7 @@ func serve(ctx context.Context, cfg controllerconfig.Config, info version.Info, 
 		NewLoop: passive.DispatchLoops(svc.disp),
 		Client:  passiveClientConfig(cfg.Probe),
 		Wake:    svc.wake,
+		Now:     clock.System{}.Now,
 		Logger:  log.With("component", "passive"),
 	})
 	if err != nil {
@@ -1141,80 +1017,6 @@ func (w *wakingWorkers) Remove(ctx context.Context, id domain.WorkerID) error {
 	err := w.Service.Remove(ctx, id)
 	w.notify()
 	return err
-}
-
-// certReloader serves the certificate in http.tls_cert_file and reloads it
-// when the files change (a renewed certificate needs no restart).
-type certReloader struct {
-	certFile, keyFile string
-	log               *slog.Logger
-
-	mu      sync.Mutex
-	cert    *tls.Certificate
-	modTime time.Time
-	checked time.Time
-}
-
-// certCheckInterval is how often the files are checked for changes.
-const certCheckInterval = time.Minute
-
-func newCertReloader(certFile, keyFile string, log *slog.Logger) (*certReloader, error) {
-	r := &certReloader{certFile: certFile, keyFile: keyFile, log: log}
-	if err := r.load(time.Now()); err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
-func (r *certReloader) load(now time.Time) error {
-	mt, err := latestModTime(r.certFile, r.keyFile)
-	if err != nil {
-		return fmt.Errorf("http.tls_cert_file/http.tls_key_file: %w", err)
-	}
-	r.checked = now
-	if r.cert != nil && mt.Equal(r.modTime) {
-		return nil
-	}
-	c, err := tls.LoadX509KeyPair(r.certFile, r.keyFile)
-	if err != nil {
-		return fmt.Errorf("http.tls_cert_file/http.tls_key_file: %w", err)
-	}
-	if r.cert != nil {
-		r.log.Info("tls certificate reloaded", "cert_file", r.certFile)
-	}
-	r.cert, r.modTime = &c, mt
-	return nil
-}
-
-// GetCertificate implements tls.Config.GetCertificate. If a reload fails,
-// the previous certificate stays in use and the error is logged.
-func (r *certReloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if now := time.Now(); now.Sub(r.checked) >= certCheckInterval {
-		if err := r.load(now); err != nil {
-			r.log.Error("tls certificate reload failed; serving the previous one", "error", err.Error())
-		}
-	}
-	if r.cert == nil {
-		return nil, errors.New("no tls certificate loaded")
-	}
-	return r.cert, nil
-}
-
-// latestModTime returns the newer modification time of two files.
-func latestModTime(a, b string) (time.Time, error) {
-	var latest time.Time
-	for _, f := range []string{a, b} {
-		fi, err := os.Stat(f)
-		if err != nil {
-			return time.Time{}, err
-		}
-		if fi.ModTime().After(latest) {
-			latest = fi.ModTime()
-		}
-	}
-	return latest, nil
 }
 
 // Compile-time check: the API serves the controller's probe use cases

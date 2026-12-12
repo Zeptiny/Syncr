@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { ProbeEntryType, type ResticSnapshot } from "@/gen/syncr/v1/link_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
+import { useBackendMap } from "@/hooks/use-backends";
 import { fieldViolations } from "@/lib/errors";
 import { formatBytes, formatDateTime, tsDate } from "@/lib/format";
 import { scanErrorText } from "@/lib/scans";
@@ -83,11 +84,12 @@ export function SearchPage({
     workerId: "",
   });
   const workers = useQuery(WorkerAdminService.method.listWorkers, {});
+  const backends = useBackendMap();
   const repo = repoQ.data?.repository;
-  const local = isLocalRepository(repo);
+  const local = isLocalRepository(repo, backends);
   const ignoreCase = icase !== false;
   const requested = useRunRequested();
-  const enabled = requested && !!repo && !!q && (!local || !!worker);
+  const enabled = requested && !!repo && !!q && (!!worker || (backends.size > 0 && !local));
   const find = useQuery(
     ResticService.method.findInRepository,
     {

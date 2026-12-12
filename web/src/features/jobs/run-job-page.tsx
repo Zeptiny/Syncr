@@ -24,8 +24,6 @@ import { errorMessage, fieldViolations } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 import { isResticKind } from "@/lib/status";
 
-import { draftRunJob, type ParsedDraft } from "../files/job-drafts";
-
 import {
   definitionError,
   definitionState,
@@ -37,17 +35,13 @@ import {
   validateDefinition,
   type DefinitionErrors,
   type EditableKind,
-  type JobDefinitionState,
 } from "./definition";
+import { draftRunJob, type ParsedDraft, type RunJobState } from "./drafts";
 import { noChecksumLookup, type NoChecksumLookup } from "./checksums";
 import { copyWorkerProblem } from "./copy-definition";
 import { JobDefinitionEditor } from "./job-definition-editor";
 
-/** RunJobState is the run-job form: a worker and the job definition. */
-export interface RunJobState {
-  workerId: string;
-  definition: JobDefinitionState;
-}
+export type { RunJobState };
 
 type Errors = DefinitionErrors & { worker?: string };
 

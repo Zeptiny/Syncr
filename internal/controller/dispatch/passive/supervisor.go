@@ -63,6 +63,9 @@ type SupervisorOptions struct {
 	// MinRestart and MaxRestart bound the exponential backoff before a
 	// crashed loop is restarted.
 	MinRestart, MaxRestart time.Duration
+	// Now supplies the current time for restart backoff resets; nil defaults
+	// to time.Now.
+	Now func() time.Time
 	// Logger defaults to discarding.
 	Logger *slog.Logger
 }
@@ -77,6 +80,7 @@ type Supervisor struct {
 	wake       <-chan struct{}
 	minRestart time.Duration
 	maxRestart time.Duration
+	now        func() time.Time
 	log        *slog.Logger
 
 	mu    sync.Mutex
@@ -109,11 +113,15 @@ func NewSupervisor(opts SupervisorOptions) (*Supervisor, error) {
 		resync:     cmp.Or(opts.Resync, DefaultResync),
 		wake:       opts.Wake,
 		minRestart: cmp.Or(opts.MinRestart, DefaultMinRestart),
+		now:        opts.Now,
 		log:        opts.Logger,
 		loops:      make(map[domain.WorkerID]*managed),
 		failed:     make(map[domain.WorkerID]string),
 	}
 	s.maxRestart = max(cmp.Or(opts.MaxRestart, DefaultMaxRestart), s.minRestart)
+	if s.now == nil {
+		s.now = time.Now
+	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
@@ -247,12 +255,12 @@ func (s *Supervisor) supervise(ctx context.Context, id domain.WorkerID, loop Loo
 	defer close(done)
 	var backoff time.Duration
 	for {
-		started := time.Now()
+		started := s.now()
 		err := runLoop(ctx, loop)
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Since(started) >= s.maxRestart {
+		if s.now().Sub(started) >= s.maxRestart {
 			backoff = 0 // it ran fine for a while
 		}
 		backoff = min(max(2*backoff, s.minRestart), s.maxRestart)

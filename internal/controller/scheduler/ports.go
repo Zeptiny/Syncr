@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/app/jobs"
 	"github.com/Zeptiny/Syncr/internal/app/remotes"
 	"github.com/Zeptiny/Syncr/internal/app/schedules"
@@ -59,6 +60,14 @@ type Workers interface {
 // is not a live remote of owner.
 type Remotes interface {
 	Infos(ctx context.Context, owner domain.UserID, ids []domain.RemoteID) (map[domain.RemoteID]remotes.Info, error)
+}
+
+// TimeLimits computes the time limit a job of definition def runs with:
+// its max_runtime, else the controller's jobs.default_max_runtime; zero
+// for none (*dispatch.Specs). The worker pick then asks for the time limit
+// feature exactly when the dispatcher will.
+type TimeLimits interface {
+	TimeLimit(def *syncrv1.JobDefinition) time.Duration
 }
 
 // Owners tells whether a schedule's owner may still run jobs

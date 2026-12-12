@@ -83,6 +83,11 @@ export interface M5Options {
    * both are on.
    */
   copy?: boolean;
+  /**
+   * backends, if set, answers ListBackends in place of the fixtures' (a
+   * test delays it to see a page before the descriptors arrive).
+   */
+  backends?: () => Promise<{ backends: typeof fx.backends }>;
 }
 
 /**
@@ -177,7 +182,9 @@ export function m5Api(now: number, user: "admin" | "alice" = "admin", opts: M5Op
         listRemotes: () => ({ remotes: user === "admin" ? remotes : [] }),
         getRemote: (req) => ({ remote: remotes.find((r) => r.id === req.remoteId) }),
       });
-      router.service(BackendService, { listBackends: () => ({ backends: fx.backends }) });
+      router.service(BackendService, {
+        listBackends: opts.backends ?? (() => ({ backends: fx.backends })),
+      });
       router.service(ScheduleService, {
         listSchedules: (req) => ({
           schedules: schedules.filter(

@@ -37,7 +37,7 @@ import {
   toUnlockRequest,
   type MaintenanceErrors,
 } from "./maintenance";
-import { isLocalRepository } from "./model";
+import { useLocalRepository } from "./use-local-repository";
 
 /** MaintenanceDialogProps configures the dialogs that start a maintenance job. */
 export interface MaintenanceDialogProps {
@@ -121,6 +121,7 @@ export function MaintenanceWorkerField({
   /** help replaces the field's usual explanation. */
   help?: string;
 }) {
+  const local = useLocalRepository(repository);
   const w = workers.find((x) => x.id === value);
   return (
     <FieldShell
@@ -130,7 +131,7 @@ export function MaintenanceWorkerField({
       help={
         w && !isOnline(w)
           ? `${w.name} is offline: the job waits until it is back.`
-          : isLocalRepository(repository)
+          : local
             ? "This repository is on a worker's disk: choose that worker."
             : (help ?? "The worker that runs restic.")
       }

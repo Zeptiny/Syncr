@@ -23,6 +23,7 @@ import {
 import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { pathCrumbs } from "@/lib/paths";
 
+import type { JobDraft } from "../jobs/drafts";
 import {
   backupDraft,
   bisyncDraft,
@@ -30,7 +31,6 @@ import {
   remoteBackupDraft,
   transferDraft,
   type DraftTarget,
-  type JobDraft,
 } from "./job-drafts";
 import { itemsText } from "./transfer";
 

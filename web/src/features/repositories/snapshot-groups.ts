@@ -3,6 +3,7 @@
 // order. No React here, so it is easy to test.
 import type { ResticSnapshot } from "@/gen/syncr/v1/link_pb";
 import { tsDate } from "@/lib/format";
+export { hostsOf, tagsOf } from "@/lib/restic-snapshots";
 
 import { remoteOrigin, type RemoteNames } from "./snapshot-origin";
 
@@ -53,16 +54,6 @@ export function filterSnapshots(
         s.paths.some((p) => p.toLowerCase().includes(needle)) ||
         !!remoteOrigin(s, names)?.toLowerCase().includes(needle)),
   );
-}
-
-/** hostsOf lists the hosts of a snapshot list, sorted. */
-export function hostsOf(list: readonly ResticSnapshot[]): string[] {
-  return [...new Set(list.map((s) => s.host).filter(Boolean))].sort();
-}
-
-/** tagsOf lists the tags of a snapshot list, sorted. */
-export function tagsOf(list: readonly ResticSnapshot[]): string[] {
-  return [...new Set(list.flatMap((s) => s.tags))].sort();
 }
 
 /** groupKey is restic's grouping (--group-by host,paths): the host and the sorted paths. */

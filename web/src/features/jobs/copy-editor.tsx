@@ -10,8 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HelpLink } from "@/features/docs/doc-link";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
+import { hostsOf, tagsOf } from "@/lib/restic-snapshots";
 
-import { hostsOf, tagsOf } from "../repositories/snapshot-groups";
 import { sameResticRepository, type CopyState } from "./copy-definition";
 import type { DefinitionErrors } from "./definition";
 import { RepositoryField } from "./repository-field";

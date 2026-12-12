@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,7 +22,6 @@ import (
 	"github.com/Zeptiny/Syncr/internal/app/schedules"
 	"github.com/Zeptiny/Syncr/internal/domain"
 	"github.com/Zeptiny/Syncr/internal/jobkind"
-	"github.com/Zeptiny/Syncr/internal/link"
 )
 
 // TimeLimits computes the effective time limit of a job: its definition's
@@ -280,84 +278,6 @@ func (h *jobHandler) scheduleRefs(ctx context.Context, js []jobs.Job) (map[domai
 	return refs, nil
 }
 
-// wrongWorkerOS returns the operating system requirement of def (jobkind
-// Registry.RequiredOS, e.g. Windows VSS) that the chosen worker is known
-// not to meet, with the system it reported; ok is false when there is none.
-// A worker that has not reported a system yet, or cannot be read, passes:
-// this is an early answer from the worker's latest Hello, and the
-// dispatcher checks the worker's current process before it sends the job.
-func wrongWorkerOS(ctx context.Context, kinds *jobkind.Registry, ws WorkerNames, id domain.WorkerID, def *syncrv1.JobDefinition) (req jobkind.OSRequirement, goos string, ok bool) {
-	if ws == nil || id.IsZero() {
-		return jobkind.OSRequirement{}, "", false
-	}
-	if req = kinds.RequiredOS(def); req.OS == "" {
-		return req, "", false
-	}
-	w, err := ws.Get(ctx, id)
-	if err != nil || w.Info.OS == "" || req.Allows(w.Info.OS) {
-		return req, "", false
-	}
-	return req, w.Info.OS, true
-}
-
-// outdatedWorker returns, as a field error on "worker_id", that the chosen
-// worker is known to lack a link feature that jobs of kind need
-// (jobkind Registry.RequiredFeatures, e.g. restic.day2 for the restic
-// maintenance kinds): it must be upgraded, and the dispatcher would fail
-// the job with worker_outdated. Like wrongWorkerOS, this is an early answer
-// from the worker's latest Hello: a worker that has not reported yet, or
-// cannot be read, passes, and the dispatcher checks the worker's current
-// process before it sends the job.
-func outdatedWorker(ctx context.Context, kinds *jobkind.Registry, ws WorkerNames, id domain.WorkerID, kind string) (domain.FieldError, bool) {
-	required := kinds.RequiredFeatures(kind)
-	if ws == nil || id.IsZero() || len(required) == 0 {
-		return domain.FieldError{}, false
-	}
-	w, err := ws.Get(ctx, id)
-	if err != nil || workerInfoToProto(w.Info) == nil || w.Info.HasFeatures(required...) {
-		return domain.FieldError{}, false
-	}
-	return domain.FieldError{
-		Field:   "worker_id",
-		Message: fmt.Sprintf("worker %q must be upgraded to run %s jobs", w.Name, strings.ToLower(kinds.Label(kind))),
-	}, true
-}
-
-// unrunnableHooks returns, as field errors, why the chosen worker is known
-// not to run the hooks def names (JobDefinition.hooks): it is too old to run
-// hooks at all ("definition.hooks"), or it does not define some of them
-// (each at the first place def names it, e.g. "definition.hooks.before[0]").
-// Nil when def names no hooks or the worker defines them all.
-//
-// Like wrongWorkerOS, this is an early answer from the worker's latest
-// Hello: a worker that has not reported yet, or cannot be read, passes, and
-// the dispatcher checks the worker's current process before it sends the
-// job. A worker whose operator just added a hook reports it when it starts.
-func unrunnableHooks(ctx context.Context, ws WorkerNames, id domain.WorkerID, def *syncrv1.JobDefinition) []domain.FieldError {
-	names := jobkind.HookNames(def)
-	if ws == nil || id.IsZero() || len(names) == 0 {
-		return nil
-	}
-	w, err := ws.Get(ctx, id)
-	if err != nil || workerInfoToProto(w.Info) == nil {
-		return nil
-	}
-	if !w.Info.HasFeatures(link.FeatureJobHooks) {
-		return []domain.FieldError{{
-			Field:   "definition.hooks",
-			Message: fmt.Sprintf("cannot be used on worker %q yet: it must be upgraded to run hooks", w.Name),
-		}}
-	}
-	var fields []domain.FieldError
-	for _, name := range jobkind.MissingHooks(def, w.Info.HookNames()) {
-		fields = append(fields, domain.FieldError{
-			Field:   jobkind.HookField(def, name),
-			Message: fmt.Sprintf("worker %q defines no hook named %q: its operator adds hooks in the worker's configuration", w.Name, name),
-		})
-	}
-	return fields
-}
-
 // RunJob checks the definition with its job kind and queues the job for
 // the caller. The definition is secret-free and its remotes must be the
 // caller's live remotes; the dispatcher builds the worker's spec, with the
@@ -385,26 +305,22 @@ func (h *jobHandler) RunJob(ctx context.Context, req *connect.Request[syncrv1.Ru
 	if ok, why := h.kinds.UserStartable(kind); !ok {
 		return nil, invalidField("definition."+kind, why)
 	}
-	if req, goos, wrong := wrongWorkerOS(ctx, h.kinds, h.workers, workerID, def); wrong {
-		return nil, invalidField(req.Field, req.FieldMessage()+"; this worker runs "+goos)
-	}
-	if fe, outdated := outdatedWorker(ctx, h.kinds, h.workers, workerID, kind); outdated {
-		return nil, h.fail(ctx, procedure, &domain.ValidationError{Fields: []domain.FieldError{fe}})
-	}
-	if fields := unrunnableHooks(ctx, h.workers, workerID, def); len(fields) > 0 {
-		return nil, h.fail(ctx, procedure, &domain.ValidationError{Fields: fields})
-	}
 	actor, _ := ActorFrom(ctx)
 	if err := checkRemoteSource(ctx, h.sources, actor.UserID, def, refs); err != nil {
 		return nil, remoteSourceError(err, func(err error) error { return h.fail(ctx, procedure, err) })
 	}
-	if fe, wrong := unusableSourceMethod(ctx, h.workers, workerID, def, "worker_id"); wrong {
-		return nil, h.fail(ctx, procedure, &domain.ValidationError{Fields: []domain.FieldError{fe}})
-	}
 	// What the remotes are (a remote that keeps no checksums, an encrypted
-	// remote's folder): its checks, and the concurrency keys through it.
-	if refs, err = checkWithRemotes(ctx, h.kinds, h.infos, actor.UserID, def, refs); err != nil {
+	// remote's folder, backend types): its checks, and the concurrency keys
+	// through it.
+	var remoteBackends []string
+	if refs, remoteBackends, err = checkWithRemotes(ctx, h.kinds, h.infos, actor.UserID, def, refs); err != nil {
 		return nil, h.fail(ctx, procedure, err)
+	}
+	if fields := checkWorkerEligibility(
+		ctx, h.kinds, h.workers, workerID, def, remoteBackends,
+		definitionHasTimeLimit(h.limits, def), "worker_id", jobkind.CheckOptions{},
+	); len(fields) > 0 {
+		return nil, h.fail(ctx, procedure, &domain.ValidationError{Fields: fields})
 	}
 	encoded, err := jobkind.Marshal(def)
 	if err != nil {

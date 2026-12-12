@@ -22,7 +22,7 @@ import { isOnline, sortWorkers } from "@/lib/workers";
 import { cn } from "@/lib/utils";
 
 import { storageFigures } from "./maintenance";
-import { isLocalRepository } from "./model";
+import { useLocalRepository } from "./use-local-repository";
 
 /** STATS_OP is the probe that measures a repository (restic stats --mode=raw-data). */
 const STATS_OP = "restic_stats";
@@ -86,12 +86,14 @@ export function RepositorySizeCard({
   pending: boolean;
   onMeasure: (workerId: string) => void;
 }) {
+  const local = useLocalRepository(repo);
   const f = storageFigures(repo.stats);
   // Compression's saving, in whole percent; none below half a percent.
   const saved = f?.saving !== undefined && f.saving >= 0.5 ? Math.round(f.saving) : undefined;
-  const off = pending || repo.deleting;
+  // Until it is known whether a worker's disk holds the repository, the
+  // choice of worker is not offered.
+  const off = pending || repo.deleting || local === undefined;
   const label = f ? "Measure again" : "Measure";
-  const local = isLocalRepository(repo);
   const choices = (
     <DropdownMenuContent align="end" className="min-w-52">
       <DropdownMenuLabel className="text-xs text-muted-foreground">

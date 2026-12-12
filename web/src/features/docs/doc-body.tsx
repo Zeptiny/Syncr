@@ -1,4 +1,3 @@
-import type { DocHtml } from "virtual:syncr-docs/manifest";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -6,6 +5,7 @@ import { CopyButton } from "@/components/app/copy-button";
 import { cn } from "@/lib/utils";
 
 import { useDocLinkHandlers } from "./doc-navigation";
+import type { DocHtml } from "./manifest";
 
 interface CopySlot {
   slot: Element;

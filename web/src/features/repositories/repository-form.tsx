@@ -92,6 +92,7 @@ export function validateRepositoryForm(
   local: boolean,
   chunkerFrom?: Repository,
   worker?: Worker,
+  backends: ReadonlyMap<string, Backend> = new Map(),
 ): RepositoryFormErrors {
   const e: RepositoryFormErrors = {};
   if (!s.name.trim()) e.name = "Give the repository a name.";
@@ -104,7 +105,7 @@ export function validateRepositoryForm(
   else if (
     s.mode === RepositoryCreateMode.INIT &&
     s.chunkerFrom &&
-    isLocalRepository(chunkerFrom) &&
+    isLocalRepository(chunkerFrom, backends) &&
     !s.workerId
   )
     e.worker = `Choose the worker whose disk holds ${chunkerFrom?.name ?? "the repository whose chunker parameters are copied"}.`;
@@ -224,7 +225,7 @@ export function RepositoryForm({
   const chunker = init ? repositories.find((r) => r.id === s.chunkerFrom) : undefined;
   // A worker must open the repository whose chunker parameters are copied:
   // the one whose disk holds it, if it is on one.
-  const chunkerLocal = isLocalRepository(chunker);
+  const chunkerLocal = isLocalRepository(chunker, backends);
   const usable = resticWorkers(workers);
 
   return (

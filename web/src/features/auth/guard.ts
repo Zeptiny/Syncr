@@ -4,8 +4,9 @@ import type { QueryClient } from "@tanstack/react-query";
 import { redirect } from "@tanstack/react-router";
 
 import { SetupService, type GetSessionResponse } from "@/gen/syncr/v1/auth_pb";
-import { sessionQueryOptions } from "@/hooks/use-session";
-import { isUnauthenticated } from "@/lib/errors";
+import { currentSession } from "@/lib/session";
+
+export { currentSession };
 
 interface GuardContext {
   queryClient: QueryClient;
@@ -18,16 +19,6 @@ export function setupStatusOptions(transport: Transport) {
     ...createQueryOptions(SetupService.method.getSetupStatus, {}, { transport }),
     staleTime: 0,
   };
-}
-
-/** currentSession returns the session, or undefined when signed out. */
-export async function currentSession(ctx: GuardContext): Promise<GetSessionResponse | undefined> {
-  try {
-    return await ctx.queryClient.fetchQuery(sessionQueryOptions(ctx.transport));
-  } catch (err) {
-    if (isUnauthenticated(err)) return undefined;
-    throw err;
-  }
 }
 
 /**

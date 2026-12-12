@@ -7,9 +7,9 @@ import { HelpLink } from "@/features/docs/doc-link";
 import type { Job, JobRepositoryRef, Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
 
-import type { Recovery } from "../repositories/maintenance";
-import { RepairIndexDialog, UnlockDialog } from "../repositories/maintenance-dialogs";
-import { lockedRepositories } from "./copy-definition";
+import { lockedRepositories } from "../jobs/copy-definition";
+import { recoveryOf, suggestsRepairIndex, type Recovery } from "./maintenance";
+import { RepairIndexDialog, UnlockDialog } from "./maintenance-dialogs";
 
 /**
  * ResticRecovery offers the maintenance a restic job's outcome calls for,
@@ -57,6 +57,35 @@ export function ResticRecovery({
       {help}
     </div>
   );
+}
+
+/** ResticErrorRecovery renders maintenance recovery actions for a failed restic job. */
+export function ResticErrorRecovery({
+  job,
+  canRun,
+  workers,
+}: {
+  job: Job;
+  canRun: boolean;
+  workers?: Worker[];
+}) {
+  const action = recoveryOf(job);
+  if (!action) return null;
+  return <ResticRecovery job={job} action={action} canRun={canRun} workers={workers} />;
+}
+
+/** ResticCheckRecovery renders the index-repair action when a check output suggests it. */
+export function ResticCheckRecovery({
+  job,
+  canRun,
+  workers,
+}: {
+  job: Job;
+  canRun: boolean;
+  workers?: Worker[];
+}) {
+  if (!suggestsRepairIndex(job)) return null;
+  return <ResticRecovery job={job} action="repair" canRun={canRun} workers={workers} />;
 }
 
 /** RecoveryButton opens the maintenance dialog of one repository, once it is loaded. */
