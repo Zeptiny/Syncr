@@ -350,7 +350,10 @@ trial) and reports the result. When it cannot mount, the reason is on the
 Workers page, for example "/dev/fuse is missing", "fusermount3 is not
 setuid root…", "WinFsp is not installed" or the trial's error; a mount
 sent to it anyway fails with `tool_unavailable`. Install what is missing
-and restart the worker. `remote_sources.mount: off` turns the mount off
+and restart the worker. A trial whose rclone does not exit once stopped
+(seen with WinFsp) does not hold up the worker's start: after about 20
+seconds the worker reports that the folder may still be mounted. Restart
+the worker; if that rclone process is still there, restart the machine. `remote_sources.mount: off` turns the mount off
 for a worker.
 
 ## Snapshots and restore
