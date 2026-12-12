@@ -62,6 +62,14 @@ type Remotes interface {
 	Infos(ctx context.Context, owner domain.UserID, ids []domain.RemoteID) (map[domain.RemoteID]remotes.Info, error)
 }
 
+// Repositories tells which remote holds a restic repository of a
+// schedule's owner (*restic.Lookup): the worker that runs a restic job needs
+// that remote's backend. ErrNotFound for a repository that is not a live
+// one of owner, ErrFailedPrecondition while its data is being deleted.
+type Repositories interface {
+	UsableRepository(ctx context.Context, owner domain.UserID, id domain.ResticRepoID, jobID domain.JobID) (name string, remoteID domain.RemoteID, err error)
+}
+
 // TimeLimits computes the time limit a job of definition def runs with:
 // its max_runtime, else the controller's jobs.default_max_runtime; zero
 // for none (*dispatch.Specs). The worker pick then asks for the time limit

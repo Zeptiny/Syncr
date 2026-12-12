@@ -345,7 +345,7 @@ func (h *scheduleHandler) input(ctx context.Context, procedure string, m *syncrv
 			// again when a run launches.
 			actor, _ := ActorFrom(ctx)
 			var remErr *domain.ValidationError
-			_, remoteBackends, err := checkWithRemotes(ctx, h.kinds, h.infos, actor.UserID, def, refs)
+			_, remoteBackends, err := checkWithRemotes(ctx, h.kinds, h.infos, h.repos, actor.UserID, def, refs)
 			if errors.As(err, &remErr) {
 				v.AddAll("", remErr.Fields)
 			} else if err != nil {

@@ -162,11 +162,44 @@ func TestWorkerRequirementsCheck(t *testing.T) {
 				UseFsSnapshot: true,
 			}},
 		}
-		req := reg.Requirements(vss, []string{"smb"}, true)
+		req := reg.Requirements(vss, []string{"smb", "ftp", "s3"}, true)
 		c := jobkind.WorkerCaps{Reported: true, OS: "linux", Features: nil}
 		incs := req.CheckAll(c, jobkind.CheckOptions{})
-		if len(incs) < 4 {
-			t.Fatalf("CheckAll = %+v, want OS + kind feature + time limit + hooks + backend", incs)
+
+		// Every incompatibility in canonical order: the OS, each feature the
+		// kind needs, the time limit, hooks, and each gated backend (s3 is
+		// not gated), so the API can report them all at once.
+		want := []jobkind.Incompatibility{{Kind: jobkind.IncompatibleOS}}
+		for _, f := range reg.RequiredFeatures("restic_backup") {
+			want = append(want, jobkind.Incompatibility{Kind: jobkind.IncompatibleKindFeature, Feature: f})
+		}
+		want = append(want,
+			jobkind.Incompatibility{Kind: jobkind.IncompatibleTimeLimit, Feature: link.FeatureJobTimeLimit},
+			jobkind.Incompatibility{Kind: jobkind.IncompatibleHooksFeature, Feature: link.FeatureJobHooks},
+			jobkind.Incompatibility{Kind: jobkind.IncompatibleRemoteBackend, Backend: "ftp", Feature: link.FeatureRcloneFTP},
+			jobkind.Incompatibility{Kind: jobkind.IncompatibleRemoteBackend, Backend: "smb", Feature: link.FeatureRcloneSMB},
+		)
+		summary := func(incs []jobkind.Incompatibility) []string {
+			var out []string
+			for _, inc := range incs {
+				out = append(out, inc.Kind.String()+" "+inc.Feature+" "+inc.Backend)
+			}
+			return out
+		}
+		if got, wantS := summary(incs), summary(want); !slices.Equal(got, wantS) {
+			t.Errorf("CheckAll =\n%q\nwant\n%q", got, wantS)
+		}
+		// Check stops at the first.
+		if inc := req.Check(c, jobkind.CheckOptions{}); inc.Kind != jobkind.IncompatibleOS {
+			t.Errorf("Check = %+v, want the OS first", inc)
+		}
+		// With the OS met, Check names the first missing backend only.
+		c = jobkind.WorkerCaps{Reported: true, OS: "windows", Features: withoutFeature(withoutFeature(link.Features(), link.FeatureRcloneFTP), link.FeatureRcloneSMB), Hooks: []string{"stop-app"}}
+		if inc := req.Check(c, jobkind.CheckOptions{}); inc.Kind != jobkind.IncompatibleRemoteBackend || inc.Backend != "ftp" {
+			t.Errorf("Check = %+v, want the ftp backend", inc)
+		}
+		if incs := req.CheckAll(c, jobkind.CheckOptions{}); len(incs) != 2 {
+			t.Errorf("CheckAll = %+v, want ftp and smb", incs)
 		}
 	})
 }

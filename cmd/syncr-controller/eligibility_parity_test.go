@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"slices"
@@ -104,6 +105,25 @@ func TestWorkerEligibilityParity(t *testing.T) {
 	if err := st.CreateRepo(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
+	// A repository on an FTP remote: its definition names the repository,
+	// never the remote, yet a worker needs the FTP backend.
+	ftpRem, err := svc.remotes.Create(ctx, actor, remotes.Input{
+		Name: "old-ftp", Type: "ftp", Options: map[string]string{"host": "ftp.example", "user": "backup"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ftpRepo := restic.Repo{
+		ID: domain.NewResticRepoID(), OwnerID: owner.ID, Name: "r-ftp",
+		RemoteID: ftpRem.ID, Path: "repo", ResticID: strings.Repeat("b", 64),
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), Version: 1,
+	}
+	if ftpRepo.PasswordEnc, err = kr.Encrypt([]byte("repo-pass"), restic.PasswordAD(ftpRepo.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateRepo(ctx, ftpRepo); err != nil {
+		t.Fatal(err)
+	}
 
 	// Register one worker and mount the real API handler.
 	wk := workers.Worker{
@@ -180,6 +200,9 @@ func TestWorkerEligibilityParity(t *testing.T) {
 		Subfolder: "/data", Paths: []string{"/data/file"},
 	}}}
 
+	ftpBackup := &syncrv1.JobDefinition{Operation: &syncrv1.JobDefinition_ResticBackup{ResticBackup: &syncrv1.ResticBackupDefinition{
+		RepositoryId: ftpRepo.ID.String(), Paths: []string{`C:\data`},
+	}}}
 	plainTransfer := &syncrv1.JobDefinition{Operation: &syncrv1.JobDefinition_RcloneTransfer{RcloneTransfer: &syncrv1.RcloneTransferDefinition{
 		Mode:        syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_COPY,
 		Source:      &syncrv1.JobLocation{Path: "/a"},
@@ -248,6 +271,16 @@ func TestWorkerEligibilityParity(t *testing.T) {
 			schedules.ReasonInvalidDefinition,
 		},
 		{
+			"missing backend feature of the repository (ftp)", ftpBackup,
+			func(i *workers.Info) { i.Features = drop(link.FeatureRcloneFTP) },
+			"worker_id", "target.worker_id",
+			func(err error) bool {
+				var e *dispatch.RemoteFeatureError
+				return errors.As(err, &e) && e.Backend == "ftp"
+			},
+			schedules.ReasonWorkerOutdated,
+		},
+		{
 			"missing backend feature (crypt)", cryptCopy, func(i *workers.Info) { i.Features = drop(link.FeatureRcloneCrypt) },
 			"worker_id", "target.worker_id",
 			func(err error) bool {
@@ -257,6 +290,40 @@ func TestWorkerEligibilityParity(t *testing.T) {
 			schedules.ReasonWorkerOutdated,
 		},
 	}
+
+	// The control: a worker with every capability passes each entry point
+	// with each definition, so a refusal below comes from the capability
+	// the case takes away, not from the fixture.
+	t.Run("compatible worker", func(t *testing.T) {
+		info := baseInfo()
+		if err := st.SetWorkerInfo(ctx, wk.ID, "e1", info); err != nil {
+			t.Fatal(err)
+		}
+		for i, tc := range cases {
+			if _, err := authedJob(&syncrv1.RunJobRequest{WorkerId: wk.ID.String(), Definition: tc.def}); err != nil {
+				t.Errorf("%s: api.RunJob = %v, want accepted", tc.name, err)
+			}
+			rawDef, err := jobkind.Marshal(tc.def)
+			if err != nil {
+				t.Fatal(err)
+			}
+			j := jobs.Job{ID: domain.NewJobID(), OwnerID: owner.ID, WorkerID: wk.ID, Kind: jobkind.KindOf(tc.def), Definition: rawDef}
+			if _, err := svc.specs.Build(ctx, j, info); err != nil {
+				t.Errorf("%s: dispatch.Specs.Build = %v, want a spec", tc.name, err)
+			}
+			if tc.schedField == "" {
+				continue
+			}
+			if _, err := authedSched(&syncrv1.CreateScheduleRequest{Input: &syncrv1.ScheduleInput{
+				Name: fmt.Sprintf("control-%d", i), Cron: "0 * * * *", Timezone: "UTC", Definition: tc.def,
+				Target:    &syncrv1.ScheduleTarget{Target: &syncrv1.ScheduleTarget_WorkerId{WorkerId: wk.ID.String()}},
+				MissedRun: &syncrv1.MissedRunPolicy{Action: syncrv1.MissedRunAction_MISSED_RUN_ACTION_SKIP},
+				Overlap:   syncrv1.OverlapPolicy_OVERLAP_POLICY_SKIP, Enabled: true,
+			}}); err != nil {
+				t.Errorf("%s: api.CreateSchedule = %v, want accepted", tc.name, err)
+			}
+		}
+	})
 
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -331,6 +398,14 @@ func TestWorkerEligibilityParity(t *testing.T) {
 				}
 				if len(runs.Runs) != 1 || runs.Runs[0].Status != schedules.RunFailed || runs.Runs[0].Reason != tc.reason {
 					t.Errorf("scheduler run = %+v, want RunFailed (%s)", runs.Runs, tc.reason)
+				}
+				// The run never launched a job.
+				page, err := svc.jobs.List(ctx, actor, jobs.ListFilter{ScheduleID: sc.ID, Limit: 10})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(page.Jobs) != 0 {
+					t.Errorf("scheduler launched %d jobs, want none", len(page.Jobs))
 				}
 			}
 		})

@@ -310,7 +310,9 @@ func mountSchedulesAndNotifications(mux *http.ServeMux, deps Deps, errs errorMap
 	if activity == nil {
 		activity, _ = deps.Jobs.(DashboardJobs)
 	}
-	if activity != nil && deps.Workers != nil && deps.Schedules != nil {
+	// The dashboard lists jobs too (recent failures, repository growth):
+	// it needs Jobs, not only Activity; /metrics reads Activity alone.
+	if activity != nil && deps.Jobs != nil && deps.Workers != nil && deps.Schedules != nil {
 		mux.Handle(syncrv1connect.NewDashboardServiceHandler(&dashboardHandler{
 			jobs: deps.Jobs, activity: activity, workers: deps.Workers, schedules: deps.Schedules, remotes: deps.Remotes,
 			kinds: deps.Kinds, repos: repositoryNames(deps), restic: deps.Restic, version: deps.Install.Version,

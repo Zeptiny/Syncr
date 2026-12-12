@@ -129,7 +129,14 @@ func checkWorkerEligibility(
 			})
 		}
 	}
-	return fields
+	// Several missing features of a kind read the same: one error each.
+	var unique []domain.FieldError
+	for _, fe := range fields {
+		if !slices.Contains(unique, fe) {
+			unique = append(unique, fe)
+		}
+	}
+	return unique
 }
 
 // definitionHasTimeLimit reports whether def will run with a positive time

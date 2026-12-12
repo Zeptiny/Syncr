@@ -1,9 +1,11 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import type { CompareSnapshotsRequest, FindInRepositoryRequest } from "@/gen/syncr/v1/restic_pb";
 import * as m5 from "@/mock/m5";
+import * as fx from "@/test/fixtures";
 import { m5Api } from "@/test/m5-api";
 import { renderApp } from "@/test/render";
 
@@ -355,5 +357,29 @@ describe("compare", { timeout: 30_000 }, () => {
     expect(api.of<CompareSnapshotsRequest>("CompareSnapshots").at(-1)).toMatchObject({
       path: "/srv/photos/2026",
     });
+  });
+
+  it("shows a failed backend list with a retry, then compares", async () => {
+    let fail = true;
+    const api = m5Api(now, "admin", {
+      backends: async () => {
+        await Promise.resolve();
+        if (fail) throw new ConnectError("backend list unavailable", Code.Internal);
+        return { backends: fx.backends };
+      },
+    });
+    const snaps = api.repo(vault).snapshots;
+    renderApp(
+      `/repositories/${vault}/compare?from=${snaps[1].id}&to=${snaps[0].id}`,
+      api.transport,
+    );
+    // Without the descriptors the page cannot tell whether a worker must be
+    // chosen: it says so instead of an empty result.
+    expect(await screen.findByRole("heading", { name: "Couldn't load this" })).toBeInTheDocument();
+    expect(api.of("CompareSnapshots")).toEqual([]);
+    fail = false;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    await press(api, "Compare");
+    expect(await screen.findByRole("list", { name: "Changes" })).toBeInTheDocument();
   });
 });

@@ -383,3 +383,39 @@ func objectKeys(t *testing.T, root, relPath, name string) map[string]bool {
 	t.Fatalf("%s: the object literal of %s does not end", relPath, name)
 	return nil
 }
+
+// TestObjectKeys: only the named object's own active entries count, not a
+// commented-out entry, a nested key, a key in a string, or another object.
+func TestObjectKeys(t *testing.T) {
+	root := t.TempDir()
+	src := `import { x } from "y";
+
+const other = { s3: 1 };
+
+/** icons maps a backend to its icon. */
+const icons: Record<string, LucideIcon> = {
+  b2: Cloud, // "s3: is not a key" in a comment
+  /* s3: Database, */
+  // gcs: Cloud,
+  "azure-blob": Box,
+  sftp: { nested: Server, ftp: Server },
+  webdav: pick("smb: Folder", 'it\'s'),
+  local: HardDrive,
+};
+
+const after = { smb: 1 };
+`
+	if err := os.WriteFile(filepath.Join(root, "icons.tsx"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := objectKeys(t, root, "icons.tsx", "icons")
+	want := map[string]bool{"b2": true, "azure-blob": true, "sftp": true, "webdav": true, "local": true}
+	if len(got) != len(want) {
+		t.Errorf("keys = %v, want %v", got, want)
+	}
+	for k := range want {
+		if !got[k] {
+			t.Errorf("keys = %v, missing %q", got, k)
+		}
+	}
+}

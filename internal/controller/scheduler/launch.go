@@ -484,32 +484,80 @@ func (s *Scheduler) check(sc schedules.Schedule) (*syncrv1.JobDefinition, string
 // (Remotes.Infos, jobkind's Registry.CheckWith): its refusals (a checksum
 // comparison with a remote that keeps none, two-way sync sides nested
 // through an encrypted remote), the concurrency keys through them, and the
-// remote backend types for worker eligibility checks. A remote that is not
-// the owner's any more leaves the definition as check returns it: creating
-// the job reports it (remote_unavailable). Errors of the definition match
-// domain.ErrInvalidArgument; others (reading the remotes) are worth a retry.
+// backend types a worker needs for the job: those of its remotes and of the
+// remotes that hold its restic repositories (repositoryBackends). A remote
+// that is not the owner's any more leaves the definition as check returns
+// it: creating the job reports it (remote_unavailable). Errors of the
+// definition match domain.ErrInvalidArgument; others (reading the remotes
+// or repositories) are worth a retry.
 func (s *Scheduler) checkWith(ctx context.Context, sc schedules.Schedule) (*syncrv1.JobDefinition, string, jobkind.Refs, []string, error) {
 	def, kind, refs, err := s.check(sc)
 	if err != nil || s.remotes == nil {
 		return def, kind, refs, nil, err
 	}
+	backendTypes, err := s.repositoryBackends(ctx, sc.OwnerID, refs)
+	if err != nil {
+		return nil, "", jobkind.Refs{}, nil, err
+	}
 	infos, err := s.remotes.Infos(ctx, sc.OwnerID, refs.RemoteIDs)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
-		return def, kind, refs, nil, nil
+		return def, kind, refs, backendTypes, nil
 	case err != nil:
 		return nil, "", jobkind.Refs{}, nil, fmt.Errorf("read the remotes: %w", err)
 	}
-	var backendTypes []string
+	backendTypes = addBackendTypes(backendTypes, infos)
+	kind, refs, err = s.kinds.CheckWith(def, kindInfos(infos))
+	return def, kind, refs, backendTypes, err
+}
+
+// repositoryBackends returns the backend types of the remotes that hold
+// refs' restic repositories (both of a copy): a restic definition names its
+// repositories, not their remotes. A repository that is not a live one of
+// owner, or is being deleted, and a remote that is gone are left to the
+// job's creation, which reports them.
+func (s *Scheduler) repositoryBackends(ctx context.Context, owner domain.UserID, refs jobkind.Refs) ([]string, error) {
+	ids := refs.RepositoryIDs()
+	if s.repos == nil || len(ids) == 0 {
+		return nil, nil
+	}
+	var remoteIDs []domain.RemoteID
+	for _, id := range ids {
+		_, remoteID, err := s.repos.UsableRepository(ctx, owner, id, domain.JobID{})
+		switch {
+		case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrFailedPrecondition):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("read repository %s: %w", id, err)
+		}
+		if !remoteID.IsZero() && !slices.Contains(remoteIDs, remoteID) {
+			remoteIDs = append(remoteIDs, remoteID)
+		}
+	}
+	if len(remoteIDs) == 0 {
+		return nil, nil
+	}
+	infos, err := s.remotes.Infos(ctx, owner, remoteIDs)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("read the repositories' remotes: %w", err)
+	}
+	return addBackendTypes(nil, infos), nil
+}
+
+// addBackendTypes adds the backend types of infos (union members and
+// wrapped remotes included) to types, once each.
+func addBackendTypes(types []string, infos map[domain.RemoteID]remotes.Info) []string {
 	for _, info := range infos {
 		for _, t := range info.AllBackendTypes() {
-			if t != "" && !slices.Contains(backendTypes, t) {
-				backendTypes = append(backendTypes, t)
+			if t != "" && !slices.Contains(types, t) {
+				types = append(types, t)
 			}
 		}
 	}
-	kind, refs, err = s.kinds.CheckWith(def, kindInfos(infos))
-	return def, kind, refs, backendTypes, err
+	return types
 }
 
 // checkWithPass is checkWith, at most once per schedule and pass.

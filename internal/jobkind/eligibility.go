@@ -209,8 +209,9 @@ func (req WorkerRequirements) Check(caps WorkerCaps, opts CheckOptions) Incompat
 }
 
 // CheckAll returns every incompatibility between req and caps in canonical
-// order (nil when compatible). Used by API input validation to report
-// multiple field errors at once.
+// order (nil when compatible), one per missing feature, backend or hook
+// set. Used by API input validation to report multiple field errors at
+// once.
 func (req WorkerRequirements) CheckAll(caps WorkerCaps, opts CheckOptions) []Incompatibility {
 	return req.check(caps, opts, false)
 }
@@ -270,7 +271,6 @@ func (req WorkerRequirements) check(caps WorkerCaps, opts CheckOptions, firstOnl
 			if add(Incompatibility{Kind: IncompatibleKindFeature, Feature: f}) {
 				return out
 			}
-			break
 		}
 	}
 
@@ -284,7 +284,6 @@ func (req WorkerRequirements) check(caps WorkerCaps, opts CheckOptions, firstOnl
 			if add(Incompatibility{Kind: IncompatibleDefinitionFeature, Feature: f}) {
 				return out
 			}
-			break
 		}
 	}
 
@@ -332,7 +331,6 @@ func (req WorkerRequirements) check(caps WorkerCaps, opts CheckOptions, firstOnl
 			if add(Incompatibility{Kind: IncompatibleRemoteBackend, Backend: b, Feature: f}) {
 				return out
 			}
-			break
 		}
 	}
 

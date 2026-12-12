@@ -9,6 +9,7 @@ import (
 	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
+	"github.com/Zeptiny/Syncr/internal/app/remotes"
 	"github.com/Zeptiny/Syncr/internal/app/restic"
 	"github.com/Zeptiny/Syncr/internal/app/schedules"
 	"github.com/Zeptiny/Syncr/internal/app/workers"
@@ -184,4 +185,52 @@ func TestRemotesReadOncePerLaunch(t *testing.T) {
 	if n := e.remotes.calls(); n != 1 {
 		t.Errorf("Infos calls for one launch = %d, want 1", n)
 	}
+}
+
+// TestRepositoryBackendNeedsWorkerFeature: a restic definition names its
+// repository, not its remote, yet the worker needs that remote's backend:
+// a label's worker without FTP is skipped for a repository on an FTP
+// remote, and a pinned one fails the run (worker_outdated), as the
+// dispatcher would refuse the job.
+func TestRepositoryBackendNeedsWorkerFeature(t *testing.T) {
+	t.Parallel()
+	ftpEnv := func(t *testing.T) (*env, domain.ResticRepoID) {
+		e, repo := resticEnv(t)
+		e.remotes.setInfo(e.repos.remote[repo], remotes.Info{Type: "ftp"})
+		return e, repo
+	}
+	resticKinds := []string{"rclone_transfer", "restic_backup"}
+
+	t.Run("label", func(t *testing.T) {
+		t.Parallel()
+		e, repo := ftpEnv(t)
+		e.addWorker(worker{name: "a-old", online: true, labels: []string{"nas"}, kinds: resticKinds, features: featuresWithout(link.FeatureRcloneFTP)})
+		upgraded := e.addWorker(worker{name: "b-new", online: true, labels: []string{"nas"}, kinds: resticKinds, features: link.Features()})
+		sc := e.create(e.backupInput("docs", schedules.Target{Label: "nas"}, repo))
+
+		e.clock.Set(t0.Add(time.Hour))
+		e.tick(e.newScheduler(nil, nil))
+
+		if js := e.jobsOf(sc.ID); len(js) != 1 || js[0].WorkerID != upgraded {
+			t.Fatalf("jobs = %+v, want one on %s", js, upgraded)
+		}
+	})
+
+	t.Run("pinned", func(t *testing.T) {
+		t.Parallel()
+		e, repo := ftpEnv(t)
+		w := e.addWorker(worker{name: "old", online: true, kinds: resticKinds, features: featuresWithout(link.FeatureRcloneFTP)})
+		sc := e.create(e.backupInput("docs", schedules.Target{WorkerID: w}, repo))
+
+		e.clock.Set(t0.Add(time.Hour))
+		e.tick(e.newScheduler(nil, nil))
+
+		r := e.onlyRun(sc.ID)
+		if r.Status != schedules.RunFailed || r.Reason != schedules.ReasonWorkerOutdated || !strings.Contains(r.Message, `"ftp"`) {
+			t.Errorf("run = %+v, want failed (worker_outdated, naming ftp)", r)
+		}
+		if js := e.jobsOf(sc.ID); len(js) != 0 {
+			t.Errorf("jobs = %+v, want none", js)
+		}
+	})
 }

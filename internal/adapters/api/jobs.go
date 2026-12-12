@@ -313,7 +313,7 @@ func (h *jobHandler) RunJob(ctx context.Context, req *connect.Request[syncrv1.Ru
 	// remote's folder, backend types): its checks, and the concurrency keys
 	// through it.
 	var remoteBackends []string
-	if refs, remoteBackends, err = checkWithRemotes(ctx, h.kinds, h.infos, actor.UserID, def, refs); err != nil {
+	if refs, remoteBackends, err = checkWithRemotes(ctx, h.kinds, h.infos, h.repos, actor.UserID, def, refs); err != nil {
 		return nil, h.fail(ctx, procedure, err)
 	}
 	if fields := checkWorkerEligibility(

@@ -21,11 +21,13 @@
 //     connected, or not seen within workers.LaunchWithin, 30s, although
 //     still shown online: a worker that just went to sleep), and a
 //     reachable one is checked with jobkind's WorkerRequirements (what the
-//     schedule's remotes are, read only now, once per pass, also for the
-//     job's creation, and the effective time limit, Deps.TimeLimits): one
-//     that cannot run the kind (it does not list it, or lacks a link
-//     feature it requires), the definition (a feature of its options), its
-//     remotes' backends (an encrypted remote) or its time limit (its own,
+//     schedule's remotes are and which remotes hold its restic
+//     repositories, Deps.Repositories, read only now, once per pass, also
+//     for the job's creation, and the effective time limit,
+//     Deps.TimeLimits): one that cannot run the kind (it does not list it,
+//     or lacks a link feature it requires), the definition (a feature of
+//     its options), its remotes' or repositories' backends (an encrypted
+//     remote, a repository on FTP) or its time limit (its own,
 //     or jobs.default_max_runtime) fails it and pauses the schedule
 //     (worker_outdated), as does one that cannot run hooks when the
 //     definition names some (worker_outdated) or does not define one of

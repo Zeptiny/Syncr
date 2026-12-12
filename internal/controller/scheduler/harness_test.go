@@ -119,7 +119,7 @@ func (e *env) newScheduler(jobsPort scheduler.Jobs, scheds scheduler.Schedules) 
 	}
 	s, err := scheduler.New(scheduler.Deps{
 		Schedules: scheds, Jobs: jobsPort, Workers: e.workers, Kinds: e.kinds, Remotes: e.remotes, Owners: e.owners,
-		TimeLimits: e.limits, IDs: idgen.UUIDv7{}, Clock: e.clock, Signal: e.signal,
+		Repositories: e.repos, TimeLimits: e.limits, IDs: idgen.UUIDv7{}, Clock: e.clock, Signal: e.signal,
 	}, scheduler.Config{})
 	if err != nil {
 		e.t.Fatal(err)
