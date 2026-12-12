@@ -121,6 +121,12 @@ func checkWorkerEligibility(
 				Field:   workerField,
 				Message: fmt.Sprintf("worker %q must be upgraded to run jobs on remotes of type %q", w.Name, inc.Backend),
 			})
+		default:
+			// Never accept a worker the evaluator refused, whatever the reason.
+			fields = append(fields, domain.FieldError{
+				Field:   workerField,
+				Message: fmt.Sprintf("worker %q cannot run this job (%s)", w.Name, inc.Kind),
+			})
 		}
 	}
 	return fields

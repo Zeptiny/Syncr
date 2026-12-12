@@ -16,9 +16,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/platform/logging"
 	workerconfig "github.com/Zeptiny/Syncr/internal/worker/config"
 	"github.com/Zeptiny/Syncr/internal/worker/datadir"
-	"github.com/Zeptiny/Syncr/internal/worker/mount"
 	"github.com/Zeptiny/Syncr/internal/worker/paths"
-	"github.com/Zeptiny/Syncr/internal/worker/proc"
 	"github.com/Zeptiny/Syncr/internal/worker/service"
 	"github.com/Zeptiny/Syncr/internal/worker/upgrade"
 )
@@ -162,20 +160,14 @@ func runWorker(ctx context.Context, e *env, configPath string, logOut io.Writer,
 			logger.Warn("releasing the data directory lock failed", "error", err.Error())
 		}
 	}()
-	// Unmount any stale remote mounts under <data_dir>/sources/mount before
-	// anything else under dataDir is touched (ADR 0020).
-	sweepSup := proc.New(proc.Options{Logger: logger})
-	if swept, err := mount.SweepStale(ctx, sweepSup, filepath.Join(paths.SourcesDir(dataDir), "mount"), logger.With("component", "mount")); err != nil {
-		logger.Warn("could not unmount every remote an earlier worker process left mounted; the next mount there tries again", "error", err.Error())
-	} else if len(swept) > 0 {
-		logger.Warn("unmounted remotes that an earlier worker process left mounted", "mount_points", swept)
-	}
-	cleanStart(dataDir, logger)
+	// buildWorker sweeps stale mounts first (ADR 0020), then cleans what
+	// earlier runs left (cleanStart), before anything else touches dataDir.
 	w, err := buildWorker(ctx, cfg, workerDeps{
 		paths:      e.pathsEnv(),
 		bundledDir: executableDir(),
 		tools:      e.tools,
 		configFile: configPath,
+		cleanStart: cleanStart,
 	}, logger)
 	if err != nil {
 		return err

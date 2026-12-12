@@ -11,11 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
-import { useBackendMap } from "@/hooks/use-backends";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 
-import { isLocalRepository } from "./model";
+import { useLocalRepository } from "./use-local-repository";
 
 type Errors = Partial<Record<"name" | "description" | "password" | "worker" | "form", string>>;
 
@@ -59,9 +58,8 @@ export function RepositorySettings({
   const [workerId, setWorkerId] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [saving, setSaving] = useState<"details" | "password" | undefined>();
-  const backends = useBackendMap();
   const locked = repo.deleting;
-  const local = isLocalRepository(repo, backends);
+  const local = useLocalRepository(repo);
 
   const save = async (what: "details" | "password") => {
     const localErrors: Errors = {};
@@ -176,7 +174,11 @@ export function RepositorySettings({
             </FieldShell>
           </div>
           <div className="flex justify-end">
-            <Button type="submit" variant="outline" disabled={locked || saving !== undefined}>
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={locked || saving !== undefined || local === undefined}
+            >
               {saving === "password" ? "Checking…" : "Update password"}
             </Button>
           </div>

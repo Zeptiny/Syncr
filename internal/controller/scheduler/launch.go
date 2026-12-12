@@ -32,6 +32,20 @@ type pass struct {
 	// workers.
 	busy   map[domain.WorkerID]int
 	labels map[string][]workers.Worker
+	// checked holds each schedule's definition checked with what its
+	// remotes are (checkWith), so a pass reads a schedule's remotes at most
+	// once, for the worker pick and the job's creation together.
+	checked map[domain.ScheduleID]checkedDef
+}
+
+// checkedDef is the result of checkWith for one schedule.
+type checkedDef struct {
+	kind string
+	refs jobkind.Refs
+	// backends are the backend types of the remotes (union members and
+	// wrapped remotes included).
+	backends []string
+	err      error
 }
 
 // launchOpen decides every open run, oldest first.
@@ -107,15 +121,14 @@ func (s *Scheduler) decide(ctx context.Context, p *pass, sc schedules.Schedule, 
 	if !ok {
 		return s.end(ctx, r, schedules.RunFailed, schedules.ReasonOwnerDisabled, "the schedule's owner is disabled", true)
 	}
-	def, _, _, remoteBackends, err := s.checkWith(ctx, sc)
-	var verr *domain.ValidationError
-	switch {
-	case errors.As(err, &verr), errors.Is(err, domain.ErrInvalidArgument):
+	// The definition alone first: what its remotes are is read only once a
+	// worker may run it (target), so a run waiting for an offline worker
+	// costs no reads.
+	def, _, _, err := s.check(sc)
+	if err != nil {
 		return s.end(ctx, r, schedules.RunFailed, schedules.ReasonInvalidDefinition, clip(err.Error()), true)
-	case err != nil:
-		return fmt.Errorf("check the definition of schedule %s: %w", sc.ID, err)
 	}
-	workerID, launch, err := s.target(ctx, p, sc, r, def, remoteBackends)
+	workerID, launch, err := s.target(ctx, p, sc, r, def)
 	if err != nil || !launch {
 		return err
 	}
@@ -155,31 +168,39 @@ func workerCaps(w workers.Worker) jobkind.WorkerCaps {
 // run wait, and the missed-run policy decides if it never comes back.
 //
 // What the workers reported (job kinds, features, operating system, the
-// hooks they define, remote source support) is their latest Hello, maybe of
-// a previous process: a hint good enough to choose among them. The
-// dispatcher checks the chosen worker's current process again before it
-// sends the job.
-func (s *Scheduler) target(ctx context.Context, p *pass, sc schedules.Schedule, r schedules.Run, def *syncrv1.JobDefinition, remoteBackends []string) (domain.WorkerID, bool, error) {
-	mr := def.GetMaxRuntime()
-	hasTimeLimit := mr != nil && mr.CheckValid() == nil && mr.AsDuration() > 0
-	req := s.kinds.Requirements(def, remoteBackends, hasTimeLimit)
-	opts := jobkind.CheckOptions{CheckKind: true}
+// hooks they define, the backend features they have) is their latest
+// Hello, maybe of a previous process: a hint good enough to choose among
+// them. The dispatcher checks the chosen worker's current process again
+// before it sends the job.
+//
+// Whether a worker can use a backup of a remote's method (it can mount, it
+// keeps mirrors) is not checked here: it depends on the worker's machine,
+// which may be set up before the job reaches it, and the API saves such a
+// schedule for that reason. The dispatcher fails a job it cannot run with
+// tool_unavailable and the worker's reason; the schedule keeps running.
+func (s *Scheduler) target(ctx context.Context, p *pass, sc schedules.Schedule, r schedules.Run, def *syncrv1.JobDefinition) (domain.WorkerID, bool, error) {
+	opts := jobkind.CheckOptions{CheckKind: true, SkipRemoteSourceMethod: true}
 
 	if id := sc.Target.WorkerID; !id.IsZero() {
 		w, err := s.workers.Get(ctx, id)
+		osReq := s.kinds.RequiredOS(def)
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
 			return domain.WorkerID{}, false, s.end(ctx, r, schedules.RunFailed, schedules.ReasonWorkerRemoved,
 				"the schedule's worker was removed; choose another worker and resume the schedule", true)
 		case err != nil:
 			return domain.WorkerID{}, false, err
-		case req.OS.OS != "" && w.Info.OS != "" && !req.OS.Allows(w.Info.OS):
+		case osReq.OS != "" && w.Info.OS != "" && !osReq.Allows(w.Info.OS):
 			// Every run would fail on it: the job must change.
 			return domain.WorkerID{}, false, s.end(ctx, r, schedules.RunFailed, schedules.ReasonInvalidDefinition,
 				clip(fmt.Sprintf("%s; the schedule's worker %q runs %s. Choose another worker or change the job, then resume the schedule",
-					req.OS.Explain(), w.Name, w.Info.OS)), true)
+					osReq.Explain(), w.Name, w.Info.OS)), true)
 		case !s.workers.Reachable(w):
 			return w.ID, false, nil
+		}
+		req, ok, err := s.requirements(ctx, p, sc, r, def)
+		if !ok {
+			return domain.WorkerID{}, false, err
 		}
 		if inc := req.Check(workerCaps(w), opts); !inc.OK() {
 			reason, msg := workerIncompatibleReason(w, sc.Kind, inc)
@@ -188,6 +209,10 @@ func (s *Scheduler) target(ctx context.Context, p *pass, sc schedules.Schedule, 
 		return w.ID, true, nil
 	}
 
+	req, ok, err := s.requirements(ctx, p, sc, r, def)
+	if !ok {
+		return domain.WorkerID{}, false, err
+	}
 	label := sc.Target.Label
 	ws, ok := p.labels[label]
 	if !ok {
@@ -251,6 +276,42 @@ func (s *Scheduler) target(ctx context.Context, p *pass, sc schedules.Schedule, 
 	return c.ID, ok, nil
 }
 
+// requirements returns what def needs of a worker, with what the
+// schedule's remotes are (backend types an older worker refuses) and its
+// effective time limit. ok is false when the run was ended here (the job
+// kinds refuse the definition with its remotes: invalid_definition) or err
+// is set (the remotes could not be read: retried on the next pass).
+func (s *Scheduler) requirements(ctx context.Context, p *pass, sc schedules.Schedule, r schedules.Run, def *syncrv1.JobDefinition) (jobkind.WorkerRequirements, bool, error) {
+	c := s.checkWithPass(ctx, p, sc)
+	switch {
+	case invalidDefinition(c.err):
+		return jobkind.WorkerRequirements{}, false, s.end(ctx, r, schedules.RunFailed, schedules.ReasonInvalidDefinition, clip(c.err.Error()), true)
+	case c.err != nil:
+		return jobkind.WorkerRequirements{}, false, fmt.Errorf("check the definition of schedule %s: %w", sc.ID, c.err)
+	}
+	return s.kinds.Requirements(def, c.backends, s.timeLimit(def) > 0), true, nil
+}
+
+// timeLimit is the time limit def's job will run with (Deps.TimeLimits:
+// its max_runtime, else jobs.default_max_runtime), or its own max_runtime
+// without TimeLimits; zero for none.
+func (s *Scheduler) timeLimit(def *syncrv1.JobDefinition) time.Duration {
+	if s.limits != nil {
+		return s.limits.TimeLimit(def)
+	}
+	if mr := def.GetMaxRuntime(); mr != nil && mr.CheckValid() == nil {
+		return max(mr.AsDuration(), 0)
+	}
+	return 0
+}
+
+// invalidDefinition reports whether err refuses the definition itself, not
+// a failure to read what it refers to.
+func invalidDefinition(err error) bool {
+	var verr *domain.ValidationError
+	return errors.As(err, &verr) || errors.Is(err, domain.ErrInvalidArgument)
+}
+
 // workerIncompatibleReason formats a pinned worker's incompatibility as a
 // schedule run failure reason and actionable message.
 func workerIncompatibleReason(w workers.Worker, kind string, inc jobkind.Incompatibility) (reason, msg string) {
@@ -265,11 +326,8 @@ func workerIncompatibleReason(w workers.Worker, kind string, inc jobkind.Incompa
 	case jobkind.IncompatibleMissingHooks:
 		return schedules.ReasonInvalidDefinition, fmt.Sprintf("the schedule's worker %q defines no %s. Add what is missing to the worker's configuration (hooks) and restart it, or change the job, then resume the schedule",
 			w.Name, hooksNamed(inc.MissingHooks))
-	case jobkind.IncompatibleRemoteSourceMethod:
-		return schedules.ReasonInvalidDefinition, fmt.Sprintf("the schedule's worker %q %s. Configure the worker or change the job, then resume the schedule",
-			w.Name, inc.SourceReason)
 	case jobkind.IncompatibleTimeLimit:
-		return schedules.ReasonWorkerOutdated, fmt.Sprintf("the schedule's worker %q (version %s) cannot enforce a time limit. Upgrade it, or remove the time limit from the job, then resume the schedule",
+		return schedules.ReasonWorkerOutdated, fmt.Sprintf("the schedule's worker %q (version %s) cannot enforce the job's time limit (its own, or jobs.default_max_runtime). Upgrade it or choose another worker, then resume the schedule",
 			w.Name, ver)
 	case jobkind.IncompatibleRemoteBackend:
 		return schedules.ReasonWorkerOutdated, fmt.Sprintf("the schedule's worker %q (version %s) cannot run jobs on remotes of type %q. Upgrade it or choose another worker, then resume the schedule",
@@ -297,12 +355,13 @@ func hooksNamed(names []string) string {
 }
 
 // create creates a launching run's job with the reserved ID and closes the
-// run. The definition is checked with what its remotes are (checkWith).
+// run. The definition is checked with what its remotes are (checkWith,
+// read once per pass: the worker pick may have read them already).
 func (s *Scheduler) create(ctx context.Context, p *pass, sc schedules.Schedule, r schedules.Run) error {
-	_, kind, refs, _, err := s.checkWith(ctx, sc)
-	var verr *domain.ValidationError
+	c := s.checkWithPass(ctx, p, sc)
+	kind, refs, err := c.kind, c.refs, c.err
 	switch {
-	case errors.As(err, &verr), errors.Is(err, domain.ErrInvalidArgument):
+	case invalidDefinition(err):
 		return s.end(ctx, r, schedules.RunFailed, schedules.ReasonInvalidDefinition, clip(err.Error()), true)
 	case err != nil:
 		// Retried on the next pass (the remotes could not be read).
@@ -451,6 +510,20 @@ func (s *Scheduler) checkWith(ctx context.Context, sc schedules.Schedule) (*sync
 	}
 	kind, refs, err = s.kinds.CheckWith(def, kindInfos(infos))
 	return def, kind, refs, backendTypes, err
+}
+
+// checkWithPass is checkWith, at most once per schedule and pass.
+func (s *Scheduler) checkWithPass(ctx context.Context, p *pass, sc schedules.Schedule) checkedDef {
+	if c, ok := p.checked[sc.ID]; ok {
+		return c
+	}
+	var c checkedDef
+	_, c.kind, c.refs, c.backends, c.err = s.checkWith(ctx, sc)
+	if p.checked == nil {
+		p.checked = map[domain.ScheduleID]checkedDef{}
+	}
+	p.checked[sc.ID] = c
+	return c
 }
 
 // kindInfos converts the remotes service's infos for jobkind.

@@ -1,6 +1,7 @@
 package jobkind
 
 import (
+	"fmt"
 	"slices"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
@@ -145,6 +146,33 @@ const (
 	// backend link feature the worker lacks.
 	IncompatibleRemoteBackend
 )
+
+// String names k for messages and logs.
+func (k IncompatibilityKind) String() string {
+	switch k {
+	case IncompatibleNone:
+		return "compatible"
+	case IncompatibleOS:
+		return "operating system"
+	case IncompatibleKind:
+		return "job kind not reported"
+	case IncompatibleKindFeature:
+		return "job kind feature missing"
+	case IncompatibleDefinitionFeature:
+		return "definition feature missing"
+	case IncompatibleRemoteSourceMethod:
+		return "remote source method unavailable"
+	case IncompatibleTimeLimit:
+		return "time limit unsupported"
+	case IncompatibleHooksFeature:
+		return "hooks unsupported"
+	case IncompatibleMissingHooks:
+		return "hooks not defined"
+	case IncompatibleRemoteBackend:
+		return "remote backend unsupported"
+	}
+	return fmt.Sprintf("incompatibility %d", int(k))
+}
 
 // Incompatibility describes one unmet worker requirement.
 type Incompatibility struct {

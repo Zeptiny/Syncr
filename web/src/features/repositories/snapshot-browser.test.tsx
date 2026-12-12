@@ -137,4 +137,39 @@ describe("snapshot browser", () => {
       within(sheet).getByText(/Files keep their original path under the target/),
     ).toBeInTheDocument();
   });
+
+  it("lists nothing on a repository on a worker's disk before the backends are known", async () => {
+    let release!: () => void;
+    const known = new Promise<void>((resolve) => (release = resolve));
+    const api = m5Api(now, "admin", {
+      backends: async () => {
+        await known;
+        return { backends: fx.backends };
+      },
+    });
+    const state = api.repo(m5.ids.photosVault);
+    state.repo.remote = {
+      ...state.repo.remote!,
+      id: fx.ids.media,
+      name: "Media disk",
+      backendType: "local",
+    };
+    renderApp(
+      `/repositories/${m5.ids.photosVault}/snapshots/${state.snapshots[0].id}?path=%2Fsrv%2Fphotos`,
+      api.transport,
+    );
+    await waitFor(() => expect(api.of("GetRepository").length).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Without the descriptors the page cannot tell the repository is local:
+    // it must not list through a worker Syncr would pick.
+    expect(api.of("BrowseSnapshot")).toEqual([]);
+
+    release();
+    expect(
+      await screen.findByText(
+        "This repository is on a worker's disk: choose that worker above to list the snapshot.",
+      ),
+    ).toBeInTheDocument();
+    expect(api.of("BrowseSnapshot")).toEqual([]);
+  });
 });

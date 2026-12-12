@@ -49,7 +49,9 @@ type env struct {
 	repos   *fakeRepos
 	owners  *fakeOwners
 	signal  *scheduler.Signal
-	alice   domain.Actor
+	// limits, if set, is the schedulers' TimeLimits.
+	limits scheduler.TimeLimits
+	alice  domain.Actor
 	// live are the workers that are online: heartbeat marks them seen.
 	live []domain.WorkerID
 }
@@ -117,7 +119,7 @@ func (e *env) newScheduler(jobsPort scheduler.Jobs, scheds scheduler.Schedules) 
 	}
 	s, err := scheduler.New(scheduler.Deps{
 		Schedules: scheds, Jobs: jobsPort, Workers: e.workers, Kinds: e.kinds, Remotes: e.remotes, Owners: e.owners,
-		IDs: idgen.UUIDv7{}, Clock: e.clock, Signal: e.signal,
+		TimeLimits: e.limits, IDs: idgen.UUIDv7{}, Clock: e.clock, Signal: e.signal,
 	}, scheduler.Config{})
 	if err != nil {
 		e.t.Fatal(err)
@@ -140,6 +142,8 @@ type worker struct {
 	os string
 	// hooks are the names of the hooks it reported.
 	hooks []string
+	// remoteSources is what it reported it can do for backups of a remote.
+	remoteSources workers.RemoteSources
 }
 
 func (e *env) addWorker(w worker) domain.WorkerID {
@@ -150,7 +154,7 @@ func (e *env) addWorker(w worker) domain.WorkerID {
 	}
 	wk := workers.Worker{
 		ID: domain.NewWorkerID(), Name: w.name, Mode: domain.WorkerActive, CreatedAt: t0, Labels: w.labels,
-		Info: workers.Info{JobKinds: kinds, Features: w.features, OS: w.os},
+		Info: workers.Info{JobKinds: kinds, Features: w.features, OS: w.os, RemoteSources: w.remoteSources},
 	}
 	for _, h := range w.hooks {
 		wk.Info.Hooks = append(wk.Info.Hooks, workers.Hook{Name: h})
@@ -291,6 +295,8 @@ type fakeRemotes struct {
 	// infosErr, if set, fails Infos.
 	infos    map[domain.RemoteID]remotes.Info
 	infosErr error
+	// infoCalls counts the calls of Infos.
+	infoCalls int
 }
 
 // setInfo sets what Infos tells of remote id.
@@ -314,6 +320,7 @@ func (f *fakeRemotes) failInfos(err error) {
 func (f *fakeRemotes) Infos(_ context.Context, owner domain.UserID, ids []domain.RemoteID) (map[domain.RemoteID]remotes.Info, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.infoCalls++
 	if f.infosErr != nil {
 		return nil, f.infosErr
 	}
@@ -325,6 +332,13 @@ func (f *fakeRemotes) Infos(_ context.Context, owner domain.UserID, ids []domain
 		out[id] = f.infos[id]
 	}
 	return out, nil
+}
+
+// calls returns how many times Infos was called.
+func (f *fakeRemotes) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.infoCalls
 }
 
 func (f *fakeRemotes) add(id domain.RemoteID, owner domain.UserID) {

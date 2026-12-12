@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/app/users"
 	"github.com/Zeptiny/Syncr/internal/app/workers"
 	controllerconfig "github.com/Zeptiny/Syncr/internal/controller/config"
+	"github.com/Zeptiny/Syncr/internal/controller/dispatch"
 	"github.com/Zeptiny/Syncr/internal/domain"
 	"github.com/Zeptiny/Syncr/internal/jobkind"
 	"github.com/Zeptiny/Syncr/internal/link"
@@ -30,7 +33,8 @@ import (
 // TestWorkerEligibilityParity proves that the API (RunJob & CreateSchedule),
 // the scheduler's worker pick, and the dispatcher's Specs.Build all enforce
 // the same unified worker-compatibility matrix (OS, kind features,
-// definition features, time limits, hooks, and backend features).
+// definition features, time limits, jobs.default_max_runtime included,
+// hooks, and backend features), each refusing for the reason under test.
 func TestWorkerEligibilityParity(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -46,6 +50,9 @@ func TestWorkerEligibilityParity(t *testing.T) {
 	}
 	cfg := controllerconfig.Default()
 	cfg.Dev.MemoryStore = true
+	// Every job without a max_runtime of its own gets this limit: the
+	// "default time limit" case needs every caller to know it.
+	cfg.Jobs.DefaultMaxRuntime = 2 * time.Hour
 	cfg.Secrets.Key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	discard := slog.New(slog.DiscardHandler)
 	svc, err := newServices(cfg, st, kr, discard)
@@ -173,19 +180,82 @@ func TestWorkerEligibilityParity(t *testing.T) {
 		Subfolder: "/data", Paths: []string{"/data/file"},
 	}}}
 
+	plainTransfer := &syncrv1.JobDefinition{Operation: &syncrv1.JobDefinition_RcloneTransfer{RcloneTransfer: &syncrv1.RcloneTransferDefinition{
+		Mode:        syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_COPY,
+		Source:      &syncrv1.JobLocation{Path: "/a"},
+		Destination: &syncrv1.JobLocation{Path: "/b"},
+	}}}
+
+	// outdated matches ErrWorkerOutdated for the missing feature f, not one
+	// of the errors that wrap it for a reason of their own.
+	outdated := func(f string) func(error) bool {
+		return func(err error) bool {
+			return errors.Is(err, dispatch.ErrWorkerOutdated) && !errors.Is(err, dispatch.ErrTimeLimitUnsupported) &&
+				!errors.Is(err, dispatch.ErrHooksUnsupported) && strings.Contains(err.Error(), f)
+		}
+	}
+	osField := svc.kinds.RequiredOS(vssBackup).Field
+
 	cases := []struct {
-		name        string
-		def         *syncrv1.JobDefinition
-		schedulable bool
-		mutateInfo  func(*workers.Info)
+		name       string
+		def        *syncrv1.JobDefinition
+		mutateInfo func(*workers.Info)
+		// runField is the field RunJob refuses; schedField CreateSchedule's
+		// ("" for a kind that cannot be scheduled).
+		runField, schedField string
+		// build matches the dispatcher's refusal; reason is the scheduler's.
+		build  func(error) bool
+		reason string
 	}{
-		{"wrong OS (VSS on linux)", vssBackup, true, func(i *workers.Info) { i.OS = "linux" }},
-		{"missing kind feature (restic.v2)", vssBackup, true, func(i *workers.Info) { i.Features = drop(link.FeatureResticV2) }},
-		{"missing def feature (restore_subfolder_paths)", restoreInPlace, false, func(i *workers.Info) { i.Features = drop(link.FeatureResticRestoreSubfolderPaths) }},
-		{"missing time limit feature", timedTransfer, true, func(i *workers.Info) { i.Features = drop(link.FeatureJobTimeLimit) }},
-		{"missing hooks feature", hookedTransfer, true, func(i *workers.Info) { i.Features = drop(link.FeatureJobHooks) }},
-		{"missing hook name", hookedTransfer, true, func(i *workers.Info) { i.Hooks = nil }},
-		{"missing backend feature (crypt)", cryptCopy, true, func(i *workers.Info) { i.Features = drop(link.FeatureRcloneCrypt) }},
+		{
+			"wrong OS (VSS on linux)", vssBackup, func(i *workers.Info) { i.OS = "linux" },
+			osField, osField,
+			func(err error) bool { var e *dispatch.WrongOSError; return errors.As(err, &e) },
+			schedules.ReasonInvalidDefinition,
+		},
+		{
+			"missing kind feature (restic.v2)", vssBackup, func(i *workers.Info) { i.Features = drop(link.FeatureResticV2) },
+			"worker_id", "target.worker_id", outdated(link.FeatureResticV2), schedules.ReasonWorkerOutdated,
+		},
+		{
+			"missing def feature (restore_subfolder_paths)", restoreInPlace,
+			func(i *workers.Info) { i.Features = drop(link.FeatureResticRestoreSubfolderPaths) },
+			"worker_id", "", outdated(link.FeatureResticRestoreSubfolderPaths), "",
+		},
+		{
+			"missing time limit feature", timedTransfer, func(i *workers.Info) { i.Features = drop(link.FeatureJobTimeLimit) },
+			"worker_id", "target.worker_id",
+			func(err error) bool { return errors.Is(err, dispatch.ErrTimeLimitUnsupported) },
+			schedules.ReasonWorkerOutdated,
+		},
+		{
+			"missing time limit feature (jobs.default_max_runtime)", plainTransfer,
+			func(i *workers.Info) { i.Features = drop(link.FeatureJobTimeLimit) },
+			"worker_id", "target.worker_id",
+			func(err error) bool { return errors.Is(err, dispatch.ErrTimeLimitUnsupported) },
+			schedules.ReasonWorkerOutdated,
+		},
+		{
+			"missing hooks feature", hookedTransfer, func(i *workers.Info) { i.Features = drop(link.FeatureJobHooks) },
+			"definition.hooks", "definition.hooks",
+			func(err error) bool { return errors.Is(err, dispatch.ErrHooksUnsupported) },
+			schedules.ReasonWorkerOutdated,
+		},
+		{
+			"missing hook name", hookedTransfer, func(i *workers.Info) { i.Hooks = nil },
+			"definition.hooks.before[0]", "definition.hooks.before[0]",
+			func(err error) bool { var e *dispatch.MissingHooksError; return errors.As(err, &e) },
+			schedules.ReasonInvalidDefinition,
+		},
+		{
+			"missing backend feature (crypt)", cryptCopy, func(i *workers.Info) { i.Features = drop(link.FeatureRcloneCrypt) },
+			"worker_id", "target.worker_id",
+			func(err error) bool {
+				var e *dispatch.RemoteFeatureError
+				return errors.As(err, &e) && e.Backend == "crypt"
+			},
+			schedules.ReasonWorkerOutdated,
+		},
 	}
 
 	for i, tc := range cases {
@@ -196,14 +266,15 @@ func TestWorkerEligibilityParity(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// 1. API RunJob must refuse.
-			if _, err := authedJob(&syncrv1.RunJobRequest{WorkerId: wk.ID.String(), Definition: tc.def}); err == nil {
-				t.Errorf("api.RunJob accepted incompatible worker")
+			// 1. API RunJob must refuse, on the field of the reason.
+			_, err := authedJob(&syncrv1.RunJobRequest{WorkerId: wk.ID.String(), Definition: tc.def})
+			if fields := violations(t, err); fields[tc.runField] == "" {
+				t.Errorf("api.RunJob = %v (fields %v), want a refusal on %q", err, fields, tc.runField)
 			}
 
 			// 2. API CreateSchedule must refuse (when kind is schedulable).
-			if tc.schedulable {
-				if _, err := authedSched(&syncrv1.CreateScheduleRequest{Input: &syncrv1.ScheduleInput{
+			if tc.schedField != "" {
+				_, err := authedSched(&syncrv1.CreateScheduleRequest{Input: &syncrv1.ScheduleInput{
 					Name:       "parity-sched-" + tc.name,
 					Cron:       "0 * * * *",
 					Timezone:   "UTC",
@@ -212,8 +283,9 @@ func TestWorkerEligibilityParity(t *testing.T) {
 					MissedRun:  &syncrv1.MissedRunPolicy{Action: syncrv1.MissedRunAction_MISSED_RUN_ACTION_SKIP},
 					Overlap:    syncrv1.OverlapPolicy_OVERLAP_POLICY_SKIP,
 					Enabled:    true,
-				}}); err == nil {
-					t.Errorf("api.CreateSchedule accepted incompatible worker")
+				}})
+				if fields := violations(t, err); fields[tc.schedField] == "" {
+					t.Errorf("api.CreateSchedule = %v (fields %v), want a refusal on %q", err, fields, tc.schedField)
 				}
 			}
 
@@ -226,12 +298,12 @@ func TestWorkerEligibilityParity(t *testing.T) {
 				ID: domain.NewJobID(), OwnerID: owner.ID, WorkerID: wk.ID,
 				Kind: jobkind.KindOf(tc.def), Definition: rawDef,
 			}
-			if _, err := svc.specs.Build(ctx, j, info); err == nil {
-				t.Errorf("dispatch.Specs.Build accepted incompatible worker")
+			if _, err := svc.specs.Build(ctx, j, info); err == nil || !tc.build(err) {
+				t.Errorf("dispatch.Specs.Build = %v, want the refusal under test", err)
 			}
 
 			// 4. Scheduler must fail the run (never launch a job) on a directly stored schedule.
-			if tc.schedulable {
+			if tc.schedField != "" {
 				_, refs, err := svc.kinds.Check(tc.def)
 				if err != nil {
 					t.Fatal(err)
@@ -257,10 +329,33 @@ func TestWorkerEligibilityParity(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(runs.Runs) != 1 || runs.Runs[0].Status != schedules.RunFailed {
-					t.Errorf("scheduler run = %+v, want RunFailed", runs.Runs)
+				if len(runs.Runs) != 1 || runs.Runs[0].Status != schedules.RunFailed || runs.Runs[0].Reason != tc.reason {
+					t.Errorf("scheduler run = %+v, want RunFailed (%s)", runs.Runs, tc.reason)
 				}
 			}
 		})
 	}
+}
+
+// violations returns the field violations of a Connect error's
+// ValidationError detail (none for another error).
+func violations(t *testing.T, err error) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) {
+		return out
+	}
+	for _, d := range cerr.Details() {
+		msg, derr := d.Value()
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		if v, ok := msg.(*syncrv1.ValidationError); ok {
+			for _, fv := range v.GetViolations() {
+				out[fv.GetField()] = fv.GetMessage()
+			}
+		}
+	}
+	return out
 }

@@ -20,8 +20,9 @@ import (
 )
 
 // TestBuildWorkerSweepsMountsBeforeTouchingDataDir proves ADR 0020's startup
-// invariant: stale mounts under <data_dir>/sources/mount are swept before
-// buildWorker creates directories, writes the data marker, or resolves tools.
+// invariant: stale mounts under <data_dir>/sources/mount are swept once,
+// in buildWorker, before the leftovers of earlier runs are cleaned and before
+// it creates directories, writes the data marker, or resolves tools.
 func TestBuildWorkerSweepsMountsBeforeTouchingDataDir(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -39,6 +40,12 @@ func TestBuildWorkerSweepsMountsBeforeTouchingDataDir(t *testing.T) {
 		}
 		return nil, nil
 	}
+	f.deps.cleanStart = func(dataDir string, _ *slog.Logger) {
+		order = append(order, "clean")
+		if dataDir != f.cfg.DataDir {
+			t.Errorf("clean dir = %q, want %q", dataDir, f.cfg.DataDir)
+		}
+	}
 	f.deps.detectMount = func(_ context.Context, _ *mount.Mounter, _ mount.DetectOptions) (bool, string) {
 		order = append(order, "detect")
 		return false, mount.ReasonOff
@@ -46,8 +53,8 @@ func TestBuildWorkerSweepsMountsBeforeTouchingDataDir(t *testing.T) {
 	if _, err := f.build(); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(order, []string{"sweep", "detect"}) {
-		t.Errorf("startup order = %v, want [sweep detect]", order)
+	if !slices.Equal(order, []string{"sweep", "clean", "detect"}) {
+		t.Errorf("startup order = %v, want [sweep clean detect]", order)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,34 +80,54 @@ func TestNoNolintDepguard(t *testing.T) {
 	}
 }
 
+// ambientClockAllowed are the functions of internal/app and
+// internal/controller that may read the wall clock, with why: a context's
+// deadline is wall-clock time, so comparing with it through an injected
+// (possibly fake) clock would be wrong.
+var ambientClockAllowed = map[string]string{
+	"internal/controller/dispatch/probe.go:deadlineReached": "compares a context deadline (wall-clock time)",
+}
+
 // TestNoAmbientTimeNowInAppAndController ensures use cases and controller
-// subsystems take injected clocks rather than calling time.Now() directly.
-// Assigning the function value `time.Now` as a default option is permitted.
+// subsystems take injected clocks rather than reading the wall clock
+// directly (time.Now, time.Since, time.Until). Assigning the function value
+// `time.Now` as a default option is permitted.
 func TestNoAmbientTimeNowInAppAndController(t *testing.T) {
 	root := repoRoot(t)
 	fset := token.NewFileSet()
+	ambient := map[string]bool{"Now": true, "Since": true, "Until": true}
 	for _, dir := range []string{"internal/app", "internal/controller"} {
 		walkGoFiles(t, filepath.Join(root, dir), false, func(rel, abs string) {
 			f, err := parser.ParseFile(fset, abs, nil, 0)
 			if err != nil {
 				t.Fatalf("parse %s: %v", abs, err)
 			}
-			ast.Inspect(f, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
+			file := dir + "/" + rel
+			for _, decl := range f.Decls {
+				scope := ""
+				if fn, ok := decl.(*ast.FuncDecl); ok {
+					scope = fn.Name.Name
+				}
+				if _, ok := ambientClockAllowed[file+":"+scope]; ok && scope != "" {
+					continue
+				}
+				ast.Inspect(decl, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					sel, ok := call.Fun.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					pkg, ok := sel.X.(*ast.Ident)
+					if ok && pkg.Name == "time" && ambient[sel.Sel.Name] {
+						pos := fset.Position(call.Pos())
+						t.Errorf("%s:%d calls ambient time.%s(); inject a clock instead", file, pos.Line, sel.Sel.Name)
+					}
 					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				pkg, ok := sel.X.(*ast.Ident)
-				if ok && pkg.Name == "time" && sel.Sel.Name == "Now" {
-					pos := fset.Position(call.Pos())
-					t.Errorf("%s/%s:%d calls ambient time.Now(); inject a clock instead", dir, rel, pos.Line)
-				}
-				return true
-			})
+				})
+			}
 		})
 	}
 }
@@ -211,22 +232,8 @@ func TestStorePortCoverageInStoretest(t *testing.T) {
 func TestGoWebRegistryParity(t *testing.T) {
 	root := repoRoot(t)
 
-	readMapKeys := func(relPath string) map[string]bool {
-		data, err := os.ReadFile(filepath.Join(root, relPath))
-		if err != nil {
-			t.Fatalf("read %s: %v", relPath, err)
-		}
-		keys := make(map[string]bool)
-		// Matches object literal property keys like `  s3: ...` or `  "s3": ...`.
-		re := regexp.MustCompile(`(?m)^\s*["']?([a-z][a-z0-9_]*)["']?\s*:`)
-		for _, m := range re.FindAllStringSubmatch(string(data), -1) {
-			keys[m[1]] = true
-		}
-		return keys
-	}
-
-	remoteHelp := readMapKeys("web/src/features/remotes/remote-type-help.ts")
-	backendIcons := readMapKeys("web/src/features/remotes/backend-icon.tsx")
+	remoteHelp := objectKeys(t, root, "web/src/features/remotes/remote-type-help.ts", "remoteTypeHelp")
+	backendIcons := objectKeys(t, root, "web/src/features/remotes/backend-icon.tsx", "icons")
 	for _, bt := range builtin.Types() {
 		id := bt.ID()
 		if !remoteHelp[id] {
@@ -237,7 +244,7 @@ func TestGoWebRegistryParity(t *testing.T) {
 		}
 	}
 
-	channelHelp := readMapKeys("web/src/features/notifications/channel-help.ts")
+	channelHelp := objectKeys(t, root, "web/src/features/notifications/channel-help.ts", "channelHelp")
 	for _, ch := range notifybuiltin.Channels(notifybuiltin.Deps{}) {
 		id := ch.ID()
 		if !channelHelp[id] {
@@ -256,6 +263,8 @@ func TestArchitectureDocPathsExist(t *testing.T) {
 	}
 
 	prefixes := []string{"cmd/", "internal/", "web/", "proto/", "docs/", "gen/"}
+	// Build output exists only after a build: go test runs without it.
+	buildOutputs := []string{"web/dist"}
 	exactFiles := map[string]bool{
 		".golangci.yml": true,
 		"buf.yaml":      true,
@@ -286,7 +295,9 @@ func TestArchitectureDocPathsExist(t *testing.T) {
 				break
 			}
 		}
-		if !isRepoPath {
+		if !isRepoPath || slices.ContainsFunc(buildOutputs, func(b string) bool {
+			return candidate == b || strings.HasPrefix(candidate, b+"/")
+		}) {
 			continue
 		}
 		checked++
@@ -297,4 +308,78 @@ func TestArchitectureDocPathsExist(t *testing.T) {
 	if checked < 20 {
 		t.Errorf("expected to verify at least 20 repo paths in ARCHITECTURE.md, checked %d", checked)
 	}
+}
+
+// keyPattern matches the key of one object literal entry: an identifier or
+// a quoted name, then a colon.
+var keyPattern = regexp.MustCompile(`^\s*["']?([A-Za-z_$][\w$-]*)["']?\s*:`)
+
+// objectKeys returns the keys of the object literal assigned to the
+// constant name in the TypeScript file relPath: its own top-level entries
+// only, so a key nested in a value, or written elsewhere in the file, does
+// not count. Strings and comments are skipped.
+func objectKeys(t *testing.T, root, relPath, name string) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, relPath))
+	if err != nil {
+		t.Fatalf("read %s: %v", relPath, err)
+	}
+	src := string(data)
+	decl := regexp.MustCompile(`(?m)^(?:export\s+)?const\s+` + regexp.QuoteMeta(name) + `\b[^=]*=\s*\{`)
+	loc := decl.FindStringIndex(src)
+	if loc == nil {
+		t.Fatalf("%s: no object literal assigned to const %s", relPath, name)
+	}
+	body := src[loc[1]:]
+	keys := map[string]bool{}
+	var entry strings.Builder
+	flush := func() {
+		if m := keyPattern.FindStringSubmatch(entry.String()); m != nil {
+			keys[m[1]] = true
+		}
+		entry.Reset()
+	}
+	depth := 0
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		switch {
+		case c == '"' || c == '\'' || c == '`':
+			// A string: copied whole, escapes included.
+			j := i + 1
+			for ; j < len(body) && body[j] != c; j++ {
+				if body[j] == '\\' {
+					j++
+				}
+			}
+			entry.WriteString(body[i:min(j+1, len(body))])
+			i = j
+			continue
+		case c == '/' && strings.HasPrefix(body[i:], "//"):
+			i += strings.IndexByte(body[i:]+"\n", '\n')
+			continue
+		case c == '/' && strings.HasPrefix(body[i:], "/*"):
+			end := strings.Index(body[i+2:], "*/")
+			if end < 0 {
+				break
+			}
+			i += end + 3
+			continue
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case c == ')' || c == ']':
+			depth--
+		case c == '}':
+			if depth == 0 {
+				flush()
+				return keys
+			}
+			depth--
+		case c == ',' && depth == 0:
+			flush()
+			continue
+		}
+		entry.WriteByte(c)
+	}
+	t.Fatalf("%s: the object literal of %s does not end", relPath, name)
+	return nil
 }

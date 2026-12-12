@@ -20,7 +20,8 @@ import { useBackendMap } from "@/hooks/use-backends";
 import { fieldViolations } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 
-import { canDelete, isLocalRepository, locationText, toDeleteRequest } from "./model";
+import { canDelete, locationText, toDeleteRequest } from "./model";
+import { useLocalRepository } from "./use-local-repository";
 
 /** DeleteRepositoryDialogProps configures DeleteRepositoryDialog. */
 export interface DeleteRepositoryDialogProps {
@@ -77,10 +78,14 @@ function Body({
   const [nameError, setNameError] = useState<string | undefined>();
   const [workerError, setWorkerError] = useState<string | undefined>();
   const backends = useBackendMap();
-  const local = isLocalRepository(repo, backends);
+  const local = useLocalRepository(repo);
   const where = locationText(repo);
   // The typed name is checked by TypedConfirmDialog; here only the worker.
-  const ready = canDelete(repo, { deleteData, typedName: repo.name, workerId }, backends);
+  // Deleting the data waits until it is known whether it is on a worker's
+  // disk (then that worker must be chosen); forgetting needs no worker.
+  const ready =
+    canDelete(repo, { deleteData, typedName: repo.name, workerId }, backends) &&
+    (!deleteData || local !== undefined);
 
   const confirm = async (typed: string) => {
     setNameError(undefined);

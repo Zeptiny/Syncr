@@ -459,10 +459,9 @@ func (m *Mounter) Sweep(ctx context.Context, point string) error {
 
 // SweepAll sweeps every mount point in dir, the folder of mount points
 // (sourcestate.Store.MountsDir), and returns the ones it unmounted (Linux)
-// or removed (Windows). The worker calls it at startup, before anything
-// walks its data directory. On Linux it reads only the mount table: it
-// never lists dir or stats anything in it.
-// SweepAll unmounts every mount under dir left by an earlier worker process.
+// or removed (Windows). The worker calls it at startup (through
+// SweepStale), before anything walks its data directory. On Linux it reads
+// only the mount table: it never lists dir or stats anything in it.
 func (m *Mounter) SweepAll(ctx context.Context, dir string) ([]string, error) {
 	if m.plat.supported != "" {
 		return nil, nil

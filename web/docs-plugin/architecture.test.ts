@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ESLint } from "eslint";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -307,5 +308,42 @@ describe("web UI architecture invariants", () => {
       visit(sf);
     }
     expect(violations).toEqual([]);
+  });
+
+  // ESLint keeps only the last matching block's options for a rule, so a
+  // later block can silently drop a layer's ban: check what each file gets.
+  it("resolves every import restriction of a layer in ESLint", async () => {
+    const eslint = new ESLint({ cwd: fileURLToPath(new URL("..", import.meta.url)) });
+    const restricted = async (file: string) => {
+      const config = (await eslint.calculateConfigForFile(file)) as {
+        rules?: Record<string, unknown[]>;
+      };
+      const options = (config.rules?.["no-restricted-imports"]?.[1] ?? {}) as {
+        patterns?: { group: string[] }[];
+        paths?: { name: string }[];
+      };
+      return {
+        groups: (options.patterns ?? []).flatMap((p) => p.group),
+        paths: (options.paths ?? []).map((p) => p.name),
+      };
+    };
+    const docs = "virtual:syncr-docs/*";
+    const cases: [file: string, banned: string[], allowed: string[]][] = [
+      ["src/main.tsx", [docs], []],
+      ["src/lib/x.ts", ["@/hooks/*", "@/features/*", docs], []],
+      ["src/hooks/x.ts", ["@/components/*", "@/features/*", docs], []],
+      ["src/components/ui/x.tsx", ["@/components/app/*", "@/features/*", docs], []],
+      ["src/components/app/x.tsx", ["@/features/*", "@/routes/*", docs], []],
+      ["src/features/jobs/x.tsx", ["@/routes/*", "@/mock/*", docs], []],
+      ["src/features/docs/manifest.ts", ["@/routes/*", "@/mock/*"], [docs]],
+      ["src/features/docs/load.ts", ["@/routes/*", "@/mock/*"], [docs]],
+      ["src/routes/x.tsx", [docs], []],
+    ];
+    for (const [file, banned, allowed] of cases) {
+      const { groups } = await restricted(file);
+      for (const g of banned) expect(groups, `${file} bans ${g}`).toContain(g);
+      for (const g of allowed) expect(groups, `${file} allows ${g}`).not.toContain(g);
+    }
+    expect((await restricted("src/routes/x.tsx")).paths).toContain("@connectrpc/connect-query");
   });
 });

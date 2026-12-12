@@ -56,6 +56,10 @@ type workerDeps struct {
 	// sweepMounts unmounts stale remote mounts at startup before touching
 	// the data directory or resolving tools; nil means mount.SweepStale.
 	sweepMounts func(ctx context.Context, sup mount.Starter, dir string, log *slog.Logger) ([]string, error)
+	// cleanStart, if set, removes what earlier runs left in the data
+	// directory (scratch files) and next to the binary, right after the
+	// mount sweep; nil cleans nothing (tests).
+	cleanStart func(dataDir string, log *slog.Logger)
 	// configFile is the config file the worker read, if any. Jobs may not
 	// use it (reservedPaths).
 	configFile string
@@ -133,6 +137,9 @@ func buildWorker(ctx context.Context, cfg workerconfig.Config, deps workerDeps, 
 	}
 	if sweepErr != nil {
 		mlog.Warn("could not unmount every remote an earlier worker process left mounted; the next mount there tries again", "error", sweepErr.Error())
+	}
+	if deps.cleanStart != nil {
+		deps.cleanStart(w.dataDir, log)
 	}
 
 	resticCache := filepath.Join(w.cacheDir, "restic")

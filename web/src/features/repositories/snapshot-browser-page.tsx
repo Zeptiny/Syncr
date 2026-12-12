@@ -38,7 +38,7 @@ import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { ProbeEntryType, type ProbeEntry, type ResticSnapshot } from "@/gen/syncr/v1/link_pb";
 import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
-import { useBackendMap } from "@/hooks/use-backends";
+import { useBackendMap, useBackends } from "@/hooks/use-backends";
 import { useFolderMeasure } from "@/hooks/use-folder-measure";
 import { sourceKey, type PathSource } from "@/hooks/use-path-listing";
 import { formatBytes, formatCount, formatDateTime, formatDuration, tsDate } from "@/lib/format";
@@ -96,14 +96,19 @@ export function SnapshotBrowserPage({
   const setRestore = (what: RestoreWhat | undefined) => setRestoring(what ? { what } : undefined);
   const [versionsOf, setVersionsOf] = useState<ProbeEntry | undefined>();
   const [changing, setChanging] = useState<"tags" | "forget" | undefined>();
+  // Whether a worker's disk holds the repository decides if listing and
+  // measuring wait for a chosen worker: nothing runs before it is known.
+  const backendsQ = useBackends();
   const backends = useBackendMap();
   const local = isLocalRepository(repoQ.data?.repository, backends);
-  const waiting = (backends.size === 0 || local) && !worker;
+  const waiting = (!backendsQ.data || local) && !worker;
   const measure = useFolderMeasure(source, path, { enabled: !!repoQ.data && !waiting });
 
   if (repoQ.error) return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
+  if (backendsQ.error)
+    return <ErrorState error={backendsQ.error} onRetry={() => void backendsQ.refetch()} />;
   const repo = repoQ.data?.repository;
-  if (!repo) {
+  if (!repo || !backendsQ.data) {
     return (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-8 w-72" />

@@ -2,6 +2,7 @@ package jobkind_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,4 +169,21 @@ func TestWorkerRequirementsCheck(t *testing.T) {
 			t.Fatalf("CheckAll = %+v, want OS + kind feature + time limit + hooks + backend", incs)
 		}
 	})
+}
+
+// TestIncompatibilityKindNames: every kind has a name for the messages of
+// the callers' fallback (default) branches.
+func TestIncompatibilityKindNames(t *testing.T) {
+	t.Parallel()
+	seen := map[string]jobkind.IncompatibilityKind{}
+	for k := jobkind.IncompatibleNone; k <= jobkind.IncompatibleRemoteBackend; k++ {
+		name := k.String()
+		if strings.HasPrefix(name, "incompatibility ") {
+			t.Errorf("kind %d has no name", int(k))
+		}
+		if prev, dup := seen[name]; dup {
+			t.Errorf("kinds %d and %d share the name %q", int(prev), int(k), name)
+		}
+		seen[name] = k
+	}
 }

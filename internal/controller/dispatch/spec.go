@@ -320,6 +320,11 @@ func (s *Specs) Build(ctx context.Context, j jobs.Job, w workers.Info) (*syncrv1
 				j.ID, ErrHooksUnsupported, link.FeatureJobHooks, req.Hooks)
 		case jobkind.IncompatibleMissingHooks:
 			return nil, fmt.Errorf("job %s: %w", j.ID, &MissingHooksError{Hooks: inc.MissingHooks})
+		case jobkind.IncompatibleRemoteBackend:
+			return nil, fmt.Errorf("job %s: %w", j.ID, &RemoteFeatureError{Backend: inc.Backend, Feature: inc.Feature})
+		default:
+			// Never send a job the evaluator refused, whatever the reason.
+			return nil, fmt.Errorf("job %s: %w: it cannot run this %s job (%s)", j.ID, ErrWorkerOutdated, kind, inc.Kind)
 		}
 	}
 	in := jobkind.Resolved{Remotes: make(map[domain.RemoteID]jobkind.Remote)}
