@@ -21,7 +21,13 @@
 // on Windows the supervisor ends the process, and WinFsp removes a mount
 // whose process exited. On Linux a folder still mounted after rclone ended
 // (it was killed) is unmounted lazily with "fusermount3 -uz" (or
-// "fusermount"). The runner calls Unmount on every path out of a job:
+// "fusermount"). A killed rclone that does not end (Windows has held one
+// in termination, its WinFsp volume with it, for more than 29 minutes) is
+// not waited for past the supervisor's bound (proc.CanceledError.Abandoned:
+// Config.Grace plus proc.Options.KillWait): Unmount then still unmounts
+// lazily on Linux, leaves the mount point alone on Windows (opening it
+// could block), and reports that the folder may still be mounted unless
+// it is known not to be. The runner calls Unmount on every path out of a job:
 // success, failure, cancel, time limit and shutdown. Before it does, it
 // asks Mount.Ended whether rclone ended on its own while the folder was
 // mounted (a crash, a kill, a mount taken away): the backup then read a
@@ -68,8 +74,10 @@ const (
 	helperTimeout = 30 * time.Second
 )
 
-// Starter runs a child process and blocks until it has exited;
-// *proc.Supervisor implements it.
+// Starter runs a child process and blocks until it has exited, or, once
+// ctx is done, until it gave up on a child that did not end when killed
+// (proc.CanceledError.Abandoned); *proc.Supervisor implements it. Unmount
+// waits for Run to return, so Run must return soon after ctx is done.
 type Starter interface {
 	Run(ctx context.Context, spec proc.Spec) (proc.Result, error)
 }
@@ -136,9 +144,13 @@ type platform struct {
 	prepare func(point string) error
 	// mounted reports whether the folder is mounted now.
 	mounted func(point string) (bool, error)
-	// cleanup runs after rclone ended: it unmounts a folder that is still
-	// mounted (Linux) or removes an empty leftover folder (Windows).
-	cleanup func(ctx context.Context, point string) error
+	// cleanup runs once Unmount stopped rclone: it unmounts a folder that
+	// is still mounted (Linux) or removes an empty leftover folder
+	// (Windows). ended is false when rclone did not end (the supervisor
+	// gave up on it): its mount may still be there, served by nobody, so
+	// cleanup must not touch point then, and returns why the folder may
+	// still be mounted unless it knows it is not.
+	cleanup func(ctx context.Context, point string, ended bool) error
 	// sweepAll sweeps every mount point in the folder of mount points and
 	// returns the ones it unmounted or removed.
 	sweepAll func(ctx context.Context, dir string) ([]string, error)
@@ -424,18 +436,31 @@ func endedError(out runOutcome, diag []string) error {
 // folder is not mounted any more (Linux: a lazy unmount with the FUSE
 // helper) and cleans up the mount point. It returns an error only when the
 // folder may still be mounted or the mount point could not be cleaned up.
-// Later calls return the first result.
+// An rclone that does not end once killed is waited for only as long as
+// the supervisor waits (proc.CanceledError.Abandoned); the folder may then
+// still be mounted, which Unmount reports unless the cleanup proved
+// otherwise (Linux: the lazy unmount worked). Later calls return the first
+// result.
 func (mt *Mount) Unmount() error {
 	mt.once.Do(func() {
 		mt.cancel()
 		<-mt.ended
 		out := mt.out
-		if out.err != nil && !isStop(out.err) {
+		stuck, notEnded := abandoned(out.err)
+		switch {
+		case notEnded:
+			mt.m.cfg.Logger.Warn("rclone mount did not end after it was stopped and killed",
+				"mount_point", mt.point, "error", out.err.Error())
+		case out.err != nil && !isStop(out.err):
 			mt.m.cfg.Logger.Info("rclone mount ended with an error", "mount_point", mt.point, "error", out.err.Error())
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 		defer cancel()
-		mt.err = mt.m.plat.cleanup(ctx, mt.point)
+		err := mt.m.plat.cleanup(ctx, mt.point, !notEnded)
+		if notEnded && err != nil {
+			err = fmt.Errorf("rclone mount did not end within %s after it was stopped, so the folder may still be mounted: %w", stuck.Waited, err)
+		}
+		mt.err = err
 	})
 	return mt.err
 }
@@ -444,6 +469,13 @@ func (mt *Mount) Unmount() error {
 func isStop(err error) bool {
 	_, ok := errors.AsType[*proc.CanceledError](err)
 	return ok
+}
+
+// abandoned returns err's *proc.CanceledError when it says that the
+// supervisor gave up on an rclone that did not end once killed.
+func abandoned(err error) (*proc.CanceledError, bool) {
+	ce, ok := errors.AsType[*proc.CanceledError](err)
+	return ce, ok && ce.Abandoned
 }
 
 // Sweep removes what a killed run left at the mount point: a stale mount

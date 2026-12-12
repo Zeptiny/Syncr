@@ -92,6 +92,12 @@ func (t *tree) cancel(cmd *exec.Cmd) error {
 // wait waits until the child has exited, terminates the run's job (what is
 // left of the tree, which also closes the output pipes a grandchild
 // inherited) and closes it, then collects the child (cmd.Wait).
+//
+// Neither wait has a bound: a terminated process ends only once every
+// thread has left the kernel, and a file system server (rclone mount over
+// WinFsp) can stay in termination for as long as its driver holds it. Run
+// does not wait for that past Options.KillWait (CanceledError.Abandoned);
+// this goroutine then finishes whenever the process ends.
 func (t *tree) wait(cmd *exec.Cmd, log *slog.Logger) error {
 	t.mu.Lock()
 	p := t.proc // only release closes it, and only this goroutine calls release

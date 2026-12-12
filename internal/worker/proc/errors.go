@@ -3,6 +3,7 @@ package proc
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 )
 
 // StartError reports that a child process could not be started: the
@@ -49,14 +50,29 @@ func (e *ExitError) Unwrap() error { return e.Err }
 type CanceledError struct {
 	Path string
 	// ExitCode is the code the child exited with after being stopped, or -1
-	// if it was killed by a signal or never started.
+	// if it was killed by a signal, never started or was abandoned.
 	ExitCode int
 	// Cause is context.Cause of Run's context, e.g. context.Canceled.
 	Cause error
+	// Abandoned reports that the child had not ended when Run returned: it
+	// was killed after the grace period and had still not ended Waited
+	// after it was asked to stop. Such a process is held in the kernel (a
+	// file system server whose driver still has requests of it ends only
+	// when the driver lets it), so it runs no more code of its own, but it
+	// may still hold what it opened: files, locks, a mount. Its last output
+	// may be missing.
+	Abandoned bool
+	// Waited is how long Run waited for an abandoned child after ctx was
+	// done: the grace period plus Options.KillWait.
+	Waited time.Duration
 }
 
 // Error implements error.
 func (e *CanceledError) Error() string {
+	if e.Abandoned {
+		return fmt.Sprintf("proc: %s stopped: %v; it did not end within %s, although it was killed, and may still be running",
+			filepath.Base(e.Path), e.Cause, e.Waited)
+	}
 	return fmt.Sprintf("proc: %s stopped: %v", filepath.Base(e.Path), e.Cause)
 }
 

@@ -59,7 +59,11 @@ type DetectOptions struct {
 //     mounted read-only at TrialPointName in opts.MountsDir, within
 //     TrialTimeout, then unmounted. It catches what the static checks
 //     cannot see: a container without the right to mount (Docker without
-//     SYS_ADMIN, AppArmor's default profile, LXC).
+//     SYS_ADMIN, AppArmor's default profile, LXC). The trial never holds
+//     up the worker's start for long: an rclone that does not end once
+//     killed is given up on after Config.Grace plus the supervisor's kill
+//     wait (Mount.Unmount), and the trial then fails unless the folder is
+//     known to be unmounted.
 func (m *Mounter) Detect(ctx context.Context, opts DetectOptions) (ok bool, reason string) {
 	switch {
 	case opts.Off:
