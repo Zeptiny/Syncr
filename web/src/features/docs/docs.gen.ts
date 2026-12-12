@@ -139,6 +139,7 @@ export interface DocAnchors {
     | "copy-snapshots-to-a-second-repository"
     | "api-hooks-and-metrics"
     | "docs"
+    | "fixes"
     | "known-limitations";
   "remotes":
     | "the-types-you-know-from-22"
