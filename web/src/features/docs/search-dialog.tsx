@@ -8,6 +8,7 @@ import { useDebounced } from "@/hooks/use-debounced";
 import { cn } from "@/lib/utils";
 
 import { DocLink } from "./doc-link";
+import { loadRawSearchIndex } from "./load";
 import { prepareIndex, searchDocs, type PreparedIndex, type SearchResult } from "./search";
 
 let indexPromise: Promise<PreparedIndex> | undefined;
@@ -17,8 +18,8 @@ let indexPromise: Promise<PreparedIndex> | undefined;
  * reader points at a Search button) and prepares it for matching.
  */
 export function loadSearchIndex(): Promise<PreparedIndex> {
-  indexPromise ??= import("virtual:syncr-docs/search").then(
-    (m) => prepareIndex(m.default),
+  indexPromise ??= loadRawSearchIndex().then(
+    (raw) => prepareIndex(raw),
     (err: unknown) => {
       indexPromise = undefined;
       throw err;

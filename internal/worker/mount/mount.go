@@ -459,14 +459,29 @@ func (m *Mounter) Sweep(ctx context.Context, point string) error {
 
 // SweepAll sweeps every mount point in dir, the folder of mount points
 // (sourcestate.Store.MountsDir), and returns the ones it unmounted (Linux)
-// or removed (Windows). The worker calls it at startup, before anything
-// walks its data directory. On Linux it reads only the mount table: it
-// never lists dir or stats anything in it.
+// or removed (Windows). The worker calls it at startup (through
+// SweepStale), before anything walks its data directory. On Linux it reads
+// only the mount table: it never lists dir or stats anything in it.
 func (m *Mounter) SweepAll(ctx context.Context, dir string) ([]string, error) {
 	if m.plat.supported != "" {
 		return nil, nil
 	}
 	return m.plat.sweepAll(ctx, dir)
+}
+
+// SweepStale unmounts any mounts left behind under dir by a killed worker
+// without needing rclone yet, so startup can sweep mounts before touching
+// anything else under the data directory or resolving tools (ADR 0020).
+func SweepStale(ctx context.Context, sup Starter, dir string, log *slog.Logger) ([]string, error) {
+	if sup == nil {
+		return nil, errors.New("mount: missing supervisor")
+	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	m := &Mounter{cfg: Config{Supervisor: sup, Logger: log}}
+	m.plat = newPlatform(m)
+	return m.SweepAll(ctx, dir)
 }
 
 // static runs the platform's static checks (Detect).
