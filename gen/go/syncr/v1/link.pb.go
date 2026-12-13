@@ -7624,11 +7624,13 @@ func (x *ResticCopy) GetPaths() []string {
 	return nil
 }
 
-// ResticCopyOutput is what a restic copy did, as restic reported it.
+// ResticCopyOutput is what a restic copy did, as the snapshot lists of
+// both repositories, read before and after it, show (never restic copy's
+// text, which prints snapshots' paths and hosts as they are).
 type ResticCopyOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The snapshots it copied, in the order restic saved them: the first
-	// 1000 (copied_count counts them all).
+	// The snapshots it copied, in the order the source lists them (oldest
+	// first): the first 1000 (copied_count counts them all).
 	Copied []*ResticCopiedSnapshot `protobuf:"bytes,1,rep,name=copied,proto3" json:"copied,omitempty"`
 	// The source snapshots it skipped because the destination already holds
 	// a copy of each.
@@ -7691,7 +7693,7 @@ func (x *ResticCopyOutput) GetCopiedCount() int32 {
 }
 
 // ResticCopiedSnapshot is one snapshot restic copy saved. The IDs are the
-// short ones (the first 8 hex digits) restic prints.
+// short ones (the first 8 hex digits).
 type ResticCopiedSnapshot struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The snapshot in the source repository.

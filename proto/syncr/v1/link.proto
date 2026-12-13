@@ -2138,10 +2138,12 @@ message ResticCopy {
   reserved 7 to 19;
 }
 
-// ResticCopyOutput is what a restic copy did, as restic reported it.
+// ResticCopyOutput is what a restic copy did, as the snapshot lists of
+// both repositories, read before and after it, show (never restic copy's
+// text, which prints snapshots' paths and hosts as they are).
 message ResticCopyOutput {
-  // The snapshots it copied, in the order restic saved them: the first
-  // 1000 (copied_count counts them all).
+  // The snapshots it copied, in the order the source lists them (oldest
+  // first): the first 1000 (copied_count counts them all).
   repeated ResticCopiedSnapshot copied = 1;
 
   // The source snapshots it skipped because the destination already holds
@@ -2155,7 +2157,7 @@ message ResticCopyOutput {
 }
 
 // ResticCopiedSnapshot is one snapshot restic copy saved. The IDs are the
-// short ones (the first 8 hex digits) restic prints.
+// short ones (the first 8 hex digits).
 message ResticCopiedSnapshot {
   // The snapshot in the source repository.
   string source_snapshot_id = 1;
