@@ -8,7 +8,11 @@ export interface DocAnchors {
     | "reference"
     | "for-contributors-on-github";
   "api":
-    | "schedule-groups";
+    | "schedule-groups"
+    | "restic-maintenance-and-copies"
+    | "maintenance-jobs"
+    | "copies"
+    | "repository-size";
   "bisync":
     | "which-job-to-use"
     | "how-it-works"
