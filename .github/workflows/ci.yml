@@ -123,6 +123,12 @@ jobs:
         run: go vet ./...
       - name: go vet (integration tests compile)
         run: go vet -tags integration ./...
+      # golang/go#81238: on windows/amd64 a recovered hardware fault can
+      # corrupt memory on hosts with a large CPU context (Intel AMX); a Go
+      # runtime crash in go test is matched to the host by its CPU (#59).
+      - name: Runner CPU
+        if: runner.os == 'Windows'
+        run: (Get-CimInstance Win32_Processor).Name
       - name: go test
         run: go test ./...
       - name: go test -race

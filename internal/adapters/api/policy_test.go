@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -17,14 +18,20 @@ import (
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/gen/go/syncr/v1/syncrv1connect"
+	"github.com/Zeptiny/Syncr/internal/app/users"
 	"github.com/Zeptiny/Syncr/internal/backend"
 	"github.com/Zeptiny/Syncr/internal/domain"
 	"github.com/Zeptiny/Syncr/internal/notify"
 	"github.com/Zeptiny/Syncr/internal/platform/logging"
 )
 
-// Stand-ins for the use cases that later tracks implement: enough to mount
-// their services (the stub handlers never call them).
+// Stand-ins for the use cases: enough to mount their services. A method a
+// test reaches past the guard must be defined below and return errStub:
+// calling one through the nil embedded interface is a nil dereference, a
+// hardware fault that the handler recovers, and on windows/amd64 the
+// exception record Windows writes for it can overrun the goroutine stack
+// and corrupt the heap or a neighboring stack (golang/go#81238, #59).
+// newEnvServer fails a test whose handler panicked.
 type (
 	stubIdentity   struct{ IdentityService }
 	stubUsers      struct{ UserAdminService }
@@ -41,6 +48,34 @@ type (
 		DashboardJobs
 	}
 )
+
+// errStub is what the stand-in use cases answer: the call got past the
+// guard.
+var errStub = connect.NewError(connect.CodeUnimplemented, errors.New("stand-in use case"))
+
+func (stubIdentity) SetupRequired(context.Context) (bool, error) { return false, errStub }
+
+func (stubIdentity) Me(context.Context, domain.Actor) (users.User, error) {
+	return users.User{}, errStub
+}
+
+func (stubIdentity) CreateAPIToken(context.Context, domain.Actor, string, time.Duration) (users.APIToken, string, error) {
+	return users.APIToken{}, "", errStub
+}
+
+func (stubUsers) List(context.Context, domain.Actor) ([]users.User, error) { return nil, errStub }
+
+func (stubUsers) Create(context.Context, domain.Actor, users.CreateParams) (users.User, error) {
+	return users.User{}, errStub
+}
+
+func (stubUsers) ResetPassword(context.Context, domain.Actor, domain.UserID, string) (users.User, error) {
+	return users.User{}, errStub
+}
+
+func (stubProbes) GetSftpHostKeys(context.Context, domain.Actor, string, int, domain.WorkerID) (*syncrv1.GetSftpHostKeysResponse, error) {
+	return nil, errStub
+}
 
 // withEveryService wires a stand-in for every service, so NewHandler mounts
 // them all.
