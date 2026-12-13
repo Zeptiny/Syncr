@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { ProbeEntryType, type ResticSnapshot } from "@/gen/syncr/v1/link_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
+import { useBackendMap, useBackends } from "@/hooks/use-backends";
 import { fieldViolations } from "@/lib/errors";
 import { formatBytes, formatDateTime, tsDate } from "@/lib/format";
 import { scanErrorText } from "@/lib/scans";
@@ -83,11 +84,15 @@ export function SearchPage({
     workerId: "",
   });
   const workers = useQuery(WorkerAdminService.method.listWorkers, {});
+  // Whether a worker's disk holds the repository (then a worker must be
+  // chosen) is known once the backend descriptors are: nothing runs before.
+  const backendsQ = useBackends();
+  const backends = useBackendMap();
   const repo = repoQ.data?.repository;
-  const local = isLocalRepository(repo);
+  const local = isLocalRepository(repo, backends);
   const ignoreCase = icase !== false;
   const requested = useRunRequested();
-  const enabled = requested && !!repo && !!q && (!local || !!worker);
+  const enabled = requested && !!repo && !!q && (!!worker || (!!backendsQ.data && !local));
   const find = useQuery(
     ResticService.method.findInRepository,
     {
@@ -127,7 +132,9 @@ export function SearchPage({
   const current: FindSearch = { q, snapshot, icase, worker };
 
   if (repoQ.error) return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
-  if (!repo)
+  if (backendsQ.error)
+    return <ErrorState error={backendsQ.error} onRetry={() => void backendsQ.refetch()} />;
+  if (!repo || !backendsQ.data)
     return (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-8 w-72" />

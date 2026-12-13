@@ -4,11 +4,19 @@ import type { Transport } from "@connectrpc/connect";
 import type { QueryClient } from "@tanstack/react-query";
 import { notFound, redirect } from "@tanstack/react-router";
 import type { DocContent } from "virtual:syncr-docs/manifest";
+import type { DocSearchIndex } from "virtual:syncr-docs/search";
 
 import { controllerInfoOptions } from "@/hooks/use-controller-info";
 
 import type { DocPage } from "./docs.gen";
 import { canonicalSlug, isPage, loadPage } from "./manifest";
+
+export type { DocSearchIndex };
+
+/** loadRawSearchIndex dynamically imports the build-time docs search index chunk. */
+export async function loadRawSearchIndex(): Promise<DocSearchIndex> {
+  return (await import("virtual:syncr-docs/search")).default;
+}
 
 /** LoadedDoc is the loader data of a docs page route. */
 export interface LoadedDoc {

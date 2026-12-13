@@ -56,6 +56,7 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
       ),
       repositoryList.find((r) => r.id === s.chunkerFrom),
       workerList.find((w) => w.id === s.workerId),
+      backends,
     );
     setErrors(local);
     if (Object.keys(local).length) {

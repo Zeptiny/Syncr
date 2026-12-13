@@ -9,7 +9,6 @@ import { CronInput } from "@/components/app/cron-input";
 import { FieldShell } from "@/components/app/descriptor-form";
 import { PageHeader } from "@/components/app/page-header";
 import { Panel } from "@/components/app/panel";
-import { PolicyFields } from "@/components/app/policy-fields";
 import { TargetPicker } from "@/components/app/target-picker";
 import { TimezonePicker } from "@/components/app/timezone-picker";
 import { Button } from "@/components/ui/button";
@@ -46,6 +45,7 @@ import {
   type ScheduleErrors,
   type ScheduleFormState,
 } from "./model";
+import { PolicyFields } from "./policy-fields";
 
 /** ScheduleFormProps configures ScheduleForm. */
 export interface ScheduleFormProps {

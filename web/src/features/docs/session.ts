@@ -1,10 +1,9 @@
 import type { Transport } from "@connectrpc/connect";
 import type { QueryClient } from "@tanstack/react-query";
 
-import { currentSession } from "@/features/auth/guard";
 import type { GetSessionResponse } from "@/gen/syncr/v1/auth_pb";
-import { sessionQueryOptions } from "@/hooks/use-session";
 import { isUnauthenticated } from "@/lib/errors";
+import { currentSession, sessionQueryOptions } from "@/lib/session";
 
 /**
  * docsSession is the session of a docs reader, or undefined when signed out

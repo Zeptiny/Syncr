@@ -51,8 +51,8 @@ import { formatBytes, formatCount, formatDateTime, tsDate } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
 import { cn } from "@/lib/utils";
 
-import { copyDraft } from "../files/job-drafts";
 import { pickCopyWorker } from "../jobs/copy-definition";
+import { copyDraft } from "../jobs/drafts";
 import { MAX_SNAPSHOT_IDS, newestHost } from "./maintenance";
 import { shortId } from "./model";
 import { ForgetSnapshotsDialog, TagSnapshotsDialog } from "./snapshot-dialogs";

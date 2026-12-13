@@ -5,7 +5,9 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import { commonParent } from "@/components/app/file-browser/selection";
 import type { RunJobRequestSchema, Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticRestoreOverwrite, type ResticSnapshot } from "@/gen/syncr/v1/link_pb";
+import type { Backend } from "@/gen/syncr/v1/remotes_pb";
 import type { DeleteRepositoryRequestSchema, Repository } from "@/gen/syncr/v1/restic_pb";
+export { generatePassword } from "@/lib/random-secret";
 import { isWindowsOS } from "@/lib/restic-paths";
 import {
   FEATURE_RESTIC,
@@ -26,8 +28,11 @@ export function shortId(id: string): string {
 }
 
 /** isLocalRepository reports whether the repository lives on a worker's own disk. */
-export function isLocalRepository(repo: Repository | undefined): boolean {
-  return repo?.remote?.backendType === "local";
+export function isLocalRepository(
+  repo: Repository | undefined,
+  backends: ReadonlyMap<string, Backend>,
+): boolean {
+  return !!repo?.remote && !!backends.get(repo.remote.backendType)?.capabilities?.local;
 }
 
 /** locationText writes where a repository is: "B2 offsite: restic/photos". */
@@ -339,33 +344,17 @@ export function toDeleteRequest(
  * repository's exactly and, for a repository on a worker's disk, a worker
  * is chosen.
  */
-export function canDelete(repo: Repository, c: DeleteChoice): boolean {
+export function canDelete(
+  repo: Repository,
+  c: DeleteChoice,
+  backends: ReadonlyMap<string, Backend>,
+): boolean {
   if (!c.deleteData) return true;
   if (c.typedName !== repo.name) return false;
-  return !isLocalRepository(repo) || c.workerId !== "";
+  return !isLocalRepository(repo, backends) || c.workerId !== "";
 }
 
 /** deletionFailed reports whether the last attempt to delete the data failed. */
 export function deletionFailed(repo: Repository): boolean {
   return !repo.deleting && repo.deletionError !== "";
-}
-
-const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-
-/**
- * generatePassword returns length random characters from an alphabet
- * without look-alikes, drawn with the browser's secure generator
- * (rejection sampling, so every character is equally likely).
- */
-export function generatePassword(length = 24): string {
-  const n = PASSWORD_ALPHABET.length;
-  const limit = 256 - (256 % n);
-  let out = "";
-  while (out.length < length) {
-    const bytes = crypto.getRandomValues(new Uint8Array(length * 2));
-    for (const b of bytes) {
-      if (b < limit && out.length < length) out += PASSWORD_ALPHABET[b % n];
-    }
-  }
-  return out;
 }

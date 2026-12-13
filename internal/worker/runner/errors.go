@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
-	"github.com/Zeptiny/Syncr/internal/worker/proc"
 )
 
 // Error attaches a failure category to a runner error. Return it (possibly
@@ -36,10 +35,27 @@ func Errorf(code syncrv1.JobErrorCode, format string, args ...any) error {
 	return &Error{Code: code, Err: fmt.Errorf(format, args...)}
 }
 
+// Small consumer marker interfaces implemented by internal/worker/proc error
+// types so runner stays independent of process supervision.
+type (
+	toolStartError interface {
+		error
+		IsToolStartError() bool
+	}
+	toolExitError interface {
+		error
+		IsToolExitError() bool
+	}
+	processCancelErr interface {
+		error
+		IsProcessCanceled() bool
+	}
+)
+
 // CodeOf classifies a non-nil runner error:
 //   - the code of the first *Error in the chain, if any;
-//   - TOOL_UNAVAILABLE for *proc.StartError (missing or unusable binary);
-//   - EXECUTION_FAILED for *proc.ExitError (the tool reported failure);
+//   - TOOL_UNAVAILABLE for a process start error (missing or unusable binary);
+//   - EXECUTION_FAILED for a process exit error (the tool reported failure);
 //   - INTERNAL otherwise.
 //
 // Cancellation is not a failure code: callers check for it first (see
@@ -51,19 +67,19 @@ func CodeOf(err error) syncrv1.JobErrorCode {
 	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Code
 	}
-	if _, ok := errors.AsType[*proc.StartError](err); ok {
+	if e, ok := errors.AsType[toolStartError](err); ok && e.IsToolStartError() {
 		return syncrv1.JobErrorCode_JOB_ERROR_CODE_TOOL_UNAVAILABLE
 	}
-	if _, ok := errors.AsType[*proc.ExitError](err); ok {
+	if e, ok := errors.AsType[toolExitError](err); ok && e.IsToolExitError() {
 		return syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED
 	}
 	return syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL
 }
 
 // Canceled reports whether err ended a run because its context was done:
-// a *proc.CanceledError or a context error anywhere in the chain.
+// a process cancellation error or a context error anywhere in the chain.
 func Canceled(err error) bool {
-	if _, ok := errors.AsType[*proc.CanceledError](err); ok {
+	if e, ok := errors.AsType[processCancelErr](err); ok && e.IsProcessCanceled() {
 		return true
 	}
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)

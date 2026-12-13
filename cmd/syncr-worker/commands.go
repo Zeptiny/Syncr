@@ -160,12 +160,14 @@ func runWorker(ctx context.Context, e *env, configPath string, logOut io.Writer,
 			logger.Warn("releasing the data directory lock failed", "error", err.Error())
 		}
 	}()
-	cleanStart(dataDir, logger)
+	// buildWorker sweeps stale mounts first (ADR 0020), then cleans what
+	// earlier runs left (cleanStart), before anything else touches dataDir.
 	w, err := buildWorker(ctx, cfg, workerDeps{
 		paths:      e.pathsEnv(),
 		bundledDir: executableDir(),
 		tools:      e.tools,
 		configFile: configPath,
+		cleanStart: cleanStart,
 	}, logger)
 	if err != nil {
 		return err

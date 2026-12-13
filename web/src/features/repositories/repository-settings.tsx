@@ -14,7 +14,7 @@ import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 
-import { isLocalRepository } from "./model";
+import { useLocalRepository } from "./use-local-repository";
 
 type Errors = Partial<Record<"name" | "description" | "password" | "worker" | "form", string>>;
 
@@ -59,16 +59,16 @@ export function RepositorySettings({
   const [errors, setErrors] = useState<Errors>({});
   const [saving, setSaving] = useState<"details" | "password" | undefined>();
   const locked = repo.deleting;
-  const local = isLocalRepository(repo);
+  const local = useLocalRepository(repo);
 
   const save = async (what: "details" | "password") => {
-    const local: Errors = {};
-    if (what === "details" && !name.trim()) local.name = "Give the repository a name.";
-    if (what === "password" && !password) local.password = "Enter the repository's password.";
-    if (what === "password" && isLocalRepository(repo) && !workerId)
-      local.worker = "Choose the worker whose disk holds this repository.";
-    setErrors(local);
-    if (Object.keys(local).length) return;
+    const localErrors: Errors = {};
+    if (what === "details" && !name.trim()) localErrors.name = "Give the repository a name.";
+    if (what === "password" && !password) localErrors.password = "Enter the repository's password.";
+    if (what === "password" && local && !workerId)
+      localErrors.worker = "Choose the worker whose disk holds this repository.";
+    setErrors(localErrors);
+    if (Object.keys(localErrors).length) return;
     setSaving(what);
     try {
       await update.mutateAsync({
@@ -174,7 +174,11 @@ export function RepositorySettings({
             </FieldShell>
           </div>
           <div className="flex justify-end">
-            <Button type="submit" variant="outline" disabled={locked || saving !== undefined}>
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={locked || saving !== undefined || local === undefined}
+            >
               {saving === "password" ? "Checking…" : "Update password"}
             </Button>
           </div>

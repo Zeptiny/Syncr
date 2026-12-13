@@ -246,7 +246,7 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
-		case <-s.wake:
+		case <-s.signal.C():
 		}
 	}
 }
@@ -254,8 +254,5 @@ func (s *Service) Run(ctx context.Context) error {
 // Wake asks Run for a pass soon (a restic_delete_data job finished). It
 // never blocks.
 func (s *Service) Wake() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
+	s.signal.Wake()
 }

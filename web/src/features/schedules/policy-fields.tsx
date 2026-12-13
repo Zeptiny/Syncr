@@ -1,3 +1,4 @@
+import { ChoiceCards } from "@/components/app/choice-cards";
 import {
   Select,
   SelectContent,
@@ -6,14 +7,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { OverlapPolicy } from "@/gen/syncr/v1/schedules_pb";
-import {
-  overlapPolicies,
-  withinLabel,
-  withinPresets,
-  type MissedState,
-} from "@/features/schedules/model";
 
-import { ChoiceCards } from "./choice-cards";
+import { overlapPolicies, withinLabel, withinPresets, type MissedState } from "./model";
 
 /** PolicyFieldsProps configures PolicyFields. */
 export interface PolicyFieldsProps {

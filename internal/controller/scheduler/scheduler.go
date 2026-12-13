@@ -39,9 +39,18 @@ type Deps struct {
 	// encrypted remote's folder in the concurrency keys). The controller
 	// wires it; nil checks without them (Registry.Check).
 	Remotes Remotes
-	Owners  Owners
-	IDs     IDGenerator
-	Clock   Clock
+	// Repositories tells the worker pick which remotes hold the
+	// definition's restic repositories (their backends); nil counts only
+	// the definition's own remotes. Used only with Remotes.
+	Repositories Repositories
+	// TimeLimits gives a definition's effective time limit, so that a run
+	// whose job will have one goes to a worker that enforces it. The
+	// controller wires the dispatcher's spec builder; nil counts only the
+	// definition's own max_runtime.
+	TimeLimits TimeLimits
+	Owners     Owners
+	IDs        IDGenerator
+	Clock      Clock
 	// Signal wakes the scheduler. Pass the one given to the services that
 	// wake it (schedules.Deps.Waker, the jobs Notifier fan-out); New makes
 	// one if it is nil.
@@ -59,6 +68,8 @@ type Scheduler struct {
 	workers   Workers
 	kinds     *jobkind.Registry
 	remotes   Remotes
+	repos     Repositories
+	limits    TimeLimits
 	owners    Owners
 	ids       IDGenerator
 	clock     Clock
@@ -89,7 +100,7 @@ func New(d Deps, cfg Config) (*Scheduler, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Scheduler{
-		schedules: d.Schedules, jobs: d.Jobs, workers: d.Workers, kinds: d.Kinds, remotes: d.Remotes, owners: d.Owners,
+		schedules: d.Schedules, jobs: d.Jobs, workers: d.Workers, kinds: d.Kinds, remotes: d.Remotes, repos: d.Repositories, limits: d.TimeLimits, owners: d.Owners,
 		ids: d.IDs, clock: d.Clock, signal: sig, log: log, cfg: cfg,
 	}, nil
 }

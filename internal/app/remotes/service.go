@@ -304,35 +304,52 @@ func (s *Service) Infos(ctx context.Context, owner domain.UserID, ids []domain.R
 	if err != nil {
 		return nil, fmt.Errorf("remote infos: %w", err)
 	}
-	var memberIDs []domain.RemoteID
+	var nestedIDs []domain.RemoteID
 	for _, r := range rs {
 		for _, m := range r.Members {
-			if !slices.Contains(memberIDs, m.RemoteID) {
-				memberIDs = append(memberIDs, m.RemoteID)
+			if !slices.Contains(nestedIDs, m.RemoteID) {
+				nestedIDs = append(nestedIDs, m.RemoteID)
 			}
 		}
+		if !r.Wrapped.RemoteID.IsZero() && !slices.Contains(nestedIDs, r.Wrapped.RemoteID) {
+			nestedIDs = append(nestedIDs, r.Wrapped.RemoteID)
+		}
 	}
-	// The members' types only: a union's members are live remotes of its
-	// owner (the store refuses deleting a member), and they are not part of
-	// the result.
-	memberTypes := map[domain.RemoteID]string{}
-	if len(memberIDs) > 0 {
-		ms, err := s.repo.GetRemotes(ctx, memberIDs)
+	// The nested remotes' types only: a union's members and a wrapper's
+	// wrapped remote are live remotes of the owner (the store refuses
+	// deleting one in use), and they are not part of the returned map.
+	nestedTypes := map[domain.RemoteID]string{}
+	if len(nestedIDs) > 0 {
+		ms, err := s.repo.GetRemotes(ctx, nestedIDs)
 		if err != nil {
 			return nil, fmt.Errorf("remote infos: %w", err)
 		}
 		for _, m := range ms {
-			memberTypes[m.ID] = m.Type
+			nestedTypes[m.ID] = m.Type
 		}
 	}
 	out := make(map[domain.RemoteID]Info, len(rs))
 	for id, r := range rs {
-		info := Info{Type: r.Type, Wrapped: r.Wrapped}
+		types := []string{}
+		addType := func(t string) {
+			if t != "" && !slices.Contains(types, t) {
+				types = append(types, t)
+			}
+		}
+		addType(r.Type)
+		for _, m := range r.Members {
+			addType(nestedTypes[m.RemoteID])
+		}
+		if !r.Wrapped.RemoteID.IsZero() {
+			addType(nestedTypes[r.Wrapped.RemoteID])
+		}
+		slices.Sort(types)
+		info := Info{Type: r.Type, BackendTypes: types, Wrapped: r.Wrapped}
 		if typ, ok := s.backends.Get(r.Type); ok {
 			info.Capabilities = typ.Capabilities()
 		}
 		info.Capabilities.NoChecksum = info.Capabilities.NoChecksum || slices.ContainsFunc(r.Members, func(m Member) bool {
-			mt, ok := s.backends.Get(memberTypes[m.RemoteID])
+			mt, ok := s.backends.Get(nestedTypes[m.RemoteID])
 			return ok && mt.Capabilities().NoChecksum
 		})
 		out[id] = info

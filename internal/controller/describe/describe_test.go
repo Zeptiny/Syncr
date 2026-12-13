@@ -1,4 +1,4 @@
-package main
+package describe_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/app/remotes"
 	"github.com/Zeptiny/Syncr/internal/app/restic"
+	"github.com/Zeptiny/Syncr/internal/controller/describe"
 	"github.com/Zeptiny/Syncr/internal/domain"
 	"github.com/Zeptiny/Syncr/internal/jobkind"
 	"github.com/Zeptiny/Syncr/internal/notify"
@@ -52,7 +53,7 @@ func TestJobDescriber(t *testing.T) {
 		b2:     {ID: b2, OwnerID: owner, Name: "B2 offsite", Deleted: true},
 		theirs: {ID: theirs, OwnerID: other, Name: "Bob's secret bucket"},
 	}}
-	d := jobDescriber{kinds: kinds, remotes: names}
+	d := describe.New(kinds, names, nil)
 	def := func(mode, src, dst string) []byte {
 		return []byte(`{"rclone_transfer":{"mode":"RCLONE_TRANSFER_MODE_` + mode + `","source":` + src + `,"destination":` + dst + `}}`)
 	}
@@ -81,8 +82,8 @@ func TestJobDescriber(t *testing.T) {
 	}
 
 	// The names cannot be read: an error, so the outcome is planned again.
-	d.remotes = fakeRemoteNames{err: errors.New("store unavailable")}
-	if got, err := d.DescribeJob(t.Context(), owner, "rclone_transfer", def("COPY", on(photos), on(b2)), nil); err == nil {
+	failing := describe.New(kinds, fakeRemoteNames{err: errors.New("store unavailable")}, nil)
+	if got, err := failing.DescribeJob(t.Context(), owner, "rclone_transfer", def("COPY", on(photos), on(b2)), nil); err == nil {
 		t.Errorf("DescribeJob with failing names = %q, want an error", got.Text)
 	}
 }
@@ -117,11 +118,11 @@ func TestJobDescriberRestic(t *testing.T) {
 	}
 	owner, other := domain.NewUserID(), domain.NewUserID()
 	vault, gone, theirs := domain.NewResticRepoID(), domain.NewResticRepoID(), domain.NewResticRepoID()
-	d := jobDescriber{kinds: kinds, remotes: fakeRemoteNames{}, repos: fakeRepositoryNames{refs: map[domain.ResticRepoID]restic.Ref{
+	d := describe.New(kinds, fakeRemoteNames{}, fakeRepositoryNames{refs: map[domain.ResticRepoID]restic.Ref{
 		vault:  {ID: vault, OwnerID: owner, Name: "Photos vault"},
 		gone:   {ID: gone, OwnerID: owner, Name: "Retired NAS", Deleted: true},
 		theirs: {ID: theirs, OwnerID: other, Name: "Bob's secret vault"},
-	}}}
+	}})
 	backup := func(id domain.ResticRepoID) []byte {
 		return []byte(`{"restic_backup":{"repository_id":"` + id.String() + `","paths":["/srv/photos"]}}`)
 	}
@@ -168,12 +169,12 @@ func TestJobDescriberRestic(t *testing.T) {
 		t.Errorf("another user's repository: %+v (%v)", got, err)
 	}
 	// Without the repositories (nil), the job is still described.
-	if got, err := (jobDescriber{kinds: kinds, remotes: fakeRemoteNames{}}).DescribeJob(t.Context(), owner, "restic_backup", backup(vault), nil); err != nil || got.KindLabel != "Backup" || got.Text == "" {
+	if got, err := describe.New(kinds, fakeRemoteNames{}, nil).DescribeJob(t.Context(), owner, "restic_backup", backup(vault), nil); err != nil || got.KindLabel != "Backup" || got.Text == "" {
 		t.Errorf("without repositories: %+v (%v)", got, err)
 	}
 	// The names cannot be read: an error, so the outcome is planned again.
-	d.repos = fakeRepositoryNames{err: errors.New("store unavailable")}
-	if got, err := d.DescribeJob(t.Context(), owner, "restic_backup", backup(vault), nil); err == nil {
+	failing := describe.New(kinds, fakeRemoteNames{}, fakeRepositoryNames{err: errors.New("store unavailable")})
+	if got, err := failing.DescribeJob(t.Context(), owner, "restic_backup", backup(vault), nil); err == nil {
 		t.Errorf("DescribeJob with failing names = %q, want an error", got.Text)
 	}
 }

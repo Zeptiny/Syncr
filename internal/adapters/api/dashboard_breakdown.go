@@ -5,14 +5,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
-	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
+	"github.com/Zeptiny/Syncr/internal/app/dashboard"
 	"github.com/Zeptiny/Syncr/internal/app/jobs"
 	"github.com/Zeptiny/Syncr/internal/app/restic"
 	"github.com/Zeptiny/Syncr/internal/app/workers"
@@ -39,40 +38,24 @@ func micros(d *durationpb.Duration) int64 {
 // microsToSeconds converts a sum of microseconds to seconds.
 func microsToSeconds(us int64) float64 { return float64(us) / 1e6 }
 
-// addToGroup adds the jobs of r to the dashboard group g.
-func addToGroup(g *syncrv1.ActivityGroup, r jobs.TotalsRow) {
-	switch r.Status {
-	case domain.JobSucceeded:
-		g.Succeeded += r.Jobs
-	case domain.JobFailed:
-		g.Failed += r.Jobs
-	case domain.JobInterrupted:
-		g.Interrupted += r.Jobs
-	case domain.JobCancelled:
-		g.Cancelled += r.Jobs
+func activityGroupsToProto(gs []dashboard.ActivityGroup) []*syncrv1.ActivityGroup {
+	out := make([]*syncrv1.ActivityGroup, len(gs))
+	for i, g := range gs {
+		out[i] = &syncrv1.ActivityGroup{
+			Key:         g.Key,
+			Name:        g.Name,
+			Succeeded:   g.Succeeded,
+			Failed:      g.Failed,
+			Interrupted: g.Interrupted,
+			Cancelled:   g.Cancelled,
+			Bytes:       g.Bytes,
+			Files:       g.Files,
+			Started:     g.Started,
+			Dispatched:  g.Dispatched,
+			RunTime:     durMicros(g.RunTimeMicros),
+			QueueWait:   durMicros(g.QueueWaitMicros),
+		}
 	}
-	g.Bytes += r.Bytes
-	g.Files += r.Files
-	g.Started += r.Started
-	g.Dispatched += r.Dispatched
-	g.RunTime = durMicros(micros(g.GetRunTime()) + r.RunTimeMicros)
-	g.QueueWait = durMicros(micros(g.GetQueueWait()) + r.QueueWaitMicros)
-}
-
-func groupJobs(g *syncrv1.ActivityGroup) int64 {
-	return g.Succeeded + g.Failed + g.Interrupted + g.Cancelled
-}
-
-// sortedGroups returns the groups of m, most jobs first, then by name and
-// key.
-func sortedGroups(m map[string]*syncrv1.ActivityGroup) []*syncrv1.ActivityGroup {
-	out := make([]*syncrv1.ActivityGroup, 0, len(m))
-	for _, g := range m {
-		out = append(out, g)
-	}
-	slices.SortFunc(out, func(a, b *syncrv1.ActivityGroup) int {
-		return cmp.Or(cmp.Compare(groupJobs(b), groupJobs(a)), strings.Compare(a.Name, b.Name), strings.Compare(a.Key, b.Key))
-	})
 	return out
 }
 
@@ -84,59 +67,40 @@ func breakdowns(rows []jobs.TotalsRow, ws []workers.Worker) (kinds, byWorker []*
 	for _, w := range ws {
 		names[w.ID] = w.Name
 	}
-	kindGroups := map[string]*syncrv1.ActivityGroup{}
-	workerGroups := map[string]*syncrv1.ActivityGroup{}
-	type reason struct {
-		msg   *syncrv1.FailureReason
-		kinds map[string]int64
+	in := make([]dashboard.TotalsRow, len(rows))
+	for i, r := range rows {
+		in[i] = dashboard.TotalsRow{
+			Kind:            r.Kind,
+			WorkerID:        r.WorkerID,
+			Status:          r.Status,
+			ErrorCode:       r.ErrorCode,
+			Jobs:            r.Jobs,
+			Bytes:           r.Bytes,
+			Files:           r.Files,
+			Started:         r.Started,
+			RunTimeMicros:   r.RunTimeMicros,
+			Dispatched:      r.Dispatched,
+			QueueWaitMicros: r.QueueWaitMicros,
+		}
 	}
-	byCode := map[syncrv1.JobErrorCode]*reason{}
-	for _, r := range rows {
-		k := kindGroups[r.Kind]
-		if k == nil {
-			k = &syncrv1.ActivityGroup{Key: r.Kind}
-			kindGroups[r.Kind] = k
+	norm := func(raw string) string { return link.ErrorCodeName(link.ParseErrorCode(raw)) }
+	kGroups, wGroups, rawReasons := dashboard.ComputeBreakdowns(in, names, norm, 0)
+	reasons = make([]*syncrv1.FailureReason, len(rawReasons))
+	for i, r := range rawReasons {
+		reasons[i] = &syncrv1.FailureReason{
+			Code:        link.ParseErrorCode(r.Code),
+			Failed:      r.Failed,
+			Interrupted: r.Interrupted,
+			Kinds:       r.Kinds,
 		}
-		addToGroup(k, r)
-		id := r.WorkerID.String()
-		w := workerGroups[id]
-		if w == nil {
-			w = &syncrv1.ActivityGroup{Key: id, Name: cmp.Or(names[r.WorkerID], id)}
-			workerGroups[id] = w
-		}
-		addToGroup(w, r)
-		if r.Status != domain.JobFailed && r.Status != domain.JobInterrupted {
-			continue
-		}
-		code := link.ParseErrorCode(r.ErrorCode)
-		c := byCode[code]
-		if c == nil {
-			c = &reason{msg: &syncrv1.FailureReason{Code: code}, kinds: map[string]int64{}}
-			byCode[code] = c
-		}
-		if r.Status == domain.JobFailed {
-			c.msg.Failed += r.Jobs
-		} else {
-			c.msg.Interrupted += r.Jobs
-		}
-		c.kinds[r.Kind] += r.Jobs
-	}
-	for _, c := range byCode {
-		ks := make([]string, 0, len(c.kinds))
-		for k := range c.kinds {
-			ks = append(ks, k)
-		}
-		slices.SortFunc(ks, func(a, b string) int { return cmp.Or(cmp.Compare(c.kinds[b], c.kinds[a]), strings.Compare(a, b)) })
-		c.msg.Kinds = ks
-		reasons = append(reasons, c.msg)
 	}
 	slices.SortFunc(reasons, func(a, b *syncrv1.FailureReason) int {
 		return cmp.Or(cmp.Compare(b.Failed+b.Interrupted, a.Failed+a.Interrupted), cmp.Compare(a.Code, b.Code))
 	})
-	if len(reasons) > dashboardFailureReasons {
-		reasons = reasons[:dashboardFailureReasons]
+	if len(reasons) > dashboard.MaxFailureReasons {
+		reasons = reasons[:dashboard.MaxFailureReasons]
 	}
-	return sortedGroups(kindGroups), sortedGroups(workerGroups), reasons
+	return activityGroupsToProto(kGroups), activityGroupsToProto(wGroups), reasons
 }
 
 // scheduleHealth returns the caller's schedules with their newest run and
@@ -161,7 +125,7 @@ func (h *dashboardHandler) scheduleHealth(ctx context.Context, actor domain.Acto
 		if s.HasRun {
 			msg.LatestRun = scheduleRunToProto(s.LatestRun)
 			state, ok := lastRunState(s.LatestRun)
-			problem = ok && state != runStateSucceeded && state != runStateActive
+			problem = ok && state.IsProblem()
 		}
 		items = append(items, item{msg, problem})
 	}
@@ -186,7 +150,7 @@ func (h *dashboardHandler) scheduleHealth(ctx context.Context, actor domain.Acto
 // what their successful backups that finished in the range added, bucketed
 // like the activity. It reads at most dashboardBackups backup jobs, newest
 // first, created from a day before the range (a backup may run long).
-func (h *dashboardHandler) repositoryGrowth(ctx context.Context, actor domain.Actor, rng dashboardRange, buckets []jobs.ActivityBucket) ([]*syncrv1.RepositoryGrowth, error) {
+func (h *dashboardHandler) repositoryGrowth(ctx context.Context, actor domain.Actor, rng dashboard.TimeRange, buckets []jobs.ActivityBucket) ([]*syncrv1.RepositoryGrowth, error) {
 	if h.restic == nil {
 		return []*syncrv1.RepositoryGrowth{}, nil
 	}
@@ -194,31 +158,29 @@ func (h *dashboardHandler) repositoryGrowth(ctx context.Context, actor domain.Ac
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[domain.ResticRepoID]*syncrv1.RepositoryGrowth, len(repos))
-	out := make([]*syncrv1.RepositoryGrowth, 0, len(repos))
+	summaries := make([]dashboard.RepoSummary, 0, len(repos))
+	live := make(map[domain.ResticRepoID]struct{}, len(repos))
 	for _, r := range repos {
 		if r.Deleted() {
 			continue
 		}
-		g := &syncrv1.RepositoryGrowth{
-			RepositoryId: r.ID.String(), Name: r.Name, SnapshotCount: int32(min(r.Stats.SnapshotCount, 1<<31-1)), //nolint:gosec // clamped
-			LatestSnapshotAt: ts(r.Stats.LatestSnapshotAt), Added: make([]int64, len(buckets)),
-		}
-		byID[r.ID] = g
-		out = append(out, g)
+		live[r.ID] = struct{}{}
+		summaries = append(summaries, dashboard.RepoSummary{
+			ID:               r.ID,
+			Name:             r.Name,
+			SnapshotCount:    int64(r.Stats.SnapshotCount),
+			LatestSnapshotAt: r.Stats.LatestSnapshotAt,
+		})
 	}
-	slices.SortFunc(out, func(a, b *syncrv1.RepositoryGrowth) int {
-		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.RepositoryId, b.RepositoryId))
-	})
-	if len(out) == 0 {
-		return out, nil
+	if len(summaries) == 0 {
+		return []*syncrv1.RepositoryGrowth{}, nil
 	}
-	// The newest backup read for each repository so far: the list is newest
-	// first by creation, which can differ from the order they finished in.
-	lastAt := map[domain.ResticRepoID]time.Time{}
-	firstAt := map[domain.ResticRepoID]time.Time{}
-	var before domain.JobID
-	truncated := false
+
+	var (
+		before    domain.JobID
+		truncated bool
+		records   []dashboard.BackupRecord
+	)
 	for read := 0; ; {
 		if read >= dashboardBackups {
 			truncated = true
@@ -226,15 +188,14 @@ func (h *dashboardHandler) repositoryGrowth(ctx context.Context, actor domain.Ac
 		}
 		page, err := h.jobs.List(ctx, actor, jobs.ListFilter{
 			Kinds: []string{restic.KindBackup}, Statuses: []domain.JobStatus{domain.JobSucceeded},
-			CreatedAfter: rng.from.Add(-24 * time.Hour), Before: before, Limit: min(dashboardBackupPage, dashboardBackups-read),
+			CreatedAfter: rng.From.Add(-24 * time.Hour), Before: before, Limit: min(dashboardBackupPage, dashboardBackups-read),
 		})
 		if err != nil {
 			return nil, err
 		}
 		read += len(page.Jobs)
 		for _, j := range page.Jobs {
-			g := byID[j.RepositoryID]
-			if g == nil || j.FinishedAt.Before(rng.from) || !j.FinishedAt.Before(rng.until) {
+			if _, ok := live[j.RepositoryID]; !ok || j.FinishedAt.Before(rng.From) || !j.FinishedAt.Before(rng.Until) {
 				continue
 			}
 			b, err := backupOutput(j)
@@ -242,29 +203,39 @@ func (h *dashboardHandler) repositoryGrowth(ctx context.Context, actor domain.Ac
 				h.errs.log.WarnContext(ctx, "dashboard: cannot read a backup's output", "job_id", j.ID.String(), "error", err.Error())
 				continue
 			}
-			added := b.GetDataAddedPackedBytes()
-			if added == 0 {
-				added = b.GetDataAddedBytes() // restic before 0.17 did not report the packed size
-			}
-			g.Backups++
-			g.AddedBytes += added
-			if i := bucketIndex(buckets, j.FinishedAt); i >= 0 {
-				g.Added[i] += added
-			}
-			if t := lastAt[j.RepositoryID]; t.IsZero() || j.FinishedAt.After(t) {
-				lastAt[j.RepositoryID], g.LastSourceBytes = j.FinishedAt, b.GetTotalBytesProcessed()
-			}
-			if t := firstAt[j.RepositoryID]; t.IsZero() || j.FinishedAt.Before(t) {
-				firstAt[j.RepositoryID], g.FirstSourceBytes = j.FinishedAt, b.GetTotalBytesProcessed()
-			}
+			records = append(records, dashboard.BackupRecord{
+				RepositoryID:         j.RepositoryID,
+				FinishedAt:           j.FinishedAt,
+				DataAddedPackedBytes: b.GetDataAddedPackedBytes(),
+				DataAddedBytes:       b.GetDataAddedBytes(),
+				TotalBytesProcessed:  b.GetTotalBytesProcessed(),
+			})
 		}
 		if page.Next.IsZero() {
 			break
 		}
 		before = page.Next
 	}
-	for _, g := range out {
-		g.Truncated = truncated
+
+	starts := make([]time.Time, len(buckets))
+	for i, b := range buckets {
+		starts[i] = b.Start
+	}
+	computed := dashboard.ComputeRepoGrowth(summaries, records, rng, starts, truncated)
+	out := make([]*syncrv1.RepositoryGrowth, len(computed))
+	for i, g := range computed {
+		out[i] = &syncrv1.RepositoryGrowth{
+			RepositoryId:     g.RepositoryID.String(),
+			Name:             g.Name,
+			SnapshotCount:    int32(min(g.SnapshotCount, 1<<31-1)), //nolint:gosec // clamped
+			LatestSnapshotAt: ts(g.LatestSnapshotAt),
+			Backups:          g.Backups,
+			AddedBytes:       g.AddedBytes,
+			Added:            g.Added,
+			FirstSourceBytes: g.FirstSourceBytes,
+			LastSourceBytes:  g.LastSourceBytes,
+			Truncated:        g.Truncated,
+		}
 	}
 	return out, nil
 }
@@ -276,10 +247,4 @@ func backupOutput(j jobs.Job) (*syncrv1.ResticBackupOutput, error) {
 		return nil, fmt.Errorf("decode output: %w", err)
 	}
 	return out.GetResticBackup(), nil
-}
-
-// bucketIndex returns the index of the bucket holding t (the last one that
-// starts at or before it), or -1 before the first.
-func bucketIndex(buckets []jobs.ActivityBucket, t time.Time) int {
-	return sort.Search(len(buckets), func(i int) bool { return buckets[i].Start.After(t) }) - 1
 }
