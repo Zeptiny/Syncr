@@ -3744,7 +3744,9 @@ export type ResticCopyOutput = Message<"syncr.v1.ResticCopyOutput"> & {
 
   /**
    * The source snapshots it skipped because the destination already holds
-   * a copy of each.
+   * a copy of each. Always 0 in the output a failed or stopped copy keeps:
+   * restic decides each skip as it reaches the snapshot, which the
+   * listings cannot tell.
    *
    * @generated from field: int32 skipped_count = 2;
    */

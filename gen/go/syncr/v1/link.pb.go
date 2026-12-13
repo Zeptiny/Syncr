@@ -7633,7 +7633,9 @@ type ResticCopyOutput struct {
 	// first): the first 1000 (copied_count counts them all).
 	Copied []*ResticCopiedSnapshot `protobuf:"bytes,1,rep,name=copied,proto3" json:"copied,omitempty"`
 	// The source snapshots it skipped because the destination already holds
-	// a copy of each.
+	// a copy of each. Always 0 in the output a failed or stopped copy keeps:
+	// restic decides each skip as it reaches the snapshot, which the
+	// listings cannot tell.
 	SkippedCount int32 `protobuf:"varint,2,opt,name=skipped_count,json=skippedCount,proto3" json:"skipped_count,omitempty"`
 	// How many snapshots it copied.
 	CopiedCount   int32 `protobuf:"varint,3,opt,name=copied_count,json=copiedCount,proto3" json:"copied_count,omitempty"`

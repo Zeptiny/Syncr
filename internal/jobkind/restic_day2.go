@@ -634,18 +634,19 @@ func (ResticCopy) Describe(def *syncrv1.JobDefinition, names Names) string {
 		" to " + repositoryName(op.GetDestinationRepositoryId(), names)
 }
 
-// Summarize implements Summarizer: how many snapshots were copied and
-// skipped and, for one copied, its source and new IDs ("Snapshot:
-// 1a2b3c4d → 5e6f7a8b").
+// Summarize implements Summarizer: how many snapshots were copied and, if
+// any, skipped and, for one copied, its source and new IDs ("Snapshot:
+// 1a2b3c4d → 5e6f7a8b"). A failed copy's output never counts skips (the
+// worker cannot tell which restic reached), so none is not shown.
 func (ResticCopy) Summarize(_ *syncrv1.JobDefinition, out *syncrv1.JobOutput) []Detail {
 	o := out.GetResticCopy()
 	if o == nil {
 		return nil
 	}
 	copied := max(int64(o.GetCopiedCount()), int64(len(o.GetCopied())))
-	ds := []Detail{
-		{"Copied", countOf(copied, "snapshot")},
-		{"Skipped", countOf(int64(o.GetSkippedCount()), "snapshot")},
+	ds := []Detail{{"Copied", countOf(copied, "snapshot")}}
+	if o.GetSkippedCount() > 0 {
+		ds = append(ds, Detail{"Skipped", countOf(int64(o.GetSkippedCount()), "snapshot")})
 	}
 	if cs := o.GetCopied(); copied == 1 && len(cs) == 1 {
 		ds = append(ds, Detail{"Snapshot", shortID(cs[0].GetSourceSnapshotId()) + " → " + shortID(cs[0].GetSnapshotId())})
