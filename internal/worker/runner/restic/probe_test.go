@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/worker/proc"
@@ -26,14 +27,16 @@ type reply struct {
 }
 
 // call is one child process a scriptSupervisor ran: the tool ("restic" or
-// "rclone"), its verb and its arguments, and whether its context had
-// ended (ctxErr).
+// "rclone"), its verb and its arguments, whether its context had ended
+// (ctxErr), its context's deadline, if any, and its grace period.
 type call struct {
 	tool, verb string
 	args       []string
 	env        map[string]string
 	dir        string
 	ctxErr     error
+	deadline   time.Time
+	grace      time.Duration
 }
 
 // scriptSupervisor answers every child process with handle and records the
@@ -47,7 +50,8 @@ type scriptSupervisor struct {
 var resticVerbs = []string{"init", "cat", "snapshots", "ls", "unlock", "list", "backup", "restore", "forget", "prune", "check", "stats", "repair", "tag", "copy"}
 
 func (s *scriptSupervisor) Run(ctx context.Context, spec proc.Spec) (proc.Result, error) {
-	c := call{args: spec.Args, env: spec.Env, dir: spec.Dir, ctxErr: ctx.Err()}
+	c := call{args: spec.Args, env: spec.Env, dir: spec.Dir, ctxErr: ctx.Err(), grace: spec.GracePeriod}
+	c.deadline, _ = ctx.Deadline()
 	switch spec.Path {
 	case fakeResticBin:
 		c.tool = "restic"

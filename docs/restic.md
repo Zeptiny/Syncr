@@ -877,8 +877,9 @@ it finds them.
 To copy chosen snapshots once, select them in the source's snapshot list
 and choose **Copy to…** (also in a row's menu): the form copies exactly
 those, at most 100, without filters. A schedule cannot name snapshots. A
-chosen snapshot that is gone when the job runs is skipped with a warning;
-when none of them is left, the job fails with `not_found`.
+chosen snapshot that is gone when the job runs (or that restic cannot
+read) is skipped with a warning, and counts neither as copied nor as
+skipped; when restic finds none of them, the job fails with `not_found`.
 
 **restic skips a snapshot that the destination holds a copy of:** a
 snapshot copied from it (a copy records the original's ID) with the same
@@ -923,15 +924,26 @@ in the snapshot browser. Notifications carry the two counts.
 - **A copy that fails after it saved snapshots keeps them.** restic saves
   a snapshot in the destination once its data is there, so they are
   complete, and the job's page lists them (also after **Cancel** or a
-  time limit). The next run copies the rest.
+  time limit). The next run copies the rest. Such a copy shows no
+  **Skipped** count: restic decides each skip only when it reaches the
+  snapshot, so the worker cannot tell which ones it got to.
+- **A copy that restic finished succeeds**, with its counts, even when
+  **Cancel**, the time limit or a worker shutdown comes while the worker
+  reads the snapshot lists after it: what restic copied is in the
+  destination.
 - **The counts come from the snapshot lists** of both repositories, which
   the worker reads before the copy and, for the destination, again after
   it; never from what restic copy prints, which shows the snapshots'
   paths and host names as they are (a snapshot made outside Syncr could
   use them to print lines that look like restic's). Reading the lists
   adds a little time to every copy, more for repositories with many
-  snapshots on a remote. When a list cannot be read, a copy that
-  succeeded has no **Copy result**, and a warning says why.
+  snapshots on a remote. When a list cannot be read, or restic could not
+  read a snapshot in it, a copy that succeeded has no **Copy result**,
+  and a warning says why; one that failed or was stopped keeps nothing.
+  After **Cancel**, the time limit or a shutdown, the worker reads the
+  destination's list for a few seconds at most (it must report the job
+  before the worker stops), and a copy whose list it could not read in
+  that time shows no counts either.
 - **The destination's snapshot list and size are out of date** after a
   copy, however it ended (**Refresh**, **Measure**); the source's are not.
 - **A copy is not a backup:** the destination's page never shows a copy

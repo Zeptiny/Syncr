@@ -2,9 +2,11 @@ package restic
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -175,6 +177,9 @@ func TestCopyArgs(t *testing.T) {
 		append(remoteGlobals(true), "copy", "--from-repo=rclone:nas:/srv/restic", "--", testSnapID1),
 		append(remoteGlobals(true), "--no-lock", "snapshots"),
 	}
+	if len(sup.calls) != len(wantArgs) {
+		t.Fatalf("calls of chosen snapshots = %q, want %d", sup.verbs(), len(wantArgs))
+	}
 	for i, c := range sup.calls {
 		if !slices.Equal(c.args, wantArgs[i]) {
 			t.Errorf("%s args of chosen snapshots =\n%q\nwant\n%q", c.verb, c.args, wantArgs[i])
@@ -185,6 +190,9 @@ func TestCopyArgs(t *testing.T) {
 	sup = copyScript(emptyListing, emptyListing, emptyListing, reply{})
 	if _, err := runCopy(t, sup, copySpec()); err != nil {
 		t.Fatal(err)
+	}
+	if len(sup.calls) != 4 || sup.calls[2].verb != "copy" {
+		t.Fatalf("calls without filters = %q", sup.verbs())
 	}
 	if got := sup.calls[2].args; slices.Contains(got, "--") || got[len(got)-1] != "--from-repo=rclone:nas:/srv/restic" {
 		t.Errorf("args without filters = %q", got)
@@ -212,6 +220,9 @@ func TestCopyLocalRepositories(t *testing.T) {
 		{"--repo=" + dst, "--json", "--no-lock", "snapshots"},
 		{"--repo=" + dst, "--json", "copy", "--from-repo=" + src},
 		{"--repo=" + dst, "--json", "--no-lock", "snapshots"},
+	}
+	if len(sup.calls) != len(want) {
+		t.Fatalf("calls = %q, want %d", sup.verbs(), len(want))
 	}
 	for i, c := range sup.calls {
 		if !slices.Equal(c.args, want[i]) {
@@ -441,18 +452,27 @@ func TestCopyTallyBound(t *testing.T) {
 	}
 }
 
-// TestCopyNamedSnapshots: snapshots restic did not find among those named
-// are warnings; none found at all, by restic and by the listing of the
-// source, is NOT_FOUND.
+// TestCopyNamedSnapshots: restic copy's own reports of the named
+// snapshots it did not find decide: they are warnings, and none found at
+// all is NOT_FOUND, whatever the listing of the source saw; the snapshots
+// it did not find count neither as copied nor as skipped.
 func TestCopyNamedSnapshots(t *testing.T) {
 	t.Parallel()
 	missing := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	notFound := reply{stderr: fixture(t, "copy_missing.err")}
-	_, err := runCopy(t, copyScript(emptyListing, emptyListing, emptyListing, notFound), copySpec(func(op *syncrv1.ResticCopy) { op.SnapshotIds = []string{missing} }))
+	// The listing of a missing snapshot, recorded (snapshots_missing.err).
+	listedMissing := reply{stdout: emptyListing, stderr: fixture(t, "snapshots_missing.err")}
+	sup := copyScript(emptyListing, emptyListing, emptyListing, notFound)
+	sup.handle = withSourceListing(sup.handle, listedMissing)
+	_, err := runCopy(t, sup, copySpec(func(op *syncrv1.ResticCopy) { op.SnapshotIds = []string{missing} }))
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND)
 
-	res, err := runCopy(t, copyScript(fixture(t, "copy_src_one.out"), emptyListing, fixture(t, "copy_dst_one.out"), notFound),
-		copySpec(func(op *syncrv1.ResticCopy) { op.SnapshotIds = []string{srcDocs, missing} }))
+	// One of two is missing: the listing of the source reports it too,
+	// as restic does (a full ID it cannot load), and stays complete.
+	two := copySpec(func(op *syncrv1.ResticCopy) { op.SnapshotIds = []string{srcDocs, missing} })
+	sup = copyScript(nil, emptyListing, fixture(t, "copy_dst_one.out"), notFound)
+	sup.handle = withSourceListing(sup.handle, reply{stdout: fixture(t, "copy_src_one.out"), stderr: fixture(t, "snapshots_missing.err")})
+	res, err := runCopy(t, sup, two)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,20 +481,64 @@ func TestCopyNamedSnapshots(t *testing.T) {
 		t.Errorf("warnings = %q", res.Warnings)
 	}
 
-	// The listing of the source says that a snapshot restic called
-	// missing is there: the job does not fail.
-	res, err = runCopy(t, copyScript(fixture(t, "copy_src_one.out"), fixture(t, "copy_dst_one.out"), fixture(t, "copy_dst_one.out"),
-		reply{stderr: []string{`Ignoring "` + srcDocs + `": failed to load snapshot f69a9dd3`}}),
+	// restic copy did not report missing a snapshot the listing could not
+	// load: it may have copied it, and the copy is not counted.
+	sup = copyScript(nil, emptyListing, fixture(t, "copy_dst_one.out"), reply{})
+	sup.handle = withSourceListing(sup.handle, reply{stdout: fixture(t, "copy_src_one.out"), stderr: fixture(t, "snapshots_missing.err")})
+	res, err = runCopy(t, sup, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Output != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0],
+		"restic snapshots could not load the snapshot 01234567 of the source repository, which restic copy did not report missing") {
+		t.Errorf("output %v, warnings %q", res.Output, res.Warnings)
+	}
+
+	// A snapshot that was not named, left out of the listing, makes it
+	// incomplete.
+	sup = copyScript(nil, emptyListing, fixture(t, "copy_dst_one.out"), reply{})
+	sup.handle = withSourceListing(sup.handle, reply{stdout: fixture(t, "copy_src_one.out"), stderr: fixture(t, "snapshots_unreadable.err")})
+	res, err = runCopy(t, sup, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Output != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "restic snapshots could not load the snapshot 5b7d54a2") {
+		t.Errorf("output %v, warnings %q", res.Output, res.Warnings)
+	}
+
+	// restic copy did not find a snapshot the listing of the source saw:
+	// it copied nothing, so the job is NOT_FOUND.
+	ignoredDocs := reply{stderr: []string{`Ignoring "` + srcDocs + `": failed to load snapshot f69a9dd3: unexpected HTTP response (500): 500 Internal Server Error`}}
+	_, err = runCopy(t, copyScript(fixture(t, "copy_src_one.out"), fixture(t, "copy_dst_one.out"), fixture(t, "copy_dst_one.out"), ignoredDocs),
 		copySpec(func(op *syncrv1.ResticCopy) { op.SnapshotIds = []string{srcDocs} }))
+	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND)
+
+	// Of two, it found one: the other counts neither as skipped (the
+	// destination holds a copy of each) nor as copied.
+	ignoredPhotos := reply{stderr: []string{`Ignoring "` + srcPhotos + `": failed to load snapshot bb236842: unexpected HTTP response (500): 500 Internal Server Error`}}
+	dst := fixture(t, "copy_dst.out")
+	res, err = runCopy(t, copyScript(fixture(t, "copy_src.out"), dst, dst, ignoredPhotos),
+		copySpec(func(op *syncrv1.ResticCopy) { op.SnapshotIds = []string{srcDocs, srcPhotos} }))
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantCopy(t, res.Output.GetResticCopy(), 0, 1)
 
-	// Without a listing of the source, restic's word decides.
+	// Without a listing of the source, restic's word decides too.
 	failing := copyScript(nil, emptyListing, emptyListing, notFound)
 	_, err = runCopy(t, failing, copySpec(func(op *syncrv1.ResticCopy) { op.SnapshotIds = []string{missing} }))
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND)
+}
+
+// withSourceListing answers the listings of the source with r, and every
+// other call with handle.
+func withSourceListing(handle func(call) reply, r reply) func(call) reply {
+	return func(c call) reply {
+		if c.verb == "snapshots" && c.env["RESTIC_PASSWORD"] == testSourcePassword {
+			return r
+		}
+		return handle(c)
+	}
 }
 
 // TestCopyKeepsWhatItSaved: a copy that fails after restic saved snapshots
@@ -491,11 +555,58 @@ func TestCopyKeepsWhatItSaved(t *testing.T) {
 	}
 	wantCopy(t, res.Output.GetResticCopy(), 1, 0, [2]string{"f69a9dd3", "6ca9f10f"})
 
+	// restic decides each skip as it reaches the source snapshot, so the
+	// listings cannot tell which skips a failed copy got to: the
+	// destination held a copy of the first snapshot, and the copy of the
+	// second is kept without a skip.
+	held := fixture(t, "copy_dst_one.out")
+	after := listingWith(t, [][]string{held, fixture(t, "copy_dst.out")}, "6ca9f10f", "874543f3")
+	res, err = runCopy(t, copyScript(src, held, after, failed), copySpec())
+	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED)
+	if !res.Kept {
+		t.Error("not kept")
+	}
+	wantCopy(t, res.Output.GetResticCopy(), 1, 0, [2]string{"bb236842", "874543f3"})
+
 	// Nothing saved: nothing kept.
 	res, _ = runCopy(t, copyScript(src, emptyListing, emptyListing, failed), copySpec())
 	if res.Kept || res.Output != nil {
 		t.Errorf("kept %v, output %v", res.Kept, res.Output)
 	}
+}
+
+// listingWith returns a "restic snapshots --json" line of the snapshots
+// of listings (each the lines of a recorded listing) whose short IDs are
+// given, in that order.
+func listingWith(t *testing.T, listings [][]string, shortIDs ...string) []string {
+	t.Helper()
+	var all []json.RawMessage
+	for _, l := range listings {
+		var entries []json.RawMessage
+		if err := json.Unmarshal([]byte(strings.Join(l, "")), &entries); err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, entries...)
+	}
+	out := []json.RawMessage{}
+	for _, short := range shortIDs {
+		for _, e := range all {
+			var sn struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(e, &sn); err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(sn.ID, short) {
+				out = append(out, e)
+			}
+		}
+	}
+	line, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{string(line)}
 }
 
 // TestCopyStoppedKeepsWhatItSaved: after a copy that was stopped, the
@@ -523,13 +634,159 @@ func TestCopyStoppedKeepsWhatItSaved(t *testing.T) {
 	if got, want := sup.verbs(), []string{"restic snapshots", "restic snapshots", "restic copy", "restic snapshots"}; !slices.Equal(got, want) {
 		t.Fatalf("calls = %q, want %q", got, want)
 	}
-	if last := sup.calls[3]; last.ctxErr != nil {
-		t.Errorf("the destination was listed with an ended context: %v", last.ctxErr)
-	}
+	wantStoppedListing(t, sup.calls[3])
 	if !res.Kept {
 		t.Error("not kept")
 	}
 	wantCopy(t, res.Output.GetResticCopy(), 1, 0, [2]string{"f69a9dd3", "6ca9f10f"})
+}
+
+// wantStoppedListing fails t unless c, a listing after the job's context
+// ended, ran with a live context that ends within stoppedListingDeadline,
+// and a grace period of stoppedListingGrace.
+func wantStoppedListing(t *testing.T, c call) {
+	t.Helper()
+	if c.ctxErr != nil {
+		t.Errorf("the destination was listed with an ended context: %v", c.ctxErr)
+	}
+	if left := time.Until(c.deadline); c.deadline.IsZero() || left <= 0 || left > stoppedListingDeadline {
+		t.Errorf("the listing's context ends in %v, want within %v", left, stoppedListingDeadline)
+	}
+	if c.grace != stoppedListingGrace {
+		t.Errorf("the listing's grace period = %v, want %v", c.grace, stoppedListingGrace)
+	}
+}
+
+// TestCopyStoppedDuringTheLastListing: a copy that restic completed
+// succeeds, with its counts, when its job is stopped (here cancelled)
+// during the listing of the destination after it: the destination is
+// listed once more, with a context of its own.
+func TestCopyStoppedDuringTheLastListing(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sup := copyScript(fixture(t, "copy_src.out"), emptyListing, fixture(t, "copy_dst.out"), reply{})
+	handle := sup.handle
+	sup.handle = func(c call) reply {
+		if c.verb == "snapshots" && len(sup.calls) == 4 {
+			cancel()
+			return reply{err: &proc.CanceledError{Path: fakeResticBin, ExitCode: -1, Cause: context.Canceled}}
+		}
+		return handle(c)
+	}
+	te := newTestEnv(t, func(c *Config) { c.Supervisor = sup })
+	res, err := te.runners[kindCopy].Run(ctx, runnerJob(copySpec()), func(runner.Progress) {})
+	if err != nil {
+		t.Fatalf("error = %v, want the copy's success", err)
+	}
+	if got, want := sup.verbs(), []string{"restic snapshots", "restic snapshots", "restic copy", "restic snapshots", "restic snapshots"}; !slices.Equal(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	wantStoppedListing(t, sup.calls[4])
+	if res.Kept || len(res.Warnings) != 0 {
+		t.Errorf("kept %v, warnings %q", res.Kept, res.Warnings)
+	}
+	wantCopy(t, res.Output.GetResticCopy(), 2, 0, [2]string{"f69a9dd3", "aeac4e3b"}, [2]string{"bb236842", "874543f3"})
+
+	// The second listing fails too: no counts, and a warning.
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	sup = copyScript(fixture(t, "copy_src.out"), emptyListing, fixture(t, "copy_dst.out"), reply{})
+	handle = sup.handle
+	sup.handle = func(c call) reply {
+		switch {
+		case c.verb == "snapshots" && len(sup.calls) == 4:
+			cancel()
+			return reply{err: &proc.CanceledError{Path: fakeResticBin, ExitCode: -1, Cause: context.Canceled}}
+		case c.verb == "snapshots" && len(sup.calls) == 5:
+			return exitError(exitFatal, "Fatal: unable to open the repository")
+		}
+		return handle(c)
+	}
+	te = newTestEnv(t, func(c *Config) { c.Supervisor = sup })
+	res, err = te.runners[kindCopy].Run(ctx, runnerJob(copySpec()), func(runner.Progress) {})
+	if err != nil {
+		t.Fatalf("error = %v, want the copy's success", err)
+	}
+	if res.Output != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0],
+		"listing the snapshots of the destination repository after the job was stopped failed: restic snapshots: command failed") {
+		t.Errorf("output %v, warnings %q", res.Output, res.Warnings)
+	}
+}
+
+// jumpingClock reads base until jump is called, and then a minute later
+// at every read: after a stop, no time is ever left.
+type jumpingClock struct {
+	mu     sync.Mutex
+	base   time.Time
+	jumped bool
+	reads  int
+}
+
+func (c *jumpingClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.jumped {
+		return c.base
+	}
+	c.reads++
+	return c.base.Add(time.Duration(c.reads) * time.Minute)
+}
+
+func (c *jumpingClock) jump() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jumped = true
+}
+
+// TestCopyStoppedTooLongAgo: no listing runs after the job's context ended
+// once stoppedListingDeadline has passed since: a stopped copy keeps
+// nothing, and one that restic completed succeeds without counts.
+func TestCopyStoppedTooLongAgo(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		stop  int // the call that stops the job
+		calls []string
+	}{
+		{"during the copy", 3, []string{"restic snapshots", "restic snapshots", "restic copy"}},
+		{"during the last listing", 4, []string{"restic snapshots", "restic snapshots", "restic copy", "restic snapshots"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			clock := &jumpingClock{base: time.Date(2026, 12, 13, 3, 0, 0, 0, time.UTC)}
+			sup := copyScript(fixture(t, "copy_src.out"), emptyListing, fixture(t, "copy_dst.out"), reply{})
+			handle := sup.handle
+			sup.handle = func(c call) reply {
+				r := handle(c)
+				if len(sup.calls) == tc.stop {
+					clock.jump()
+					cancel()
+					r = reply{err: &proc.CanceledError{Path: fakeResticBin, ExitCode: -1, Cause: context.Canceled}}
+				}
+				return r
+			}
+			te := newTestEnv(t, func(c *Config) { c.Supervisor, c.now = sup, clock.now })
+			res, err := te.runners[kindCopy].Run(ctx, runnerJob(copySpec()), func(runner.Progress) {})
+			if got := sup.verbs(); !slices.Equal(got, tc.calls) {
+				t.Errorf("calls = %q, want %q", got, tc.calls)
+			}
+			if res.Kept || res.Output != nil {
+				t.Errorf("kept %v, output %v", res.Kept, res.Output)
+			}
+			if tc.stop == 3 {
+				if !runner.Canceled(err) {
+					t.Errorf("error = %v, want the copy's cancellation", err)
+				}
+				return
+			}
+			if err != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "the job was stopped too long ago to list the snapshots") {
+				t.Errorf("error %v, warnings %q", err, res.Warnings)
+			}
+		})
+	}
 }
 
 // TestCopyChangedNothing: a copy that failed while restic opened the
@@ -577,6 +834,19 @@ func TestCopyUncounted(t *testing.T) {
 		{"no listing", func(_ call, ran bool) (reply, bool) {
 			return reply{}, ran
 		}, []string{"restic snapshots", "restic snapshots", "restic copy", "restic snapshots"}, "after the copy failed: restic snapshots printed no listing"},
+		// restic snapshots exits 0 when it leaves a snapshot out
+		// (testdata/snapshots_unreadable.err: a snapshot file it cannot
+		// read), or stops listing.
+		{"a snapshot of the source left out", func(c call, _ bool) (reply, bool) {
+			return reply{stdout: src, stderr: fixture(t, "snapshots_unreadable.err")}, c.env["RESTIC_PASSWORD"] == testSourcePassword
+		}, []string{"restic snapshots", "restic copy"}, "listing the snapshots of the source repository failed: restic snapshots could not load the snapshot 5b7d54a2"},
+		{"a snapshot of the destination left out", func(c call, ran bool) (reply, bool) {
+			return reply{stdout: emptyListing, stderr: fixture(t, "snapshots_unreadable.err")}, c.env["RESTIC_PASSWORD"] == testPassword && !ran
+		}, []string{"restic snapshots", "restic snapshots", "restic copy"}, "before the copy failed: restic snapshots could not load the snapshot 5b7d54a2"},
+		{"a listing restic stopped", func(_ call, ran bool) (reply, bool) {
+			return reply{stdout: dst, stderr: []string{"could not load snapshots: List(<snapshot>) returned error: context deadline exceeded"}}, ran
+		}, []string{"restic snapshots", "restic snapshots", "restic copy", "restic snapshots"},
+			"after the copy failed: restic snapshots could not list every snapshot: could not load snapshots: List(<snapshot>)"},
 		{"a snapshot without an ID", func(_ call, ran bool) (reply, bool) {
 			return reply{stdout: []string{`[{"id":"c5bca504","original":"` + srcDocs + `"}]`}}, ran
 		}, []string{"restic snapshots", "restic snapshots", "restic copy", "restic snapshots"}, "after the copy failed: restic snapshots listed a snapshot without a valid ID"},
@@ -969,5 +1239,41 @@ func TestProberInitCopiesChunkerParameters(t *testing.T) {
 	if strings.Contains(err.Error(), testSourcePassword) || strings.Contains(err.Error(), testSourceSecret) ||
 		!strings.Contains(err.Error(), "whose chunker parameters are copied") {
 		t.Errorf("error = %v", err)
+	}
+}
+
+// TestListingReport: a snapshot listing keeps restic's reports of the
+// snapshots it left out (each ID once, at most maxLeftOut) and its first
+// report that it could not list them all; other sessions keep none.
+func TestListingReport(t *testing.T) {
+	t.Parallel()
+	s := newSession(kindUnlock, func(runner.Progress) {}, scrub.New(nil))
+	s.listing = true
+	for _, l := range append(fixture(t, "snapshots_missing.err"),
+		`Ignoring "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef": again`,
+		"rclone: 2026/12/13 03:02:24 ERROR : snapshots: list failed",
+		`Ignoring "filters": explicit snapshot ids are given`,
+		"error printing snapshots: write /dev/stdout: broken pipe",
+	) {
+		s.stderr(proc.Line{Data: []byte(l)})
+	}
+	if !slices.Equal(s.leftOut, []string{"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}) ||
+		s.unlisted != `Ignoring "filters": explicit snapshot ids are given` || s.leftOutOver {
+		t.Errorf("left out %q (more: %v), unlisted %q", s.leftOut, s.leftOutOver, s.unlisted)
+	}
+
+	s = newSession(kindUnlock, func(runner.Progress) {}, scrub.New(nil))
+	s.listing = true
+	for i := range maxLeftOut + 1 {
+		s.stderr(proc.Line{Data: fmt.Appendf(nil, `Ignoring "%064x": failed to load snapshot`, i)})
+	}
+	if len(s.leftOut) != maxLeftOut || !s.leftOutOver {
+		t.Errorf("%d left out (more: %v), want %d and more", len(s.leftOut), s.leftOutOver, maxLeftOut)
+	}
+
+	s = newSession(kindUnlock, func(runner.Progress) {}, scrub.New(nil))
+	s.stderr(proc.Line{Data: []byte("could not load snapshots: boom")})
+	if s.unlisted != "" || len(s.leftOut) != 0 {
+		t.Errorf("a session that is no listing kept %q, %q", s.unlisted, s.leftOut)
 	}
 }

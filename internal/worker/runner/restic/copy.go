@@ -7,9 +7,11 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
+	"github.com/Zeptiny/Syncr/internal/worker/proc"
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
 	"github.com/Zeptiny/Syncr/internal/worker/runner/scrub"
 )
@@ -30,7 +32,9 @@ import (
 //  2. restic copy, with the stale-lock handling of every job (execJob);
 //  3. after it, the destination again, with the same flags; also after a
 //     copy that failed or was stopped once restic ran (mayHaveSaved), to
-//     keep what it saved (runner.Result.Kept).
+//     keep what it saved (runner.Result.Kept). When the job's context
+//     ends before or during this listing, it runs once more within what
+//     is left of StoppedCopyLimit (copyListings.after).
 //
 // The listings take no lock, so they never meet one, and a copy that
 // exited with 11 changed nothing, so the first listing of the destination
@@ -40,14 +44,22 @@ import (
 // snapshots that may be copies of the source's (their original or ID is
 // a source snapshot's persistent ID), so they cost memory in proportion
 // to the source's selection. A listing longer than the supervisor
-// delivers in one line (32 MiB on the worker) cannot be read.
+// delivers in one line (32 MiB on the worker) cannot be read, nor one in
+// which restic reports that it left snapshots out (listSnapshots).
+//
+// restic copy's own reports of the named snapshots it did not find are
+// final (copyListings.settle): when it found none of them the job is
+// NOT_FOUND, and the source snapshots it did not find count neither as
+// copied nor as skipped.
 //
 // A listing that fails does not stop the copy, which restic decides on
 // its own: a copy that succeeded then reports no counts (Output is nil)
 // and a warning that says why, rather than counts that may be wrong, and
-// a failed one keeps nothing. Counts are right as long as nothing outside
-// the job changes either repository while it runs (Syncr runs one job at
-// a time on each).
+// a failed one keeps nothing. A copy that restic completed succeeds even
+// when the job was cancelled, reached its time limit or met a shutdown
+// during the last listing: what restic copied is in the destination.
+// Counts are right as long as nothing outside the job changes either
+// repository while it runs (Syncr runs one job at a time on each).
 type copyRunner struct{ e *engine }
 
 // Kind implements runner.Runner.
@@ -56,6 +68,8 @@ func (r *copyRunner) Kind() string { return kindCopy }
 // Run implements runner.Runner.
 func (r *copyRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) (runner.Result, error) {
 	start := time.Now()
+	stopped := r.e.watchStop(ctx)
+	defer stopped.release()
 	res := runner.Result{ExitCode: -1}
 	if job.Spec == nil {
 		return res, invalid("job has no spec")
@@ -87,30 +101,22 @@ func (r *copyRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 		remotes: remotes, cmd: cmd, emit: emit, secrets: secrets, claim: claim,
 	}
 
-	l := &copyListings{e: r.e, x: x}
+	ids := job.Spec.GetResticCopy().GetSnapshotIds()
+	l := &copyListings{e: r.e, x: x, requested: ids, stopped: stopped}
 	if err := l.before(ctx); err != nil {
 		return res, err // ctx ended: nothing ran
 	}
 	res, s, sc, err := r.e.execJob(ctx, x)
 	if err == nil || mayHaveSaved(err) {
-		lctx := ctx
-		if err != nil && ctx.Err() != nil {
-			// The copy was stopped (cancelled, its time limit, a
-			// shutdown): what it saved before is in the destination, and
-			// a listing bounded on its own reports it.
-			var cancel context.CancelFunc
-			lctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), stoppedListingTimeout)
-			defer cancel()
-		}
-		l.after(lctx)
+		l.after(ctx)
 	}
+	l.settle(s.ignored)
 	out := l.tally()
 
-	ids := job.Spec.GetResticCopy().GetSnapshotIds()
 	switch {
-	case err == nil && len(ids) > 0 && s.noneFound(ids) && len(l.src) == 0:
-		// restic found none of the named snapshots, and the listing of
-		// the source, if it ran, found none either.
+	case err == nil && len(ids) > 0 && s.noneFound(ids):
+		// restic copy found none of the named snapshots, so it copied
+		// none, whatever the listing of the source saw.
 		err = runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND,
 			"requested snapshot(s) not found in the source repository: %s", strings.Join(s.ignored, ", "))
 	case err == nil:
@@ -124,7 +130,10 @@ func (r *copyRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	case out != nil && out.GetResticCopy().GetCopiedCount() > 0:
 		// restic saves the snapshots of a batch once their data is
 		// copied: those it saved before it failed (or was stopped) are in
-		// the destination, and the job reports them.
+		// the destination, and the job reports them. It decides each skip
+		// as it reaches the source snapshot, so the listings cannot tell
+		// which skips it got to: a failed copy reports none.
+		out.GetResticCopy().SkippedCount = 0
 		res.Output, res.Kept = out, true
 		res.Warnings = append(res.Warnings, s.warnings()...)
 	}
@@ -139,9 +148,65 @@ func (r *copyRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	return res, err
 }
 
-// stoppedListingTimeout bounds the listing of the destination after a
-// copy that was stopped, which runs after the job's context ended.
-const stoppedListingTimeout = time.Minute
+// After its job's context ended (a cancel, its time limit, a worker
+// shutdown), a copy that restic ran still lists the destination to report
+// what restic copied. At a shutdown the agent waits for its jobs only
+// agentShutdownTimeout (cmd/syncr-worker/link.go: the supervisor's grace
+// period, proc.DefaultGracePeriod, which the tools get to stop, and 2 s),
+// and a job's result, its counts and kept pairs included, reaches the
+// outbox only once its runner returned. So such a listing runs only
+// within the grace period counted from the moment the context ended (the
+// engine has no grace period of its own), less a margin, whatever ended
+// it: a restic copy that took longer to stop leaves less, or nothing.
+const (
+	// StoppedCopyLimit is how long after its job's context ended a copy
+	// runner may still list the destination, that listing's own stop
+	// included. cmd/syncr-worker checks that it fits in
+	// agentShutdownTimeout.
+	StoppedCopyLimit = proc.DefaultGracePeriod - time.Second
+	// stoppedListingGrace is how long the restic of such a listing may
+	// take to stop at its deadline (proc.Spec.GracePeriod).
+	stoppedListingGrace = time.Second
+	// stoppedListingDeadline is when such a listing must end, counted
+	// from the moment the context ended.
+	stoppedListingDeadline = StoppedCopyLimit - stoppedListingGrace
+)
+
+// stopWatch records when a job's context ended, by the engine's clock.
+type stopWatch struct {
+	now  func() time.Time
+	mu   sync.Mutex
+	at   time.Time
+	stop func() bool
+}
+
+// watchStop starts recording when ctx ends.
+func (e *engine) watchStop(ctx context.Context) *stopWatch {
+	w := &stopWatch{now: e.cfg.now}
+	w.stop = context.AfterFunc(ctx, func() { w.mark() })
+	return w
+}
+
+// mark records now as the moment the context ended, unless a moment is
+// recorded, and returns the moment recorded.
+func (w *stopWatch) mark() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.at.IsZero() {
+		w.at = w.now()
+	}
+	return w.at
+}
+
+// left returns how long a listing may still run after the context ended
+// (stoppedListingDeadline from that moment), or a value not above zero
+// when that time has run out. Call it only once the context ended.
+func (w *stopWatch) left() time.Duration {
+	return w.mark().Add(stoppedListingDeadline).Sub(w.now())
+}
+
+// release stops the recording.
+func (w *stopWatch) release() { w.stop() }
 
 // mayHaveSaved reports whether a copy that failed with err may have saved
 // snapshots in the destination: restic ran, and did not fail while it
@@ -171,12 +236,18 @@ func copyFilters(args []string) []string {
 type copyListings struct {
 	e *engine
 	x execution
+	// requested are the snapshot IDs the copy names, if any, and stopped
+	// records when the job's context ended.
+	requested []string
+	stopped   *stopWatch
 	// src is the source's selection, keys the persistent IDs of its
 	// snapshots (listedSnapshot.persistent), and held and saved the
 	// destination's snapshots that may be copies of them, before and
-	// after the copy.
+	// after the copy. missing are the requested snapshots the source
+	// listing could not load.
 	src, held, saved []listedSnapshot
 	keys             map[string]struct{}
+	missing          []string
 	// listed says that the destination was listed after the copy, and err
 	// why the copy cannot be counted: the first listing that failed.
 	listed bool
@@ -188,49 +259,109 @@ type copyListings struct {
 // of ctx stops the job, with an error.
 func (l *copyListings) before(ctx context.Context) error {
 	cmd := l.x.cmd
-	src, err := l.e.listSnapshots(ctx, l.x, cmd.fromRepo, cmd.args, nil)
+	src, missing, err := l.e.listSnapshots(ctx, l.x, snapshotListing{repo: cmd.fromRepo, args: cmd.args, requested: l.requested})
 	if err != nil {
-		return l.fail(ctx, "listing the snapshots of the source repository", err)
+		return l.failBefore(ctx, "listing the snapshots of the source repository", err)
 	}
-	l.src = src
+	l.src, l.missing = src, missing
 	l.keys = make(map[string]struct{}, len(src))
 	for _, sn := range src {
 		l.keys[sn.persistent()] = struct{}{}
 	}
-	if l.held, err = l.e.listSnapshots(ctx, l.x, cmd.repo, copyFilters(cmd.args), l.mayBeCopy); err != nil {
-		return l.fail(ctx, "listing the snapshots of the destination repository before the copy", err)
+	if l.held, _, err = l.e.listSnapshots(ctx, l.x, snapshotListing{repo: cmd.repo, args: copyFilters(cmd.args), keep: l.mayBeCopy}); err != nil {
+		return l.failBefore(ctx, "listing the snapshots of the destination repository before the copy", err)
 	}
 	return nil
 }
 
-// after lists the destination after the copy, unless an earlier listing
-// failed.
+// failBefore records that the listing what, before the copy, failed with
+// err, and returns err when ctx ended, which ends the job.
+func (l *copyListings) failBefore(ctx context.Context, what string, err error) error {
+	if ctx.Err() != nil {
+		l.fail(what+" was stopped", nil)
+		return err
+	}
+	l.fail(what+" failed", err)
+	return nil
+}
+
+// after lists the destination after restic ran, unless an earlier listing
+// failed. When ctx ended before or during the listing (a cancel, the
+// job's time limit, a shutdown), it lists once more with a context of its
+// own that ends stoppedListingDeadline after ctx ended, and not at all
+// when that time has run out: what restic saved is in the destination,
+// and the runner must still return within StoppedCopyLimit.
 func (l *copyListings) after(ctx context.Context) {
 	if l.err != nil {
 		return
 	}
-	saved, err := l.e.listSnapshots(ctx, l.x, l.x.cmd.repo, copyFilters(l.x.cmd.args), l.mayBeCopy)
-	if err != nil {
-		_ = l.fail(ctx, "listing the snapshots of the destination repository after the copy", err)
+	ls := snapshotListing{repo: l.x.cmd.repo, args: copyFilters(l.x.cmd.args), keep: l.mayBeCopy}
+	if ctx.Err() == nil {
+		saved, _, err := l.e.listSnapshots(ctx, l.x, ls)
+		switch {
+		case err == nil:
+			l.saved, l.listed = saved, true
+			return
+		case ctx.Err() == nil:
+			l.fail("listing the snapshots of the destination repository after the copy failed", err)
+			return
+		}
+	}
+	left := l.stopped.left()
+	if left <= 0 {
+		l.fail("the job was stopped too long ago to list the snapshots of the destination repository after the copy", nil)
 		return
 	}
-	l.saved, l.listed = saved, true
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), left)
+	defer cancel()
+	ls.grace = stoppedListingGrace
+	saved, _, err := l.e.listSnapshots(lctx, l.x, ls)
+	switch {
+	case err == nil:
+		l.saved, l.listed = saved, true
+	case lctx.Err() != nil:
+		l.fail("listing the snapshots of the destination repository after the job was stopped did not finish in time", nil)
+	default:
+		l.fail("listing the snapshots of the destination repository after the job was stopped failed", err)
+	}
 }
 
-// fail records why the copy cannot be counted: what, a listing, failed
-// with err or was stopped. It returns err when ctx ended, which ends the
-// job.
-func (l *copyListings) fail(ctx context.Context, what string, err error) error {
-	if ctx.Err() != nil || runner.Canceled(err) {
-		l.err = errors.New(what + " was stopped")
+// settle takes restic copy's own reports of the named snapshots it did
+// not find (ignored: the IDs as given, which are full) as final, once the
+// copy ran:
+//
+//   - a source snapshot restic copy did not find is left out of the
+//     tally: restic neither copied nor skipped it, whatever the listing
+//     saw;
+//   - a named snapshot the source listing could not load (missing) must
+//     be one restic copy did not find either; otherwise restic may have
+//     copied it, and the copy cannot be counted.
+func (l *copyListings) settle(ignored []string) {
+	if l.err != nil {
+		return
+	}
+	for _, id := range l.missing {
+		if !slices.Contains(ignored, id) {
+			l.fail(fmt.Sprintf("restic snapshots could not load the snapshot %s of the source repository, "+
+				"which restic copy did not report missing", shortSnapshotID(id)), nil)
+			return
+		}
+	}
+	l.src = slices.DeleteFunc(l.src, func(sn listedSnapshot) bool { return slices.Contains(ignored, sn.ID) })
+}
+
+// fail records why the copy cannot be counted, unless a reason is
+// recorded: msg, and err if not nil.
+func (l *copyListings) fail(msg string, err error) {
+	if l.err != nil {
+		return
+	}
+	if err != nil {
+		l.err = fmt.Errorf("%s: %w", msg, err)
 	} else {
-		l.err = fmt.Errorf("%s failed: %w", what, err)
+		l.err = errors.New(msg)
 	}
 	l.e.log.Warn("cannot count the snapshots of a restic copy", "job_id", l.x.logID, "error", l.err.Error())
-	if ctx.Err() != nil {
-		return err
-	}
-	return nil
 }
 
 // mayBeCopy reports whether sn, a snapshot of the destination, may be a
@@ -245,26 +376,60 @@ func (l *copyListings) mayBeCopy(sn listedSnapshot) bool {
 // tally is what the copy did according to the listings (copyTally), or
 // nil when one of them failed or did not run.
 func (l *copyListings) tally() *syncrv1.JobOutput {
-	if !l.listed {
+	if !l.listed || l.err != nil {
 		return nil
 	}
 	return &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticCopy{ResticCopy: copyTally(l.src, l.held, l.saved)}}
 }
 
-// listSnapshots runs "restic --no-lock snapshots --json" with args on repo
-// as part of x's job (aside: its remotes, secrets, scratch directory and
-// claim, repo's own password and no second repository) and returns the
-// listed snapshots that keep accepts (all when keep is nil), in restic's
-// order (oldest first). Its error is scrubbed, unless it is ctx's.
-func (e *engine) listSnapshots(ctx context.Context, x execution, repo *syncrv1.ResticRepository, args []string, keep func(listedSnapshot) bool) ([]listedSnapshot, error) {
-	s, err := e.aside(ctx, x, command{repo: repo, verb: "snapshots", global: []string{"--no-lock"}, args: args})
+// snapshotListing is a snapshot listing of a copy (listSnapshots).
+type snapshotListing struct {
+	repo *syncrv1.ResticRepository
+	args []string
+	// keep selects the snapshots kept; nil keeps all.
+	keep func(listedSnapshot) bool
+	// requested are the snapshot IDs args names (the source's, of a copy
+	// of chosen snapshots). restic reports one it cannot load and goes on
+	// with the others, so such a report leaves the listing complete, and
+	// the ID is returned as missing.
+	requested []string
+	// grace, if positive, bounds how long restic may take to stop once
+	// ctx ends (proc.Spec.GracePeriod).
+	grace time.Duration
+}
+
+// listSnapshots runs "restic --no-lock snapshots --json" with ls.args on
+// ls.repo as part of x's job (aside: its remotes, secrets, scratch
+// directory and claim, the repository's own password and no second
+// repository) and returns the listed snapshots that ls.keep accepts, in
+// restic's order (oldest first), and the requested snapshots restic
+// reported it could not load. restic exits 0 when it leaves snapshots
+// out (session.listingReport), so a listing in which it reports that of
+// any other snapshot, or that it could not list them all, fails. Its
+// error is scrubbed, unless it is ctx's.
+func (e *engine) listSnapshots(ctx context.Context, x execution, ls snapshotListing) ([]listedSnapshot, []string, error) {
+	cmd := command{repo: ls.repo, verb: "snapshots", global: []string{"--no-lock"}, args: ls.args, listing: true}
+	s, err := e.asideWithin(ctx, x, cmd, ls.grace)
 	switch {
 	case err != nil:
-		return nil, err
+		return nil, nil, err
+	case s.unlisted != "":
+		return nil, nil, fmt.Errorf("restic snapshots could not list every snapshot: %s", s.unlisted)
+	case s.leftOutOver:
+		return nil, nil, fmt.Errorf("restic snapshots could not load more than %d snapshots", maxLeftOut)
+	}
+	var missing []string
+	for _, id := range s.leftOut {
+		if !slices.Contains(ls.requested, id) {
+			return nil, nil, fmt.Errorf("restic snapshots could not load the snapshot %s", shortSnapshotID(id))
+		}
+		missing = append(missing, id)
+	}
+	switch {
 	case s.array == nil:
-		return nil, errors.New("restic snapshots printed no listing")
+		return nil, nil, errors.New("restic snapshots printed no listing")
 	case s.arrayTruncated:
-		return nil, errors.New("the snapshot listing is too long for the worker to read")
+		return nil, nil, errors.New("the snapshot listing is too long for the worker to read")
 	}
 	var out []listedSnapshot
 	var bad error
@@ -272,16 +437,16 @@ func (e *engine) listSnapshots(ctx context.Context, x execution, repo *syncrv1.R
 		if !resticIDPattern.MatchString(sn.ID) || (sn.Original != "" && !resticIDPattern.MatchString(sn.Original)) {
 			bad = errors.New("restic snapshots listed a snapshot without a valid ID")
 		}
-		if keep == nil || keep(sn) {
+		if ls.keep == nil || ls.keep(sn) {
 			out = append(out, sn)
 		}
 	}); err != nil {
-		return nil, fmt.Errorf("parse restic snapshots result: %w", err)
+		return nil, nil, fmt.Errorf("parse restic snapshots result: %w", err)
 	}
 	if bad != nil {
-		return nil, bad
+		return nil, nil, bad
 	}
-	return out, nil
+	return out, missing, nil
 }
 
 // listedSnapshot is the part of an entry of "restic snapshots --json"

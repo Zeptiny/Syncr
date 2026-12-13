@@ -109,6 +109,9 @@ type Config struct {
 	// whoami returns the host name and user name the worker's restic
 	// writes into its locks (localIdentity; tests replace it).
 	whoami func() (host, user string)
+	// now is the clock that bounds a copy's listings after its job was
+	// stopped (time.Now; tests replace it).
+	now func() time.Time
 }
 
 // New returns one runner per restic job kind, ready for runner.Registry.Register.
@@ -158,6 +161,9 @@ func newEngine(cfg Config) (*engine, error) {
 	}
 	if cfg.whoami == nil {
 		cfg.whoami = localIdentity
+	}
+	if cfg.now == nil {
+		cfg.now = time.Now
 	}
 	e := &engine{cfg: cfg, goos: runtime.GOOS, log: cfg.Logger, rcloneOpts: rcloneOpts}
 	if e.log == nil {
@@ -366,6 +372,7 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 	s := newSession(x.kind, emit, sc)
 	s.collect = x.cmd.collect
 	s.ls = x.cmd.ls
+	s.listing = x.cmd.listing
 	cmd := x.cmd
 
 	repo, viaRclone, err := e.repository(x.remotes, cmd.repo)

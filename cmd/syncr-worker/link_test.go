@@ -22,6 +22,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/app/workers"
 	"github.com/Zeptiny/Syncr/internal/controller/dispatch/passive"
 	"github.com/Zeptiny/Syncr/internal/link"
+	"github.com/Zeptiny/Syncr/internal/worker/runner/restic"
 	"github.com/Zeptiny/Syncr/internal/worker/service"
 	"github.com/Zeptiny/Syncr/internal/worker/setup"
 	"github.com/Zeptiny/Syncr/internal/worker/tlscert"
@@ -349,4 +350,16 @@ func TestSetupPassiveSelfCheckProbesTheWorker(t *testing.T) {
 // no probes (m5: Track A).
 func (*fakeController) CompleteProbe(context.Context, *connect.Request[syncrv1.CompleteProbeRequest]) (*connect.Response[syncrv1.CompleteProbeResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, nil)
+}
+
+// TestStoppedCopyFitsTheShutdownWait: a restic copy whose job was stopped
+// lists the destination only within restic.StoppedCopyLimit of the stop,
+// so its runner returns, and its result with what the copy saved reaches
+// the outbox, within the time the agent waits for jobs at a shutdown, with
+// a second to spare.
+func TestStoppedCopyFitsTheShutdownWait(t *testing.T) {
+	if restic.StoppedCopyLimit+time.Second > agentShutdownTimeout {
+		t.Errorf("restic.StoppedCopyLimit = %v does not fit in agentShutdownTimeout = %v with a second to spare",
+			restic.StoppedCopyLimit, agentShutdownTimeout)
+	}
 }

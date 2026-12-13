@@ -126,6 +126,15 @@ type session struct {
 	packMismatch string
 	repairHint   bool
 
+	// A snapshot listing (listing, command.listing): the IDs of the
+	// snapshots restic reported it left out ("Ignoring \"<id>\": ..."),
+	// at most maxLeftOut of them (leftOutOver when there were more), and
+	// its first other report that it could not list them all (unlisted).
+	listing     bool
+	leftOut     []string
+	leftOutOver bool
+	unlisted    string
+
 	// collect keeps standard output as text in raw, up to maxRawBytes.
 	collect      bool
 	raw          []byte
@@ -201,6 +210,9 @@ func (s *session) stderr(l proc.Line) {
 	if m := tagFailure.FindSubmatch(data); m != nil && s.kind == kindTag && len(s.tagFailed) < runner.MaxWarnings {
 		s.tagFailed = append(s.tagFailed, s.sc.Clip(fmt.Sprintf("restic could not change the tags of snapshot %s: %s", shortSnapshotID(string(m[1])), m[2]), maxTailLineBytes))
 	}
+	if s.listing {
+		s.listingReport(data)
+	}
 	switch {
 	case string(data) == repairIndexHint:
 		s.repairHint = true
@@ -213,6 +225,35 @@ func (s *session) stderr(l proc.Line) {
 // ignoringSnapshot matches restic's warning about a snapshot ID it did not
 // find ("Ignoring \"<id>\": ..."); the submatch is the ID as given.
 var ignoringSnapshot = regexp.MustCompile(`^Ignoring "([0-9a-f]{4,64})":`)
+
+// listingReport keeps a line of standard error of "restic snapshots" that
+// says the listing leaves snapshots out. restic 0.19.1 exits 0 then
+// (cmd/restic/find.go, FindFilteredSnapshots, and runSnapshots): a
+// snapshot it cannot load or find is "Ignoring \"<id>\": <error>", with
+// the storage ID or the ID as given, and it leaves it out; "could not
+// load snapshots: ..." ends the listing early; "error printing
+// snapshots: ..." cuts its output.
+func (s *session) listingReport(data []byte) {
+	switch m := ignoringSnapshot.FindSubmatch(data); {
+	case m != nil:
+		switch id := string(m[1]); {
+		case slices.Contains(s.leftOut, id):
+		case len(s.leftOut) < maxLeftOut:
+			s.leftOut = append(s.leftOut, id)
+		default:
+			s.leftOutOver = true
+		}
+	case s.unlisted != "":
+	case bytes.HasPrefix(data, []byte(`Ignoring "`)),
+		bytes.HasPrefix(data, []byte("could not load snapshots:")),
+		bytes.HasPrefix(data, []byte("error printing snapshots:")):
+		s.unlisted = s.sc.Clip(string(data), maxTailLineBytes)
+	}
+}
+
+// maxLeftOut bounds the snapshot IDs a listing keeps of those restic left
+// out: more than a copy may name.
+const maxLeftOut = maxSnapshotIDs + 1
 
 // tagFailure matches restic 0.19.1's report of a snapshot whose tags tag
 // could not change (saving the new snapshot or removing the old one failed;

@@ -207,19 +207,28 @@ func TestIntegrationCopyCounts(t *testing.T) {
 		}
 		return out
 	}
-	// wantPairs checks that each pair names a snapshot of from and one of
-	// to, each once.
+	// wantPairs checks that each pair names, by its 8-digit short ID, a
+	// snapshot of from and one of to that no other pair names.
 	wantPairs := func(out *syncrv1.ResticCopyOutput, from, to []string) {
 		t.Helper()
-		seen := map[string]bool{}
+		// match returns the ID of ids that short names and used does not
+		// hold yet, and records it.
+		match := func(ids []string, short string, used map[string]bool) bool {
+			if len(short) != 8 {
+				return false
+			}
+			i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(id, short) && !used[id] })
+			if i < 0 {
+				return false
+			}
+			used[ids[i]] = true
+			return true
+		}
+		sources, copies := map[string]bool{}, map[string]bool{}
 		for _, c := range out.GetCopied() {
-			isPrefix := func(short string) func(string) bool {
-				return func(id string) bool { return strings.HasPrefix(id, short) }
+			if !match(from, c.GetSourceSnapshotId(), sources) || !match(to, c.GetSnapshotId(), copies) {
+				t.Errorf("pair %v: want a snapshot of %q and a new one of %q, each named once", c, from, to)
 			}
-			if !slices.ContainsFunc(from, isPrefix(c.GetSourceSnapshotId())) || !slices.ContainsFunc(to, isPrefix(c.GetSnapshotId())) || seen[c.GetSnapshotId()] {
-				t.Errorf("pair %v: want a snapshot of %q and a new one of %q", c, from, to)
-			}
-			seen[c.GetSnapshotId()] = true
 		}
 	}
 
@@ -247,6 +256,54 @@ func TestIntegrationCopyCounts(t *testing.T) {
 	wantPairs(out, ids(h.repo(itPassword)), ids(third))
 	if out := copyToThird(); out.GetCopiedCount() != 0 || out.GetSkippedCount() != 2 {
 		t.Errorf("copy of the copies again = %v, want 2 skipped", out)
+	}
+}
+
+// TestIntegrationCopyUnreadableSnapshot: restic snapshots exits 0 when it
+// cannot read a snapshot file, and leaves the snapshot out; the copy is
+// then not counted, and says why.
+func TestIntegrationCopyUnreadableSnapshot(t *testing.T) {
+	h := newHarness(t)
+	srcDir := h.local("nas")
+	src := &syncrv1.ResticRepository{Location: &syncrv1.Location{Path: srcDir}, Password: itSourcePassword}
+	h.mustRun(func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticInit{ResticInit: &syncrv1.ResticInit{Repository: src}}
+	})
+	h.init(itPassword)
+	for _, dir := range []string{"docs", "photos"} {
+		data := h.local(dir)
+		writeFile(t, filepath.Join(data, "f.bin"), randomBytes(t, 20_000))
+		h.mustRun(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticBackup{ResticBackup: &syncrv1.ResticBackup{Repository: src, Paths: []string{data}}}
+		})
+	}
+	files, err := os.ReadDir(filepath.Join(srcDir, "snapshots"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("snapshot files = %v, %v", files, err)
+	}
+	broken := filepath.Join(srcDir, "snapshots", files[0].Name())
+	if err := os.Chmod(broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, []byte("garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// restic's cache holds the snapshot as it was.
+	if err := os.RemoveAll(h.cfg.CacheDir); err != nil {
+		t.Fatal(err)
+	}
+
+	res, _, err := h.run(t.Context(), func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticCopy{ResticCopy: &syncrv1.ResticCopy{Repository: h.repo(itPassword), FromRepository: src}}
+	})
+	if err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	// restic copy, which exits 0 too, says that it ignored the snapshot.
+	want := "restic snapshots could not load the snapshot " + files[0].Name()[:8]
+	if res.Output != nil || len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], want) ||
+		res.Warnings[1] != "snapshot "+files[0].Name()+" was not found and was ignored" {
+		t.Errorf("output %v, warnings %q; want no counts and a warning with %q", res.Output, res.Warnings, want)
 	}
 }
 
