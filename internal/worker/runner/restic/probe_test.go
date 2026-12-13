@@ -26,12 +26,14 @@ type reply struct {
 }
 
 // call is one child process a scriptSupervisor ran: the tool ("restic" or
-// "rclone"), its verb and its arguments.
+// "rclone"), its verb and its arguments, and whether its context had
+// ended (ctxErr).
 type call struct {
 	tool, verb string
 	args       []string
 	env        map[string]string
 	dir        string
+	ctxErr     error
 }
 
 // scriptSupervisor answers every child process with handle and records the
@@ -44,8 +46,8 @@ type scriptSupervisor struct {
 
 var resticVerbs = []string{"init", "cat", "snapshots", "ls", "unlock", "list", "backup", "restore", "forget", "prune", "check", "stats", "repair", "tag", "copy"}
 
-func (s *scriptSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, error) {
-	c := call{args: spec.Args, env: spec.Env, dir: spec.Dir}
+func (s *scriptSupervisor) Run(ctx context.Context, spec proc.Spec) (proc.Result, error) {
+	c := call{args: spec.Args, env: spec.Env, dir: spec.Dir, ctxErr: ctx.Err()}
 	switch spec.Path {
 	case fakeResticBin:
 		c.tool = "restic"

@@ -922,7 +922,16 @@ in the snapshot browser. Notifications carry the two counts.
 
 - **A copy that fails after it saved snapshots keeps them.** restic saves
   a snapshot in the destination once its data is there, so they are
-  complete, and the job's page lists them. The next run copies the rest.
+  complete, and the job's page lists them (also after **Cancel** or a
+  time limit). The next run copies the rest.
+- **The counts come from the snapshot lists** of both repositories, which
+  the worker reads before the copy and, for the destination, again after
+  it; never from what restic copy prints, which shows the snapshots'
+  paths and host names as they are (a snapshot made outside Syncr could
+  use them to print lines that look like restic's). Reading the lists
+  adds a little time to every copy, more for repositories with many
+  snapshots on a remote. When a list cannot be read, a copy that
+  succeeded has no **Copy result**, and a warning says why.
 - **The destination's snapshot list and size are out of date** after a
   copy, however it ended (**Refresh**, **Measure**); the source's are not.
 - **A copy is not a backup:** the destination's page never shows a copy

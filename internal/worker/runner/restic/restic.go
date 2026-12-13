@@ -131,9 +131,8 @@ func New(cfg Config) ([]runner.Runner, error) {
 		{kindRepairIndex, planRepairIndex},
 		{kindForgetSnapshots, planForgetSnapshots},
 		{kindTag, planTag},
-		{kindCopy, planCopy},
 	}
-	runners := make([]runner.Runner, 0, len(kinds)+2)
+	runners := make([]runner.Runner, 0, len(kinds)+3)
 	for _, k := range kinds {
 		kr := &kindRunner{e: e, kind: k.kind, plan: k.plan}
 		if k.kind == kindBackup {
@@ -142,7 +141,7 @@ func New(cfg Config) ([]runner.Runner, error) {
 		}
 		runners = append(runners, kr)
 	}
-	runners = append(runners, &deleteRunner{e: e}, &unlockRunner{e: e})
+	runners = append(runners, &deleteRunner{e: e}, &unlockRunner{e: e}, &copyRunner{e: e})
 	return runners, nil
 }
 
@@ -237,13 +236,6 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 			res.Output, res.Kept = out, true
 			res.Warnings = append(res.Warnings, s.warnings()...)
 		}
-	}
-	if err != nil && r.kind == kindCopy && s.copiedCount > 0 {
-		// restic saves the snapshots of a batch once their data is copied:
-		// those it said it saved before it failed (or was stopped) are in
-		// the destination, and the job reports them.
-		res.Output, res.Kept = s.copyOutput(), true
-		res.Warnings = append(res.Warnings, s.warnings()...)
 	}
 	if err != nil && !runner.Canceled(err) {
 		err = sc.Error(err)

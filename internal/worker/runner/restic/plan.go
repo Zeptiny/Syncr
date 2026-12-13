@@ -678,10 +678,11 @@ func planTag(_ *engine, spec *syncrv1.JobSpec) (command, error) {
 // planCopy builds restic copy: the destination as --repo, the source as
 // --from-repo, and the filters or the snapshot IDs, never both (restic
 // copies named snapshots whatever the filters say, but looks for their
-// copies only among the destination's snapshots the filters select).
-// --verbose makes restic print the snapshots it skips (it prints those it
-// saves anyway), which the session reads as text: restic copy has no JSON
-// output.
+// copies only among the destination's snapshots the filters select). The
+// filter flags come first and the IDs after "--", so the snapshot
+// listings that count what the copy did (copy.go) select the same
+// snapshots with the same arguments (copyFilters). It runs without
+// --verbose: its text is not read (copyRunner).
 func planCopy(_ *engine, spec *syncrv1.JobSpec) (command, error) {
 	op := spec.GetResticCopy()
 	if op == nil {
@@ -720,10 +721,7 @@ func planCopy(_ *engine, spec *syncrv1.JobSpec) (command, error) {
 		args = append(args, "--")
 		args = append(args, ids...)
 	}
-	return command{
-		repo: op.GetRepository(), fromRepo: op.GetFromRepository(),
-		verb: "copy", global: []string{"--verbose"}, args: args,
-	}, nil
+	return command{repo: op.GetRepository(), fromRepo: op.GetFromRepository(), verb: "copy", args: args}, nil
 }
 
 // maxSnapshotPaths bounds a copy's --path filter (the controller allows as

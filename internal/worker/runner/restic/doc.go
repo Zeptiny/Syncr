@@ -133,12 +133,21 @@
 // which repository it could not lock, so the worker looks the lock's
 // storage ID up in each repository's lock list, names that repository in
 // the message and unlocks only it (both when it finds the lock in
-// neither). restic copy prints no JSON: the session reads the snapshots it
-// saved and skipped from its text lines (copySaved, copySkipped). Its only
-// progress is a text status line per snapshot ("[0:01] 50.00%  1 / 2 packs
-// copied"), which counts pack files and restarts for each snapshot, so a
-// copy reports its elapsed time only. A copy that fails after restic saved
-// snapshots keeps them as its output (runner.Result.Kept).
+// neither). restic copy prints no JSON, and its text gives the snapshots'
+// paths, hosts and user names as they are, so a line break in one can
+// print a line that looks like any other: the copy runner (copy.go) never
+// reads that text for what the copy did. It lists the source's selection
+// and the destination before the copy and the destination after it
+// ("restic --no-lock snapshots --json", with the copy's own filters or
+// snapshot IDs) and applies restic's rule to the listings (copyTally): a
+// source snapshot is skipped when the destination held a similar snapshot
+// filed under its persistent ID, and copied when the destination gained
+// one. When a listing fails, a copy that succeeded reports no counts and a
+// warning instead. Its only progress is a text status line per snapshot
+// ("[0:01] 50.00%  1 / 2 packs copied"), which counts pack files and
+// restarts for each snapshot, so a copy reports its elapsed time only. A
+// copy that fails or is stopped after restic saved snapshots keeps those
+// the destination gained as its output (runner.Result.Kept).
 //
 // Allowed dependencies: the standard library, internal/link (the remote
 // sources' phases and key format), internal/worker packages and the
