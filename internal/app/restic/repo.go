@@ -92,11 +92,13 @@ func (m ChangeMark) With(finishedAt time.Time) ChangeMark {
 }
 
 // NewerStored reports whether a snapshot cache or size measurement stored
-// with the request time stored stays when an answer to a request asked
-// at asked arrives at now (all from the controller's clock): it stays
-// when it was asked for later and stored first, while this request ran
-// (asked < stored <= now). A stored time after now is from a clock that
-// has since moved back, not from an overlapping request: it is replaced.
+// with the request time stored stays when the answer to a request asked
+// at asked is stored at now (all from the controller's clock; the store
+// reads now while it holds the repository's lock, so everything stored
+// before reads no later than it): it stays when it was asked for later
+// and stored first, while this request ran (asked < stored <= now). A
+// stored time after now is from a clock that has since moved back, not
+// from an overlapping request: it is replaced.
 func NewerStored(stored, asked, now time.Time) bool {
 	return stored.After(asked) && !stored.After(now)
 }

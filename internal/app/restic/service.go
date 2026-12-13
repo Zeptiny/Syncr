@@ -450,8 +450,9 @@ func (s *Service) refresh(ctx context.Context, r Repo, workerID domain.WorkerID,
 	}
 	// The store keeps a listing asked for later and stored while this one
 	// ran, so an older answer that arrives last never replaces a newer
-	// one; a stored time after now (the clock moved back) is replaced.
-	replaced, err = s.repo.ReplaceSnapshots(ctx, r.ID, snaps, truncated, asked, mark, s.clock.Now())
+	// one; it reads the clock under its lock, so a stored time after that
+	// (the clock moved back) is replaced.
+	replaced, err = s.repo.ReplaceSnapshots(ctx, r.ID, snaps, truncated, asked, mark, s.clock.Now)
 	if err != nil {
 		return SnapshotsResult{}, false, err
 	}
@@ -563,8 +564,9 @@ func (s *Service) RefreshStats(ctx context.Context, actor domain.Actor, id domai
 	}
 	// The store keeps a measurement asked for later and stored while this
 	// one ran, so an older answer that arrives last never replaces a newer
-	// one; a stored time after now (the clock moved back) is replaced.
-	if err := s.repo.SetRepoStats(ctx, id, res.Stats, asked, mark, s.clock.Now()); err != nil {
+	// one; it reads the clock under its lock, so a stored time after that
+	// (the clock moved back) is replaced.
+	if err := s.repo.SetRepoStats(ctx, id, res.Stats, asked, mark, s.clock.Now); err != nil {
 		return RefreshedStats{}, fmt.Errorf("%s of repository %s: %w", op, id, err)
 	}
 	refreshed, err := ownedBy(ctx, s.repo.GetRepo, actor.UserID, id)

@@ -122,10 +122,12 @@ fails, the cached list is served with the reason.
 Two refreshes can overlap (two tabs, two workers), and the one asked for
 first can answer last. The store keeps the stored list when it was asked
 for later and stored while this refresh ran: after this one was asked and
-no later than when its answer arrived (`snapshots_refreshed_at`, the
-controller's time when the worker was asked, compared under the
-repository's row lock). Such an older answer is dropped, and its request
-returns the stored list. A stored time after the answer arrived does not
+no later than the controller's time that the store reads once it holds
+the repository's row lock (`snapshots_refreshed_at` is the controller's
+time when the worker was asked). Such an older answer is dropped, and its
+request returns the stored list. Because the time is read under the lock,
+every list stored before reads no later than it, even when the answer
+waited for a connection or for the lock. A stored time after it does not
 come from an overlapping refresh but from a controller clock that has
 moved back since (the controller reads wall-clock time), so it is
 replaced: otherwise every refresh would be dropped until the clock passed

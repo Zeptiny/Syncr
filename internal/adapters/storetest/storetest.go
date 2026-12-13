@@ -172,6 +172,7 @@ func Run(t *testing.T, open func(t *testing.T) Store) {
 		{"RepoNoAliasing", testRepoNoAliasing},
 		{"JobAndScheduleRepository", testJobAndScheduleRepository},
 		{"RepoSetStats", testRepoSetStats},
+		{"RepoRefreshTimeUnderLock", testRepoRefreshTimeUnderLock},
 		{"CopySourceRepository", testCopySourceRepository},
 		{"CopyChangeMarkAndScheduleCount", testCopyChangeMarkAndScheduleCount},
 		{"CopyMarkDeletingPausesCopies", testCopyMarkDeletingPausesCopies},

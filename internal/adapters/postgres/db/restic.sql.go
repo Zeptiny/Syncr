@@ -758,10 +758,11 @@ SELECT snapshots_refreshed_at FROM restic_repositories WHERE id = $1::uuid AND d
 `
 
 // Locks a live repository for the rest of the transaction
-// (ReplaceSnapshots), so concurrent replaces serialize, and returns when
-// its snapshot cache was asked for (NULL if never listed), which decides
-// whether an older listing is dropped (restic.NewerStored). No row:
-// missing or deleted.
+// (ReplaceSnapshots, SetRepoStats), so concurrent replaces serialize and
+// the time compared with what is stored is read after everything stored
+// before. Returns when its snapshot cache was asked for (NULL if never
+// listed), which decides whether an older listing is dropped
+// (restic.NewerStored). No row: missing or deleted.
 func (q *Queries) LockLiveRepository(ctx context.Context, id pgtype.UUID) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, lockLiveRepository, id)
 	var snapshots_refreshed_at pgtype.Timestamptz
@@ -868,9 +869,10 @@ type SetRepositoryStatsParams struct {
 // before the measurement started, unless the stored stats are from a later
 // measurement stored while this one ran (restic.NewerStored:
 // stats_refreshed_at is when it was asked for, after refreshed_at and not
-// after answered_at, when this answer arrived; a stored time after
-// answered_at is from a clock that moved back). 0 rows:
-// GetRepositoryState tells NotFound from an older measurement, dropped.
+// after answered_at, the time read once LockLiveRepository locked the row;
+// a stored time after answered_at is from a clock that moved back). 0
+// rows: GetRepositoryState tells NotFound from an older measurement,
+// dropped.
 func (q *Queries) SetRepositoryStats(ctx context.Context, arg SetRepositoryStatsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setRepositoryStats,
 		arg.RawBytes,

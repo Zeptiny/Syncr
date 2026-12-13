@@ -430,8 +430,12 @@ func clipRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
-// ReplaceSnapshots implements restic.Repository.
-func (s *Store) ReplaceSnapshots(_ context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark, now time.Time) (bool, error) {
+// ReplaceSnapshots implements restic.Repository. now is read under the
+// store's lock.
+func (s *Store) ReplaceSnapshots(_ context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark, now func() time.Time) (bool, error) {
+	if now == nil {
+		return false, fmt.Errorf("snapshots of repository %s: %w: no clock", id, domain.ErrInvalidArgument)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.repos[id]
@@ -448,7 +452,7 @@ func (s *Store) ReplaceSnapshots(_ context.Context, id domain.ResticRepoID, snap
 		}
 		seen[sn.ID] = true
 	}
-	if restic.NewerStored(row.refreshedAt, refreshedAt, now) {
+	if restic.NewerStored(row.refreshedAt, refreshedAt, now()) {
 		return false, nil // a later listing is stored: it stays
 	}
 	row.snaps = cloneSnapshots(snaps)
@@ -472,15 +476,19 @@ func (s *Store) ListSnapshots(_ context.Context, id domain.ResticRepoID) (restic
 	}, nil
 }
 
-// SetRepoStats implements restic.Repository.
-func (s *Store) SetRepoStats(_ context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark, now time.Time) error {
+// SetRepoStats implements restic.Repository. now is read under the
+// store's lock.
+func (s *Store) SetRepoStats(_ context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark, now func() time.Time) error {
+	if now == nil {
+		return fmt.Errorf("stats of repository %s: %w: no clock", id, domain.ErrInvalidArgument)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.repos[id]
 	if !ok || row.repo.Deleted() {
 		return fmt.Errorf("repository %s: %w", id, domain.ErrNotFound)
 	}
-	if restic.NewerStored(row.statsRefreshedAt, refreshedAt, now) {
+	if restic.NewerStored(row.statsRefreshedAt, refreshedAt, now()) {
 		return nil // a later measurement is stored: it stays
 	}
 	if stats.RawSizeBytes < 0 || stats.UncompressedSizeBytes < 0 || stats.BlobCount < 0 {

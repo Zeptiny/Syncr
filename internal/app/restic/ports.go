@@ -96,19 +96,20 @@ type Repository interface {
 	// ReplaceSnapshots atomically replaces the snapshot cache of a live
 	// repository (deleting ones included) with snaps and records
 	// refreshedAt (when the worker was asked), truncated and mark (the
-	// repository's ChangeMark read before the worker was asked); now is
-	// when the worker's answer arrived. The stored cache stays when it is
-	// from a later listing stored while this one ran
-	// (NewerStored(stored refreshedAt, refreshedAt, now)): this older
-	// listing is dropped without an error, and replaced is false. A
+	// repository's ChangeMark read before the worker was asked). It calls
+	// now (the controller's clock) once it holds the repository's lock,
+	// so every listing stored before reads no later than it. The stored
+	// cache stays when it is from a later listing stored while this one
+	// ran (NewerStored(stored refreshedAt, refreshedAt, now())): this
+	// older listing is dropped without an error, and replaced is false. A
 	// listing asked for at the same time or later replaces the cache, and
-	// so does any listing when the stored refreshedAt is after now (a
+	// so does any listing when the stored refreshedAt is after now() (a
 	// clock that has since moved back). ErrNotFound if missing or deleted;
-	// ErrInvalidArgument for a snapshot ID that is not 64 lower-case hex
-	// digits, ErrAlreadyExists for one listed twice (nothing changes then,
-	// whatever the stored refreshedAt). Concurrent replaces leave one of
-	// the sets, never a mix.
-	ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []Snapshot, truncated bool, refreshedAt time.Time, mark ChangeMark, now time.Time) (replaced bool, err error)
+	// ErrInvalidArgument for a nil now or a snapshot ID that is not 64
+	// lower-case hex digits, ErrAlreadyExists for one listed twice
+	// (nothing changes then, whatever the stored refreshedAt). Concurrent
+	// replaces leave one of the sets, never a mix.
+	ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []Snapshot, truncated bool, refreshedAt time.Time, mark ChangeMark, now func() time.Time) (replaced bool, err error)
 
 	// ListSnapshots returns the cache, newest first (by Time descending,
 	// then ID), with RefreshedAt, Truncated and Mark as stored, and the
@@ -120,14 +121,16 @@ type Repository interface {
 	// SetRepoStats records the cached raw-data size and blob statistics
 	// for a live repository (deleting ones included), along with
 	// refreshedAt (when the worker was asked) and mark (the repository's
-	// ChangeMark read before the worker was asked); now is when the
-	// worker's answer arrived. The stored ones stay when they are from a
+	// ChangeMark read before the worker was asked). It calls now (the
+	// controller's clock) once it holds the repository's lock, as
+	// ReplaceSnapshots does. The stored ones stay when they are from a
 	// later measurement stored while this one ran
-	// (NewerStored(stored refreshedAt, refreshedAt, now)): this older
+	// (NewerStored(stored refreshedAt, refreshedAt, now())): this older
 	// measurement is dropped without an error. A stored refreshedAt after
-	// now (a clock that has since moved back) is replaced. ErrNotFound if
-	// missing or deleted.
-	SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats StatsSnapshot, refreshedAt time.Time, mark ChangeMark, now time.Time) error
+	// now() (a clock that has since moved back) is replaced. ErrNotFound if
+	// missing or deleted; ErrInvalidArgument for a nil now, or for a
+	// negative figure it would store.
+	SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats StatsSnapshot, refreshedAt time.Time, mark ChangeMark, now func() time.Time) error
 }
 
 // RemoteChecker checks the remote of a new repository (*remotes.Service).

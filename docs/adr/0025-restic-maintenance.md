@@ -247,10 +247,11 @@ lock files only, does not.
   overlap, and the one asked for first can answer last. The store keeps
   the stored measurement when it was asked for later and stored while
   this one ran (`stats_refreshed_at` after this one was asked and no
-  later than when its answer arrived); an older one is dropped, and its
-  request returns the stored figures. A stored time after the answer
-  arrived is from a controller clock that has moved back since, and is
-  replaced, as for the snapshot list (ADR 0011).
+  later than the controller's time read once the store holds the
+  repository's row lock); an older one is dropped, and its request
+  returns the stored figures. A stored time after that is from a
+  controller clock that has moved back since, and is replaced, as for
+  the snapshot list (ADR 0011).
 - **Measured on request only.** A refresh after every backup would read
   the whole index and every snapshot's tree on a worker every night, for a
   figure people look at now and then.

@@ -374,6 +374,9 @@ func snap(n int, at time.Time) restic.Snapshot {
 		Summary: &restic.SnapshotSummary{TotalBytesProcessed: int64(n) * 1000}}
 }
 
+// clockAt returns a clock that always reads at.
+func clockAt(at time.Time) func() time.Time { return func() time.Time { return at } }
+
 // snapshotIDs returns the IDs of snaps, in order.
 func snapshotIDs(snaps []restic.Snapshot) []string {
 	ids := make([]string, len(snaps))
@@ -626,7 +629,7 @@ func TestOwnerScoping(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	r := e.create()
-	if _, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, t0); err != nil {
+	if _, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, clockAt(t0)); err != nil {
 		t.Fatal(err)
 	}
 	calls := func() int {
@@ -764,7 +767,7 @@ func TestForgetOnly(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	r := e.create()
-	if _, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, t0); err != nil {
+	if _, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, clockAt(t0)); err != nil {
 		t.Fatal(err)
 	}
 	e.clock.Advance(time.Hour)
@@ -1029,7 +1032,7 @@ func TestFinishDeletions(t *testing.T) {
 	e.deletionJob(cancelled, domain.JobCancelled, jobs.JobError{Code: "cancelled"})
 	e.deletionJob(interrupted, domain.JobInterrupted, jobs.JobError{Code: "worker_lost", Message: "the worker did not come back"})
 	e.deletionJob(running, domain.JobRunning, jobs.JobError{})
-	if _, err := e.store.ReplaceSnapshots(ctx, ok.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, t0); err != nil {
+	if _, err := e.store.ReplaceSnapshots(ctx, ok.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, clockAt(t0)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1337,7 +1340,7 @@ func TestSnapshotsRefreshKeepsNewer(t *testing.T) {
 			t.Fatal(err)
 		}
 		newerMark = cur.CurrentMark
-		if replaced, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{second, first}, false, newerAt, newerMark, newerAt); err != nil || !replaced {
+		if replaced, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{second, first}, false, newerAt, newerMark, clockAt(newerAt)); err != nil || !replaced {
 			t.Errorf("ReplaceSnapshots(newer) = %v, %v", replaced, err)
 		}
 	}
@@ -1828,7 +1831,7 @@ func TestRefreshStatsKeepsNewer(t *testing.T) {
 		// answer arrives after it.
 		e.clock.Advance(time.Minute)
 		newer := restic.StatsSnapshot{RawSizeBytes: 2048, UncompressedSizeBytes: 8192, BlobCount: 84}
-		if err := e.store.SetRepoStats(ctx, r.ID, newer, newerAt, newerMark, newerAt); err != nil {
+		if err := e.store.SetRepoStats(ctx, r.ID, newer, newerAt, newerMark, clockAt(newerAt)); err != nil {
 			t.Errorf("SetRepoStats(newer) = %v", err)
 		}
 	}
@@ -1844,6 +1847,72 @@ func TestRefreshStatsKeepsNewer(t *testing.T) {
 	}
 	if res.WorkerID != e.worker {
 		t.Errorf("RefreshStats worker = %v, want %v", res.WorkerID, e.worker)
+	}
+}
+
+// lateWrites is a restic.Repository whose ReplaceSnapshots and
+// SetRepoStats run before first: a write delayed on its way to the store
+// (a busy connection pool, a lock wait).
+type lateWrites struct {
+	restic.Repository
+	before func()
+}
+
+func (l lateWrites) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark, now func() time.Time) (bool, error) {
+	l.before()
+	return l.Repository.ReplaceSnapshots(ctx, id, snaps, truncated, refreshedAt, mark, now)
+}
+
+func (l lateWrites) SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark, now func() time.Time) error {
+	l.before()
+	return l.Repository.SetRepoStats(ctx, id, stats, refreshedAt, mark, now)
+}
+
+// TestRefreshesReadTheClockInTheStore: a refresh whose answer arrived
+// before a later refresh was asked, but that reaches the store only after
+// the later one was stored, is dropped. The time it is compared with is
+// read by the store, not when the answer arrived (which would make the
+// later one look like a clock that moved back).
+func TestRefreshesReadTheClockInTheStore(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	r := e.create()
+	newerAt := t0.Add(10 * time.Second)
+	newerSnaps := []restic.Snapshot{snap(2, t0.Add(5*time.Second)), snap(1, t0)}
+	newerStats := restic.StatsSnapshot{RawSizeBytes: 2048, UncompressedSizeBytes: 8192, BlobCount: 84}
+	repo := lateWrites{Repository: e.store, before: func() {
+		// While this write waits, a refresh is asked for after its answer
+		// arrived, and is stored.
+		e.clock.Set(newerAt)
+		if _, err := e.store.ReplaceSnapshots(ctx, r.ID, newerSnaps, false, newerAt, restic.ChangeMark{}, e.clock.Now); err != nil {
+			t.Error(err)
+		}
+		if err := e.store.SetRepoStats(ctx, r.ID, newerStats, newerAt, restic.ChangeMark{}, e.clock.Now); err != nil {
+			t.Error(err)
+		}
+		e.clock.Advance(time.Second)
+	}}
+	svc, err := restic.New(restic.Deps{
+		Repo: repo, Remotes: storeRemotes{e.store}, Prober: e.prober, Backends: mustRegistry(t), Deletions: e.deletions,
+		Cipher: e.cipher, Clock: e.clock, IDs: e.ids,
+	}, restic.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.prober.snapshots = restic.SnapshotsResult{Snapshots: []restic.Snapshot{snap(1, t0)}, WorkerID: e.worker, WorkerName: "nas-01"}
+	e.prober.stats = restic.StatsResult{Stats: restic.StatsSnapshot{RawSizeBytes: 1024, UncompressedSizeBytes: 4096, BlobCount: 42}, WorkerID: e.worker}
+
+	e.clock.Set(t0)
+	list, err := svc.Snapshots(ctx, e.alice, r.ID, restic.SnapshotsOptions{Refresh: true})
+	if err != nil || !slices.Equal(snapshotIDs(list.Snapshots), snapshotIDs(newerSnaps)) || !list.RefreshedAt.Equal(newerAt) || !list.WorkerID.IsZero() {
+		t.Errorf("Snapshots = %v refreshed %s worker %v, %v; want the later listing (at %s), no worker",
+			snapshotIDs(list.Snapshots), list.RefreshedAt, list.WorkerID, err, newerAt)
+	}
+	e.clock.Set(t0)
+	res, err := svc.RefreshStats(ctx, e.alice, r.ID, e.worker)
+	if st := res.Repo.Stats; err != nil || st.RawSizeBytes == nil || *st.RawSizeBytes != 2048 || !st.StatsRefreshedAt.Equal(newerAt) {
+		t.Errorf("RefreshStats = %+v, %v; want the later measurement (2048 bytes at %s)", st, err, newerAt)
 	}
 }
 

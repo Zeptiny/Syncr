@@ -218,8 +218,8 @@ func TestNewerStored(t *testing.T) {
 		{"stored earlier", asked.Add(-time.Second), asked.Add(time.Minute), false},
 		{"stored at the same time", asked, asked.Add(time.Minute), false},
 		{"stored later, while this one ran", asked.Add(time.Second), asked.Add(time.Minute), true},
-		{"stored just before the answer", asked.Add(time.Minute), asked.Add(time.Minute), true},
-		{"stored after the answer: the clock moved back", asked.Add(time.Hour), asked.Add(time.Minute), false},
+		{"stored at now", asked.Add(time.Minute), asked.Add(time.Minute), true},
+		{"stored after now: the clock moved back", asked.Add(time.Hour), asked.Add(time.Minute), false},
 		{"the clock moved back while this one ran", asked.Add(time.Second), asked.Add(-time.Minute), false},
 	}
 	for _, tt := range tests {
