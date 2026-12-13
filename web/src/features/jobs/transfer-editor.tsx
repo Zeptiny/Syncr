@@ -22,7 +22,7 @@ import { transferModes } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
 import { noChecksumError, noChecksumLookup, noChecksumNames } from "./checksums";
-import { NoChecksumNote } from "./no-checksum-note";
+import { ChecksumNote, NoChecksumNote } from "./no-checksum-note";
 import type { Compare, DefinitionErrors, TransferState } from "./definition";
 import { FilterRuleList } from "./pattern-list";
 import { byteUnits, durationUnits } from "./units";
@@ -337,7 +337,16 @@ export function TransferEditor({
               id="opt-compare"
               label="Decide what changed by"
               error={compareError}
-              help={noChecksum.length ? <NoChecksumNote names={noChecksum} /> : undefined}
+              help={
+                noChecksum.length ? (
+                  <NoChecksumNote names={noChecksum} />
+                ) : s.compare === "checksum" ? (
+                  <ChecksumNote>
+                    Checksums are compared where both files have one of the same kind; other files
+                    are compared by size only.
+                  </ChecksumNote>
+                ) : undefined
+              }
             >
               <Select value={s.compare} onValueChange={(v) => set("compare", v as Compare)}>
                 <SelectTrigger
@@ -347,7 +356,7 @@ export function TransferEditor({
                   aria-describedby={
                     compareError
                       ? "opt-compare-error"
-                      : noChecksum.length
+                      : noChecksum.length || s.compare === "checksum"
                         ? "opt-compare-help"
                         : undefined
                   }
@@ -358,7 +367,7 @@ export function TransferEditor({
                   <SelectItem value="default">Modification time and size</SelectItem>
                   {/* Offered unless a side keeps no checksums; kept while chosen, to be changed. */}
                   {(!noChecksum.length || s.compare === "checksum") && (
-                    <SelectItem value="checksum">Checksum (slower, exact)</SelectItem>
+                    <SelectItem value="checksum">Checksum (slower)</SelectItem>
                   )}
                   <SelectItem value="size">Size only</SelectItem>
                 </SelectContent>
