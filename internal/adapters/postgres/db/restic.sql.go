@@ -759,8 +759,9 @@ SELECT snapshots_refreshed_at FROM restic_repositories WHERE id = $1::uuid AND d
 
 // Locks a live repository for the rest of the transaction
 // (ReplaceSnapshots), so concurrent replaces serialize, and returns when
-// its snapshot cache was asked for (NULL if never listed): a listing
-// asked for before that is dropped. No row: missing or deleted.
+// its snapshot cache was asked for (NULL if never listed), which decides
+// whether an older listing is dropped (restic.NewerStored). No row:
+// missing or deleted.
 func (q *Queries) LockLiveRepository(ctx context.Context, id pgtype.UUID) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, lockLiveRepository, id)
 	var snapshots_refreshed_at pgtype.Timestamptz
@@ -848,7 +849,8 @@ UPDATE restic_repositories SET
     stats_mark_jobs = $5::bigint,
     stats_mark_finished_at = $6::timestamptz
 WHERE id = $7::uuid AND deleted_at IS NULL
-  AND (stats_refreshed_at IS NULL OR stats_refreshed_at <= $4::timestamptz)
+  AND (stats_refreshed_at IS NULL OR stats_refreshed_at <= $4::timestamptz
+       OR stats_refreshed_at > $8::timestamptz)
 `
 
 type SetRepositoryStatsParams struct {
@@ -859,11 +861,15 @@ type SetRepositoryStatsParams struct {
 	MarkJobs          int64
 	MarkFinishedAt    pgtype.Timestamptz
 	ID                pgtype.UUID
+	AnsweredAt        pgtype.Timestamptz
 }
 
 // Records a repository's cached raw-data stats and the change mark read
 // before the measurement started, unless the stored stats are from a later
-// measurement (stats_refreshed_at is when it was asked for). 0 rows:
+// measurement stored while this one ran (restic.NewerStored:
+// stats_refreshed_at is when it was asked for, after refreshed_at and not
+// after answered_at, when this answer arrived; a stored time after
+// answered_at is from a clock that moved back). 0 rows:
 // GetRepositoryState tells NotFound from an older measurement, dropped.
 func (q *Queries) SetRepositoryStats(ctx context.Context, arg SetRepositoryStatsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setRepositoryStats,
@@ -874,6 +880,7 @@ func (q *Queries) SetRepositoryStats(ctx context.Context, arg SetRepositoryStats
 		arg.MarkJobs,
 		arg.MarkFinishedAt,
 		arg.ID,
+		arg.AnsweredAt,
 	)
 	if err != nil {
 		return 0, err

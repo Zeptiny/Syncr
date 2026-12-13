@@ -319,7 +319,7 @@ func testRepoSoftDelete(t *testing.T, s Store) {
 	mustCreateRepo(t, s, r)
 	mustCreateRepo(t, s, keep)
 	for _, id := range []domain.ResticRepoID{r.ID, keep.ID} {
-		if _, err := s.ReplaceSnapshots(ctx, id, []restic.Snapshot{testSnapshot(1, t0())}, true, t0(), restic.ChangeMark{}); err != nil {
+		if _, err := s.ReplaceSnapshots(ctx, id, []restic.Snapshot{testSnapshot(1, t0())}, true, t0(), restic.ChangeMark{}, t0()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -356,8 +356,8 @@ func testRepoSoftDelete(t *testing.T, s Store) {
 	upd.Name, upd.PasswordEnc = "revived", []byte("x")
 	_, err := s.UpdateRepo(ctx, upd)
 	wantErr(t, "UpdateRepo(deleted)", err, domain.ErrNotFound)
-	wantErr(t, "ReplaceSnapshots(deleted)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, nil, false, at, restic.ChangeMark{})), domain.ErrNotFound)
-	wantErr(t, "ReplaceSnapshots(deleted, older)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, nil, false, t0().Add(-time.Hour), restic.ChangeMark{})), domain.ErrNotFound)
+	wantErr(t, "ReplaceSnapshots(deleted)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, nil, false, at, restic.ChangeMark{}, at)), domain.ErrNotFound)
+	wantErr(t, "ReplaceSnapshots(deleted, older)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, nil, false, t0().Add(-time.Hour), restic.ChangeMark{}, t0().Add(-time.Hour))), domain.ErrNotFound)
 	_, err = s.MarkDeleting(ctx, r.ID, jobID(t, 1), at)
 	wantErr(t, "MarkDeleting(deleted)", err, domain.ErrNotFound)
 }
@@ -407,7 +407,7 @@ func testRepoSnapshotsReplace(t *testing.T, s Store) {
 	// The mark is stored as given (it is the repository's when the listing
 	// started).
 	mark := restic.ChangeMark{Jobs: 3, LastFinishedAt: at.Add(-time.Minute)}
-	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid, bare, tie, old, newest}, true, at.Add(time.Minute), mark); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid, bare, tie, old, newest}, true, at.Add(time.Minute), mark, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	list, err = s.ListSnapshots(ctx, r.ID)
@@ -426,7 +426,7 @@ func testRepoSnapshotsReplace(t *testing.T, s Store) {
 	}
 
 	// A replacement replaces everything, also with nothing.
-	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{old}, false, at.Add(time.Hour), restic.ChangeMark{}); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{old}, false, at.Add(time.Hour), restic.ChangeMark{}, at.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	list, _ = s.ListSnapshots(ctx, r.ID)
@@ -437,23 +437,24 @@ func testRepoSnapshotsReplace(t *testing.T, s Store) {
 	// A rejected replacement changes nothing.
 	badID := testSnapshot(6, at)
 	badID.ID = "not-a-snapshot-id"
-	wantErr(t, "ReplaceSnapshots(bad ID)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid, badID}, true, at.Add(2*time.Hour), mark)), domain.ErrInvalidArgument)
-	wantErr(t, "ReplaceSnapshots(duplicate)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid, newest, mid}, true, at.Add(2*time.Hour), mark)), domain.ErrAlreadyExists)
-	wantErr(t, "ReplaceSnapshots(missing)", replaceErr(s.ReplaceSnapshots(ctx, repoID(t, 99), nil, false, at, restic.ChangeMark{})), domain.ErrNotFound)
+	wantErr(t, "ReplaceSnapshots(bad ID)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid, badID}, true, at.Add(2*time.Hour), mark, at.Add(2*time.Hour))), domain.ErrInvalidArgument)
+	wantErr(t, "ReplaceSnapshots(duplicate)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid, newest, mid}, true, at.Add(2*time.Hour), mark, at.Add(2*time.Hour))), domain.ErrAlreadyExists)
+	wantErr(t, "ReplaceSnapshots(missing)", replaceErr(s.ReplaceSnapshots(ctx, repoID(t, 99), nil, false, at, restic.ChangeMark{}, at)), domain.ErrNotFound)
 	list, _ = s.ListSnapshots(ctx, r.ID)
 	if !slices.Equal(snapshotIDs(list.Snapshots), []string{old.ID}) || list.Truncated || !list.RefreshedAt.Equal(at.Add(time.Hour)) || list.Mark != (restic.ChangeMark{}) {
 		t.Errorf("a rejected replacement changed the cache: %v, mark %+v", snapshotIDs(list.Snapshots), list.Mark)
 	}
-	if _, err := s.ReplaceSnapshots(ctx, r.ID, nil, false, at.Add(3*time.Hour), restic.ChangeMark{}); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, nil, false, at.Add(3*time.Hour), restic.ChangeMark{}, at.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := s.ListSnapshots(ctx, r.ID); len(list.Snapshots) != 0 || !list.RefreshedAt.Equal(at.Add(3*time.Hour)) {
 		t.Errorf("replacing with nothing left %v", snapshotIDs(list.Snapshots))
 	}
 
-	// A listing asked for before the stored one is dropped without an
-	// error; one asked for at the same time or later replaces it.
-	replaced, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid}, true, at.Add(2*time.Hour), mark)
+	// A listing asked for before the stored one, which was stored by the
+	// time its answer arrived, is dropped without an error; one asked for
+	// at the same time or later replaces it.
+	replaced, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid}, true, at.Add(2*time.Hour), mark, at.Add(3*time.Hour))
 	if err != nil || replaced {
 		t.Errorf("ReplaceSnapshots(older) = %v, %v; want it dropped without an error", replaced, err)
 	}
@@ -461,14 +462,14 @@ func testRepoSnapshotsReplace(t *testing.T, s Store) {
 	if len(list.Snapshots) != 0 || list.Truncated || !list.RefreshedAt.Equal(at.Add(3*time.Hour)) || list.Mark != (restic.ChangeMark{}) {
 		t.Errorf("an older listing replaced the cache: %v, truncated %v, refreshed %s, mark %+v", snapshotIDs(list.Snapshots), list.Truncated, list.RefreshedAt, list.Mark)
 	}
-	if replaced, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid}, true, at.Add(3*time.Hour), mark); err != nil || !replaced {
+	if replaced, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{mid}, true, at.Add(3*time.Hour), mark, at.Add(3*time.Hour)); err != nil || !replaced {
 		t.Errorf("ReplaceSnapshots(same time) = %v, %v; want it stored", replaced, err)
 	}
 	list, _ = s.ListSnapshots(ctx, r.ID)
 	if !slices.Equal(snapshotIDs(list.Snapshots), []string{mid.ID}) || !list.Truncated || !list.RefreshedAt.Equal(at.Add(3*time.Hour)) || !list.Mark.Equal(mark) {
 		t.Errorf("after a listing at the same time: %v, truncated %v, refreshed %s, mark %+v", snapshotIDs(list.Snapshots), list.Truncated, list.RefreshedAt, list.Mark)
 	}
-	if replaced, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{newest}, false, at.Add(4*time.Hour), restic.ChangeMark{}); err != nil || !replaced {
+	if replaced, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{newest}, false, at.Add(4*time.Hour), restic.ChangeMark{}, at.Add(4*time.Hour+time.Minute)); err != nil || !replaced {
 		t.Errorf("ReplaceSnapshots(later) = %v, %v; want it stored", replaced, err)
 	}
 	list, _ = s.ListSnapshots(ctx, r.ID)
@@ -476,25 +477,36 @@ func testRepoSnapshotsReplace(t *testing.T, s Store) {
 		t.Errorf("after a later listing: %v, truncated %v, refreshed %s, mark %+v", snapshotIDs(list.Snapshots), list.Truncated, list.RefreshedAt, list.Mark)
 	}
 	// An older listing is still checked.
-	wantErr(t, "ReplaceSnapshots(older, bad ID)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{badID}, false, at, mark)), domain.ErrInvalidArgument)
+	wantErr(t, "ReplaceSnapshots(older, bad ID)", replaceErr(s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{badID}, false, at, mark, at.Add(5*time.Hour))), domain.ErrInvalidArgument)
+	// A stored time after the answer arrived is from a clock that has
+	// moved back since, not from an overlapping listing: an older listing
+	// replaces it.
+	if replaced, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{old}, true, at.Add(time.Hour), mark, at.Add(3*time.Hour)); err != nil || !replaced {
+		t.Errorf("ReplaceSnapshots(stored after now) = %v, %v; want it stored", replaced, err)
+	}
+	list, _ = s.ListSnapshots(ctx, r.ID)
+	if !slices.Equal(snapshotIDs(list.Snapshots), []string{old.ID}) || !list.Truncated || !list.RefreshedAt.Equal(at.Add(time.Hour)) || !list.Mark.Equal(mark) {
+		t.Errorf("after a listing once the clock moved back: %v, truncated %v, refreshed %s, mark %+v", snapshotIDs(list.Snapshots), list.Truncated, list.RefreshedAt, list.Mark)
+	}
 
 	// Concurrent replacements leave one of the sets, never a mix: any of
 	// them when they were asked for at the same time, otherwise the one
-	// asked for last, whatever the order they arrive in.
+	// asked for last, whatever the order they arrive in (all answers
+	// arrive after every request was made).
 	sets := make([][]restic.Snapshot, 6)
 	for i := range sets {
 		for k := range 40 {
 			sets[i] = append(sets[i], testSnapshot(1000*(i+1)+k, at.Add(time.Duration(k)*time.Second)))
 		}
 	}
-	race := func(what string, asked func(i int) time.Time) int {
+	race := func(what string, asked func(i int) time.Time, answered time.Time) int {
 		t.Helper()
 		var wg sync.WaitGroup
 		errs := make([]error, len(sets))
 		replaced := make([]bool, len(sets))
 		for i := range sets {
 			wg.Go(func() {
-				replaced[i], errs[i] = s.ReplaceSnapshots(ctx, r.ID, sets[i], i%2 == 0, asked(i), restic.ChangeMark{})
+				replaced[i], errs[i] = s.ReplaceSnapshots(ctx, r.ID, sets[i], i%2 == 0, asked(i), restic.ChangeMark{}, answered)
 			})
 		}
 		wg.Wait()
@@ -526,8 +538,8 @@ func testRepoSnapshotsReplace(t *testing.T, s Store) {
 		}
 		return winner
 	}
-	race("asked at the same time", func(int) time.Time { return at.Add(10 * time.Hour) })
-	if winner := race("asked one after the other", func(i int) time.Time { return at.Add(time.Duration(i+20) * time.Hour) }); winner != len(sets)-1 {
+	race("asked at the same time", func(int) time.Time { return at.Add(10 * time.Hour) }, at.Add(11*time.Hour))
+	if winner := race("asked one after the other", func(i int) time.Time { return at.Add(time.Duration(i+20) * time.Hour) }, at.Add(30*time.Hour)); winner != len(sets)-1 {
 		t.Errorf("concurrent replacements left set %d, want the one asked for last (%d)", winner, len(sets)-1)
 	}
 }
@@ -554,10 +566,10 @@ func testRepoStatsAndChangeMark(t *testing.T, s Store) {
 	at := t0()
 	noSummary := restic.Snapshot{ID: resticHex(3), Time: at.Add(-time.Hour)}
 	stored := restic.ChangeMark{Jobs: 1, LastFinishedAt: at.Add(10 * time.Minute)}
-	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, at.Add(-2*time.Hour)), testSnapshot(2, at), noSummary}, true, at.Add(time.Minute), stored); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, at.Add(-2*time.Hour)), testSnapshot(2, at), noSummary}, true, at.Add(time.Minute), stored, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReplaceSnapshots(ctx, other.ID, []restic.Snapshot{testSnapshot(9, at.Add(time.Hour))}, false, at, restic.ChangeMark{}); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, other.ID, []restic.Snapshot{testSnapshot(9, at.Add(time.Hour))}, false, at, restic.ChangeMark{}, at); err != nil {
 		t.Fatal(err)
 	}
 
@@ -660,7 +672,7 @@ func testRepoStatsAndChangeMark(t *testing.T, s Store) {
 	}
 
 	// The newest snapshot without a summary has an unknown size.
-	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, at.Add(-2*time.Hour)), {ID: resticHex(4), Time: at.Add(time.Hour)}}, false, at.Add(2*time.Hour), restic.ChangeMark{}); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, at.Add(-2*time.Hour)), {ID: resticHex(4), Time: at.Add(time.Hour)}}, false, at.Add(2*time.Hour), restic.ChangeMark{}, at.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got := mustGetRepo(t, s, r.ID).Stats; got.SnapshotCount != 2 || got.LatestSnapshotBytes != 0 || !got.LatestSnapshotAt.Equal(at.Add(time.Hour)) || got.SnapshotsTruncated {
@@ -730,7 +742,7 @@ func testRepoMarkDeletingCAS(t *testing.T, s Store) {
 	other := newRepo(t, 2, alice, "Other", remote, "other")
 	mustCreateRepo(t, s, r)
 	mustCreateRepo(t, s, other)
-	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, t0())}, false, t0(), restic.ChangeMark{}); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, t0())}, false, t0(), restic.ChangeMark{}, t0()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -831,7 +843,7 @@ func testRepoMarkDeletingCAS(t *testing.T, s Store) {
 		t.Errorf("a refused DeleteRepo changed the repository: %+v", got)
 	}
 	// Its cache can still be replaced and read.
-	if replaced, err := s.ReplaceSnapshots(ctx, r.ID, nil, false, at, restic.ChangeMark{}); err != nil || !replaced {
+	if replaced, err := s.ReplaceSnapshots(ctx, r.ID, nil, false, at, restic.ChangeMark{}, at); err != nil || !replaced {
 		t.Errorf("ReplaceSnapshots(deleting) = %v, %v; want it stored", replaced, err)
 	}
 }
@@ -932,7 +944,7 @@ func testRepoFinishDeletion(t *testing.T, s Store) {
 	mustCreateRepo(t, s, ok)
 	mustCreateRepo(t, s, bad)
 	for _, r := range []restic.Repo{ok, bad} {
-		if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, t0())}, false, t0(), restic.ChangeMark{}); err != nil {
+		if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, t0())}, false, t0(), restic.ChangeMark{}, t0()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1050,7 +1062,7 @@ func testRepoNoAliasing(t *testing.T, s Store) {
 	r := newRepo(t, 1, alice, "Photos", remote, "restic/photos")
 	mustCreateRepo(t, s, r)
 	snaps := []restic.Snapshot{testSnapshot(1, t0())}
-	if _, err := s.ReplaceSnapshots(ctx, r.ID, snaps, false, t0(), restic.ChangeMark{}); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, snaps, false, t0(), restic.ChangeMark{}, t0()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1208,12 +1220,12 @@ func testRepoSetStats(t *testing.T, s Store) {
 		"negative uncompressed": {UncompressedSizeBytes: -1},
 		"negative blobs":        {BlobCount: -1},
 	} {
-		wantErr(t, "SetRepoStats("+name+")", s.SetRepoStats(ctx, r.ID, snap, at, mark), domain.ErrInvalidArgument)
+		wantErr(t, "SetRepoStats("+name+")", s.SetRepoStats(ctx, r.ID, snap, at, mark, at), domain.ErrInvalidArgument)
 	}
-	wantErr(t, "SetRepoStats(missing)", s.SetRepoStats(ctx, repoID(t, 99), restic.StatsSnapshot{}, at, mark), domain.ErrNotFound)
+	wantErr(t, "SetRepoStats(missing)", s.SetRepoStats(ctx, repoID(t, 99), restic.StatsSnapshot{}, at, mark, at), domain.ErrNotFound)
 
 	snap := restic.StatsSnapshot{RawSizeBytes: 1024, UncompressedSizeBytes: 4096, BlobCount: 42}
-	if err := s.SetRepoStats(ctx, r.ID, snap, at, mark); err != nil {
+	if err := s.SetRepoStats(ctx, r.ID, snap, at, mark, at); err != nil {
 		t.Fatalf("SetRepoStats: %v", err)
 	}
 
@@ -1253,41 +1265,49 @@ func testRepoSetStats(t *testing.T, s Store) {
 	if _, err := s.UpdateRepo(ctx, got); err != nil {
 		t.Fatalf("UpdateRepo: %v", err)
 	}
-	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, at)}, false, at.Add(2*time.Minute), restic.ChangeMark{}); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{testSnapshot(1, at)}, false, at.Add(2*time.Minute), restic.ChangeMark{}, at.Add(2*time.Minute)); err != nil {
 		t.Fatalf("ReplaceSnapshots: %v", err)
 	}
 	checkStats("after UpdateRepo + ReplaceSnapshots", mustGetRepo(t, s, r.ID).Stats, 1024, 4096, 42)
 
 	// Zero values remain non-nil after SetRepoStats.
 	at = at.Add(5 * time.Minute)
-	if err := s.SetRepoStats(ctx, r.ID, restic.StatsSnapshot{}, at, mark); err != nil {
+	if err := s.SetRepoStats(ctx, r.ID, restic.StatsSnapshot{}, at, mark, at); err != nil {
 		t.Fatalf("SetRepoStats(zero): %v", err)
 	}
 	checkStats("SetRepoStats(zero)", mustGetRepo(t, s, r.ID).Stats, 0, 0, 0)
 
-	// An older measurement (asked for before the stored one) is dropped
-	// without an error; one asked for at the same time or later replaces
-	// it.
+	// An older measurement (asked for before the stored one, which was
+	// stored by the time its answer arrived) is dropped without an error;
+	// one asked for at the same time or later replaces it.
 	older := restic.StatsSnapshot{RawSizeBytes: 7, UncompressedSizeBytes: 7, BlobCount: 7}
-	if err := s.SetRepoStats(ctx, r.ID, older, at.Add(-time.Second), restic.ChangeMark{Jobs: 1}); err != nil {
+	if err := s.SetRepoStats(ctx, r.ID, older, at.Add(-time.Second), restic.ChangeMark{Jobs: 1}, at.Add(time.Second)); err != nil {
 		t.Fatalf("SetRepoStats(older) = %v, want it dropped without an error", err)
 	}
 	checkStats("SetRepoStats(older)", mustGetRepo(t, s, r.ID).Stats, 0, 0, 0)
 	mark = restic.ChangeMark{Jobs: 4, LastFinishedAt: at}
-	if err := s.SetRepoStats(ctx, r.ID, snap, at, mark); err != nil {
+	if err := s.SetRepoStats(ctx, r.ID, snap, at, mark, at); err != nil {
 		t.Fatalf("SetRepoStats(same time): %v", err)
 	}
 	checkStats("SetRepoStats(same time)", mustGetRepo(t, s, r.ID).Stats, 1024, 4096, 42)
 	at = at.Add(time.Minute)
-	if err := s.SetRepoStats(ctx, r.ID, older, at, mark); err != nil {
+	if err := s.SetRepoStats(ctx, r.ID, older, at, mark, at.Add(time.Minute)); err != nil {
 		t.Fatalf("SetRepoStats(later): %v", err)
 	}
 	checkStats("SetRepoStats(later)", mustGetRepo(t, s, r.ID).Stats, 7, 7, 7)
+	// A stored time after the answer arrived is from a clock that has
+	// moved back since, not from an overlapping measurement: an older
+	// measurement replaces it.
+	at, mark = at.Add(-time.Hour), restic.ChangeMark{Jobs: 5, LastFinishedAt: at}
+	if err := s.SetRepoStats(ctx, r.ID, snap, at, mark, at.Add(30*time.Minute)); err != nil {
+		t.Fatalf("SetRepoStats(stored after now): %v", err)
+	}
+	checkStats("SetRepoStats(stored after now)", mustGetRepo(t, s, r.ID).Stats, 1024, 4096, 42)
 
 	// Deleted repo rejects SetRepoStats with ErrNotFound.
 	if err := s.DeleteRepo(ctx, r.ID, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, "SetRepoStats(deleted)", s.SetRepoStats(ctx, r.ID, snap, at, mark), domain.ErrNotFound)
-	wantErr(t, "SetRepoStats(deleted, older)", s.SetRepoStats(ctx, r.ID, snap, at.Add(-time.Hour), mark), domain.ErrNotFound)
+	wantErr(t, "SetRepoStats(deleted)", s.SetRepoStats(ctx, r.ID, snap, at, mark, at), domain.ErrNotFound)
+	wantErr(t, "SetRepoStats(deleted, older)", s.SetRepoStats(ctx, r.ID, snap, at.Add(-time.Hour), mark, at.Add(-time.Hour)), domain.ErrNotFound)
 }

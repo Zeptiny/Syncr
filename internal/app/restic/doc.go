@@ -69,8 +69,9 @@
 //	// repository's ChangeMark differs from the one read before the listing
 //	// (any job of MutatingKinds that a worker accepted and that ended since,
 //	// whatever its status); no clocks are compared. A listing asked for
-//	// before the stored one (overlapping refreshes) is dropped, and the
-//	// stored list is returned without a worker.
+//	// before the stored one and answered after it was stored (overlapping
+//	// refreshes, NewerStored) is dropped, and the stored list is returned
+//	// without a worker.
 //	Snapshots(ctx, actor domain.Actor, id domain.ResticRepoID, o SnapshotsOptions) (SnapshotList, error)
 //	// Browse lists one directory of a snapshot (Prober.List).
 //	Browse(ctx, actor domain.Actor, id domain.ResticRepoID, snapshotID, path string, workerID domain.WorkerID) (Listing, error)

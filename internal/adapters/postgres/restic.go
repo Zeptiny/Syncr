@@ -321,9 +321,9 @@ func clipRunes(s string, n int) string {
 
 // ReplaceSnapshots implements restic.Repository. The repository row is
 // locked for the transaction, so concurrent replacements run one after
-// the other and the cache is always one of the sets; under the lock, a
-// listing asked for before the stored one is dropped.
-func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark) (bool, error) {
+// the other and the cache is always one of the sets; under the lock, an
+// older listing is dropped (restic.NewerStored).
+func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark, now time.Time) (bool, error) {
 	op := fmt.Sprintf("replace snapshots of repository %s", id)
 	rows := make([]db.InsertSnapshotsParams, 0, len(snaps))
 	seen := make(map[string]bool, len(snaps))
@@ -354,14 +354,15 @@ func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, sn
 			Summary:        summary,
 		})
 	}
-	at := pgTime(refreshedAt) // compared as stored: in whole microseconds
+	// Compared as stored: in whole microseconds.
+	at, answered := pgTime(refreshedAt), pgTime(now)
 	replaced := false
 	err := s.inTx(ctx, op, func(q *db.Queries) error {
 		stored, err := q.LockLiveRepository(ctx, pgID(id))
 		if err != nil {
 			return mapErr(op, err) // no row: missing or deleted
 		}
-		if stored.Valid && stored.Time.After(at.Time) {
+		if stored.Valid && restic.NewerStored(stored.Time, at.Time, answered.Time) {
 			return nil // a later listing is stored: it stays
 		}
 		if err := q.DeleteRepositorySnapshots(ctx, pgID(id)); err != nil {
@@ -427,7 +428,7 @@ func (s *Store) ListSnapshots(ctx context.Context, id domain.ResticRepoID) (rest
 }
 
 // SetRepoStats implements restic.Repository.
-func (s *Store) SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark) error {
+func (s *Store) SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark, now time.Time) error {
 	op := fmt.Sprintf("set stats of repository %s", id)
 	n, err := s.q.SetRepositoryStats(ctx, db.SetRepositoryStatsParams{
 		ID:                pgID(id),
@@ -435,6 +436,7 @@ func (s *Store) SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats 
 		UncompressedBytes: stats.UncompressedSizeBytes,
 		BlobCount:         stats.BlobCount,
 		RefreshedAt:       pgOptTime(refreshedAt),
+		AnsweredAt:        pgTime(now),
 		MarkJobs:          max(mark.Jobs, 0),
 		MarkFinishedAt:    pgOptTime(mark.LastFinishedAt),
 	})

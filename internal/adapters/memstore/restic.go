@@ -431,7 +431,7 @@ func clipRunes(s string, n int) string {
 }
 
 // ReplaceSnapshots implements restic.Repository.
-func (s *Store) ReplaceSnapshots(_ context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark) (bool, error) {
+func (s *Store) ReplaceSnapshots(_ context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark, now time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.repos[id]
@@ -448,7 +448,7 @@ func (s *Store) ReplaceSnapshots(_ context.Context, id domain.ResticRepoID, snap
 		}
 		seen[sn.ID] = true
 	}
-	if row.refreshedAt.After(refreshedAt) {
+	if restic.NewerStored(row.refreshedAt, refreshedAt, now) {
 		return false, nil // a later listing is stored: it stays
 	}
 	row.snaps = cloneSnapshots(snaps)
@@ -473,14 +473,14 @@ func (s *Store) ListSnapshots(_ context.Context, id domain.ResticRepoID) (restic
 }
 
 // SetRepoStats implements restic.Repository.
-func (s *Store) SetRepoStats(_ context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark) error {
+func (s *Store) SetRepoStats(_ context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.repos[id]
 	if !ok || row.repo.Deleted() {
 		return fmt.Errorf("repository %s: %w", id, domain.ErrNotFound)
 	}
-	if row.statsRefreshedAt.After(refreshedAt) {
+	if restic.NewerStored(row.statsRefreshedAt, refreshedAt, now) {
 		return nil // a later measurement is stored: it stays
 	}
 	if stats.RawSizeBytes < 0 || stats.UncompressedSizeBytes < 0 || stats.BlobCount < 0 {

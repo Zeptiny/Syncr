@@ -91,6 +91,16 @@ func (m ChangeMark) With(finishedAt time.Time) ChangeMark {
 	return m
 }
 
+// NewerStored reports whether a snapshot cache or size measurement stored
+// with the request time stored stays when an answer to a request asked
+// at asked arrives at now (all from the controller's clock): it stays
+// when it was asked for later and stored first, while this request ran
+// (asked < stored <= now). A stored time after now is from a clock that
+// has since moved back, not from an overlapping request: it is replaced.
+func NewerStored(stored, asked, now time.Time) bool {
+	return stored.After(asked) && !stored.After(now)
+}
+
 // Job kinds the repository statistics name (RepoStats.LastBackup,
 // LastCheck), the deletion job's kind and the copy's, whose source is a
 // second repository (jobs.Job.SourceRepositoryID).
