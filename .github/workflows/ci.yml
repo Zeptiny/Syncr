@@ -128,6 +128,7 @@ jobs:
       # runtime crash in go test is matched to the host by its CPU (#59).
       - name: Runner CPU
         if: runner.os == 'Windows'
+        shell: pwsh
         run: (Get-CimInstance Win32_Processor).Name
       - name: go test
         run: go test ./...
