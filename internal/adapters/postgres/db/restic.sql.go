@@ -754,16 +754,18 @@ func (q *Queries) ListSnapshots(ctx context.Context, repositoryID pgtype.UUID) (
 }
 
 const lockLiveRepository = `-- name: LockLiveRepository :one
-SELECT id FROM restic_repositories WHERE id = $1::uuid AND deleted_at IS NULL FOR UPDATE
+SELECT snapshots_refreshed_at FROM restic_repositories WHERE id = $1::uuid AND deleted_at IS NULL FOR UPDATE
 `
 
 // Locks a live repository for the rest of the transaction
-// (ReplaceSnapshots), so concurrent replaces serialize.
-func (q *Queries) LockLiveRepository(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+// (ReplaceSnapshots), so concurrent replaces serialize, and returns when
+// its snapshot cache was asked for (NULL if never listed): a listing
+// asked for before that is dropped. No row: missing or deleted.
+func (q *Queries) LockLiveRepository(ctx context.Context, id pgtype.UUID) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, lockLiveRepository, id)
-	var id_2 pgtype.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var snapshots_refreshed_at pgtype.Timestamptz
+	err := row.Scan(&snapshots_refreshed_at)
+	return snapshots_refreshed_at, err
 }
 
 const markRepositoryDeleting = `-- name: MarkRepositoryDeleting :execrows

@@ -119,6 +119,13 @@ newest finish time of those jobs, so that a future purge of old jobs
 together with as many new ones still looks like a change. When a refresh
 fails, the cached list is served with the reason.
 
+Two refreshes can overlap (two tabs, two workers), and the one asked for
+first can answer last. The store replaces the list only when the stored
+one was not asked for later (`snapshots_refreshed_at`, the controller's
+time when the worker was asked, compared under the repository's row
+lock); an older answer is dropped, and its request returns the stored
+list. The repository size follows the same rule (ADR 0025).
+
 ### Deleting has two forms, and the destructive one is opt-in
 
 **Forget only** is the default. It soft-deletes the row, wipes the password

@@ -95,12 +95,17 @@ type Repository interface {
 
 	// ReplaceSnapshots atomically replaces the snapshot cache of a live
 	// repository (deleting ones included) with snaps and records
-	// refreshedAt, truncated and mark (the repository's ChangeMark when the
-	// listing started). ErrNotFound if missing or deleted;
+	// refreshedAt (when the worker was asked), truncated and mark (the
+	// repository's ChangeMark read before the worker was asked), unless
+	// the stored cache is from a later listing (its refreshedAt is after
+	// this one): such an older listing is dropped without an error, and
+	// replaced is false. A listing asked for at the same time or later
+	// replaces the cache. ErrNotFound if missing or deleted;
 	// ErrInvalidArgument for a snapshot ID that is not 64 lower-case hex
-	// digits, ErrAlreadyExists for one listed twice (nothing changes then).
-	// Concurrent replaces leave one of the sets, never a mix.
-	ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []Snapshot, truncated bool, refreshedAt time.Time, mark ChangeMark) error
+	// digits, ErrAlreadyExists for one listed twice (nothing changes then,
+	// whatever the stored refreshedAt). Concurrent replaces leave one of
+	// the sets, never a mix.
+	ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []Snapshot, truncated bool, refreshedAt time.Time, mark ChangeMark) (replaced bool, err error)
 
 	// ListSnapshots returns the cache, newest first (by Time descending,
 	// then ID), with RefreshedAt, Truncated and Mark as stored, and the

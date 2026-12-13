@@ -321,8 +321,9 @@ func clipRunes(s string, n int) string {
 
 // ReplaceSnapshots implements restic.Repository. The repository row is
 // locked for the transaction, so concurrent replacements run one after
-// the other and the cache is always one of the sets.
-func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark) error {
+// the other and the cache is always one of the sets; under the lock, a
+// listing asked for before the stored one is dropped.
+func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark) (bool, error) {
 	op := fmt.Sprintf("replace snapshots of repository %s", id)
 	rows := make([]db.InsertSnapshotsParams, 0, len(snaps))
 	seen := make(map[string]bool, len(snaps))
@@ -331,14 +332,14 @@ func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, sn
 		// keeps the copy from failing half-way.
 		switch {
 		case !isHex64(sn.ID):
-			return fmt.Errorf("%s: %w: a snapshot ID is not 64 hex digits", op, domain.ErrInvalidArgument)
+			return false, fmt.Errorf("%s: %w: a snapshot ID is not 64 hex digits", op, domain.ErrInvalidArgument)
 		case seen[sn.ID]:
-			return fmt.Errorf("%s: snapshot %s: %w", op, sn.ID, domain.ErrAlreadyExists)
+			return false, fmt.Errorf("%s: snapshot %s: %w", op, sn.ID, domain.ErrAlreadyExists)
 		}
 		seen[sn.ID] = true
 		summary, err := encodeSummary(sn.Summary)
 		if err != nil {
-			return fmt.Errorf("%s: %w", op, err)
+			return false, fmt.Errorf("%s: %w", op, err)
 		}
 		rows = append(rows, db.InsertSnapshotsParams{
 			RepositoryID:   pgID(id),
@@ -353,9 +354,15 @@ func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, sn
 			Summary:        summary,
 		})
 	}
-	return s.inTx(ctx, op, func(q *db.Queries) error {
-		if _, err := q.LockLiveRepository(ctx, pgID(id)); err != nil {
+	at := pgTime(refreshedAt) // compared as stored: in whole microseconds
+	replaced := false
+	err := s.inTx(ctx, op, func(q *db.Queries) error {
+		stored, err := q.LockLiveRepository(ctx, pgID(id))
+		if err != nil {
 			return mapErr(op, err) // no row: missing or deleted
+		}
+		if stored.Valid && stored.Time.After(at.Time) {
+			return nil // a later listing is stored: it stays
 		}
 		if err := q.DeleteRepositorySnapshots(ctx, pgID(id)); err != nil {
 			return mapErr(op, err)
@@ -366,7 +373,7 @@ func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, sn
 			}
 		}
 		n, err := q.SetSnapshotsRefreshed(ctx, db.SetSnapshotsRefreshedParams{
-			ID: pgID(id), RefreshedAt: pgTime(refreshedAt), Truncated: truncated,
+			ID: pgID(id), RefreshedAt: at, Truncated: truncated,
 			MarkJobs: max(mark.Jobs, 0), MarkFinishedAt: pgOptTime(mark.LastFinishedAt),
 		})
 		if err != nil {
@@ -375,8 +382,13 @@ func (s *Store) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, sn
 		if n == 0 {
 			return fmt.Errorf("%s: %w", op, domain.ErrNotFound)
 		}
+		replaced = true
 		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+	return replaced, nil
 }
 
 // ListSnapshots implements restic.Repository.

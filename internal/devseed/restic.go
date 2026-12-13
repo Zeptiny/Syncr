@@ -48,7 +48,7 @@ func (s *Seed) seedRepositories(ctx context.Context, now time.Time) error {
 			continue
 		}
 		// The change mark is set once the history exists (markSnapshotCaches).
-		if err := s.d.Store.ReplaceSnapshots(ctx, id, d.sourceTagged(s.Remotes).snapshots(now), false, now.Add(-d.refreshedAgo), restic.ChangeMark{}); err != nil {
+		if _, err := s.d.Store.ReplaceSnapshots(ctx, id, d.sourceTagged(s.Remotes).snapshots(now), false, now.Add(-d.refreshedAgo), restic.ChangeMark{}); err != nil {
 			return fmt.Errorf("repository %q: snapshots: %w", d.name, err)
 		}
 	}
@@ -80,7 +80,8 @@ func (s *Seed) markSnapshotCaches(ctx context.Context, _ time.Time) error {
 		if err != nil {
 			return fmt.Errorf("repository %q: %w", d.name, err)
 		}
-		if err := s.d.Store.ReplaceSnapshots(ctx, id, list.Snapshots, list.Truncated, list.RefreshedAt, mark); err != nil {
+		// At the stored refresh time, so it replaces the cache.
+		if _, err := s.d.Store.ReplaceSnapshots(ctx, id, list.Snapshots, list.Truncated, list.RefreshedAt, mark); err != nil {
 			return fmt.Errorf("repository %q: snapshots: %w", d.name, err)
 		}
 	}

@@ -355,7 +355,9 @@ func (s *Service) Update(ctx context.Context, actor domain.Actor, id domain.Rest
 
 // Snapshots returns the cached snapshot list of one of actor's
 // repositories. It refreshes the cache through a worker first when
-// o.Refresh is set or the snapshots were never listed. When the refresh
+// o.Refresh is set or the snapshots were never listed. A listing asked for
+// after this one that ended first is kept: this one is dropped, and the
+// stored list is returned without a worker. When the refresh
 // fails and the cache was filled before, the cache is returned with
 // RefreshError; otherwise the error. While the repository's data is being
 // deleted the cache is served, and an explicit refresh fails with
@@ -380,7 +382,7 @@ func (s *Service) Snapshots(ctx context.Context, actor domain.Actor, id domain.R
 
 	// list.CurrentMark was read before the worker is asked: a job that ends
 	// while it lists makes the next read refresh again.
-	res, err := s.refresh(ctx, r, o.WorkerID, list.CurrentMark)
+	res, replaced, err := s.refresh(ctx, r, o.WorkerID, list.CurrentMark)
 	if err != nil {
 		if list.RefreshedAt.IsZero() || ctx.Err() != nil {
 			return SnapshotList{}, fmt.Errorf("%s of repository %s: %w", op, id, err)
@@ -389,29 +391,34 @@ func (s *Service) Snapshots(ctx context.Context, actor domain.Actor, id domain.R
 		list.Stale = stale(list)
 		return list, nil
 	}
+	// The stored cache is served: this listing, or a later one stored
+	// while it ran.
 	list, err = s.repo.ListSnapshots(ctx, id)
 	if err != nil {
 		return SnapshotList{}, fmt.Errorf("%s of repository %s: %w", op, id, err)
 	}
-	list.WorkerID, list.WorkerName = res.WorkerID, res.WorkerName
+	if replaced {
+		list.WorkerID, list.WorkerName = res.WorkerID, res.WorkerName
+	}
 	list.Stale = stale(list)
 	return list, nil
 }
 
 // refresh lists r's snapshots on a worker and replaces the cache with the
 // newest MaxSnapshots of them, stored with mark: r's ChangeMark, read
-// before this call.
-func (s *Service) refresh(ctx context.Context, r Repo, workerID domain.WorkerID, mark ChangeMark) (SnapshotsResult, error) {
+// before this call. replaced is false when the store kept a listing asked
+// for later that was stored first (this one is dropped).
+func (s *Service) refresh(ctx context.Context, r Repo, workerID domain.WorkerID, mark ChangeMark) (res SnapshotsResult, replaced bool, err error) {
 	password, err := s.open(r)
 	if err != nil {
-		return SnapshotsResult{}, err
+		return SnapshotsResult{}, false, err
 	}
 	// The cache is as old as the moment the worker was asked (shown to
 	// people; staleness comes from the mark, not from clocks).
 	asked := s.clock.Now()
-	res, err := s.prober.Snapshots(ctx, r.OwnerID, Target{RepositoryID: r.ID, RemoteID: r.RemoteID, Path: r.Path, Password: password, WorkerID: workerID})
+	res, err = s.prober.Snapshots(ctx, r.OwnerID, Target{RepositoryID: r.ID, RemoteID: r.RemoteID, Path: r.Path, Password: password, WorkerID: workerID})
 	if err != nil {
-		return SnapshotsResult{}, scrubError(err, password)
+		return SnapshotsResult{}, false, scrubError(err, password)
 	}
 	seen := make(map[string]bool, len(res.Snapshots))
 	snaps := make([]Snapshot, 0, len(res.Snapshots))
@@ -428,10 +435,13 @@ func (s *Service) refresh(ctx context.Context, r Repo, workerID domain.WorkerID,
 	if len(snaps) > MaxSnapshots {
 		snaps, truncated = snaps[:MaxSnapshots], true
 	}
-	if err := s.repo.ReplaceSnapshots(ctx, r.ID, snaps, truncated, asked, mark); err != nil {
-		return SnapshotsResult{}, err
+	// The store keeps a listing asked for later, so an older answer that
+	// arrives last never replaces a newer one.
+	replaced, err = s.repo.ReplaceSnapshots(ctx, r.ID, snaps, truncated, asked, mark)
+	if err != nil {
+		return SnapshotsResult{}, false, err
 	}
-	return res, nil
+	return res, replaced, nil
 }
 
 // refreshMessage is the SnapshotList.RefreshError of a failed refresh:

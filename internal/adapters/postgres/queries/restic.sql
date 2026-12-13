@@ -219,8 +219,10 @@ WHERE id = sqlc.arg(id)::uuid AND deleting AND deletion_job_id = sqlc.arg(job_id
 
 -- name: LockLiveRepository :one
 -- Locks a live repository for the rest of the transaction
--- (ReplaceSnapshots), so concurrent replaces serialize.
-SELECT id FROM restic_repositories WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL FOR UPDATE;
+-- (ReplaceSnapshots), so concurrent replaces serialize, and returns when
+-- its snapshot cache was asked for (NULL if never listed): a listing
+-- asked for before that is dropped. No row: missing or deleted.
+SELECT snapshots_refreshed_at FROM restic_repositories WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL FOR UPDATE;
 
 -- name: DeleteRepositorySnapshots :exec
 DELETE FROM restic_snapshots WHERE repository_id = sqlc.arg(repository_id)::uuid;
