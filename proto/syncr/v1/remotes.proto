@@ -45,7 +45,33 @@ message Backend {
   // What remotes of this type can be used for.
   BackendCapabilities capabilities = 5;
 
-  reserved 6 to 15;
+  // Set for a type whose credentials come from signing in to an account
+  // (Google Drive): the form shows a sign-in instead of its secret fields.
+  BackendSignIn sign_in = 6;
+
+  reserved 7 to 15;
+}
+
+// BackendSignIn describes how a backend type signs in to an account with
+// OAuth 2.0 (RemoteService.StartRemoteSignIn).
+message BackendSignIn {
+  // The account provider, e.g. "google".
+  string provider = 1;
+
+  // The secret fields the sign-in sets (the client ID, the client secret
+  // and the token): the form never shows them.
+  repeated string secret_fields = 2;
+
+  // The enum option field that picks the access the sign-in asks for;
+  // changing it needs a new sign-in.
+  string scope_field = 3;
+
+  // Whether this controller has an OAuth client for the provider. When
+  // false, StartRemoteSignIn fails with FAILED_PRECONDITION and the form
+  // tells the user to ask the administrator to configure one.
+  bool available = 4;
+
+  reserved 5 to 10;
 }
 
 // BackendField describes one configuration field of a backend type. It also
@@ -195,6 +221,59 @@ service RemoteService {
   rpc DeleteRemote(DeleteRemoteRequest) returns (DeleteRemoteResponse) {
     option idempotency_level = IDEMPOTENT;
   }
+
+  // StartRemoteSignIn begins signing in to an account for a remote of a type
+  // with Backend.sign_in: it returns the provider's address to open (in a
+  // new window). The provider then sends the browser to the controller's
+  // sign-in page (GET /oauth/callback), which hands the grant to the page
+  // that started it, or, when the controller's redirect URL is elsewhere,
+  // to an address the user pastes into CompleteRemoteSignIn.
+  // FAILED_PRECONDITION when the controller has no OAuth client for the
+  // provider; RESOURCE_EXHAUSTED with too many sign-ins under way.
+  rpc StartRemoteSignIn(StartRemoteSignInRequest) returns (StartRemoteSignInResponse) {}
+
+  // CompleteRemoteSignIn finishes a sign-in of the caller from the address
+  // the provider sent the browser to, pasted by the user. It returns the
+  // grant for RemoteInput.oauth_grant. FAILED_PRECONDITION when the sign-in
+  // is unknown, expired, used or was not allowed; UNAVAILABLE when the
+  // provider could not be reached or refused the code.
+  rpc CompleteRemoteSignIn(CompleteRemoteSignInRequest) returns (CompleteRemoteSignInResponse) {}
+}
+
+message StartRemoteSignInRequest {
+  // A backend type with Backend.sign_in.
+  string backend_type = 1;
+
+  // The scope option's value (Backend.sign_in.scope_field); empty for its
+  // default.
+  string scope = 2;
+}
+
+message StartRemoteSignInResponse {
+  // The provider's address to open.
+  string authorization_url = 1;
+
+  // Identifies the sign-in; the sign-in page reports its grant with it.
+  string state = 2;
+
+  // Where the provider sends the browser afterwards. When it is not the
+  // controller's own sign-in page, the user copies that address into
+  // CompleteRemoteSignIn.
+  string redirect_url = 3;
+}
+
+message CompleteRemoteSignInRequest {
+  // The whole address the provider sent the browser to (with its state and
+  // code).
+  string callback_url = 1;
+}
+
+message CompleteRemoteSignInResponse {
+  // The grant, for RemoteInput.oauth_grant.
+  string oauth_grant = 1;
+
+  // The sign-in's state (StartRemoteSignInResponse.state).
+  string state = 2;
 }
 
 // Remote is a configured remote. Secret values are never returned.
@@ -267,7 +346,17 @@ message RemoteInput {
   // moved to another folder).
   WrappedRemote wrapped = 7;
 
-  reserved 8 to 15;
+  // A finished sign-in (CompleteRemoteSignIn, or the controller's sign-in
+  // page) for a type with Backend.sign_in: its secrets replace the type's
+  // sign-in secret fields, and its access must be the scope option's.
+  // Needed to create such a remote unless every sign-in secret is typed
+  // (an OAuth client of the caller's own). On update it reconnects the
+  // remote; without it the scope option cannot change (unless a new token
+  // is typed). Only the user who signed in can use it, within 30 minutes,
+  // once. INVALID_ARGUMENT for other types.
+  string oauth_grant = 8;
+
+  reserved 9 to 15;
 }
 
 // WrappedRemote is where a wrapper remote (an encrypted remote) stores its

@@ -322,6 +322,11 @@ linters:
           deny:
             - pkg: github.com/Zeptiny/Syncr/internal/
               desc: the cipher is generic (standard library only)
+        adapter-oauthclient:
+          files: ["**/internal/adapters/oauthclient/**", "!$test"]
+          deny:
+            - pkg: github.com/Zeptiny/Syncr/internal/adapters/
+              desc: adapters must not import each other; wire them in cmd/
         adapter-idgen:
           files: ["**/internal/adapters/idgen/**"]
           deny:

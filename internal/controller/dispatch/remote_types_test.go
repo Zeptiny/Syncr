@@ -27,6 +27,7 @@ func remoteTypeFeatures() map[string]string {
 	return map[string]string{
 		"smb": link.FeatureRcloneSMB, "ftp": link.FeatureRcloneFTP,
 		"azureblob": link.FeatureRcloneAzureBlob, "gcs": link.FeatureRcloneGCS,
+		"drive": link.FeatureRcloneDrive,
 	}
 }
 

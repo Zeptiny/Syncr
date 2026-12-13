@@ -52,6 +52,12 @@ const (
 	// RemoteServiceDeleteRemoteProcedure is the fully-qualified name of the RemoteService's
 	// DeleteRemote RPC.
 	RemoteServiceDeleteRemoteProcedure = "/syncr.v1.RemoteService/DeleteRemote"
+	// RemoteServiceStartRemoteSignInProcedure is the fully-qualified name of the RemoteService's
+	// StartRemoteSignIn RPC.
+	RemoteServiceStartRemoteSignInProcedure = "/syncr.v1.RemoteService/StartRemoteSignIn"
+	// RemoteServiceCompleteRemoteSignInProcedure is the fully-qualified name of the RemoteService's
+	// CompleteRemoteSignIn RPC.
+	RemoteServiceCompleteRemoteSignInProcedure = "/syncr.v1.RemoteService/CompleteRemoteSignIn"
 )
 
 // BackendServiceClient is a client for the syncr.v1.BackendService service.
@@ -149,6 +155,21 @@ type RemoteServiceClient interface {
 	// holds a restic repository. Queued jobs that use it fail with
 	// REMOTE_UNAVAILABLE.
 	DeleteRemote(context.Context, *connect.Request[v1.DeleteRemoteRequest]) (*connect.Response[v1.DeleteRemoteResponse], error)
+	// StartRemoteSignIn begins signing in to an account for a remote of a type
+	// with Backend.sign_in: it returns the provider's address to open (in a
+	// new window). The provider then sends the browser to the controller's
+	// sign-in page (GET /oauth/callback), which hands the grant to the page
+	// that started it, or, when the controller's redirect URL is elsewhere,
+	// to an address the user pastes into CompleteRemoteSignIn.
+	// FAILED_PRECONDITION when the controller has no OAuth client for the
+	// provider; RESOURCE_EXHAUSTED with too many sign-ins under way.
+	StartRemoteSignIn(context.Context, *connect.Request[v1.StartRemoteSignInRequest]) (*connect.Response[v1.StartRemoteSignInResponse], error)
+	// CompleteRemoteSignIn finishes a sign-in of the caller from the address
+	// the provider sent the browser to, pasted by the user. It returns the
+	// grant for RemoteInput.oauth_grant. FAILED_PRECONDITION when the sign-in
+	// is unknown, expired, used or was not allowed; UNAVAILABLE when the
+	// provider could not be reached or refused the code.
+	CompleteRemoteSignIn(context.Context, *connect.Request[v1.CompleteRemoteSignInRequest]) (*connect.Response[v1.CompleteRemoteSignInResponse], error)
 }
 
 // NewRemoteServiceClient constructs a client for the syncr.v1.RemoteService service. By default, it
@@ -195,16 +216,30 @@ func NewRemoteServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyIdempotent),
 			connect.WithClientOptions(opts...),
 		),
+		startRemoteSignIn: connect.NewClient[v1.StartRemoteSignInRequest, v1.StartRemoteSignInResponse](
+			httpClient,
+			baseURL+RemoteServiceStartRemoteSignInProcedure,
+			connect.WithSchema(remoteServiceMethods.ByName("StartRemoteSignIn")),
+			connect.WithClientOptions(opts...),
+		),
+		completeRemoteSignIn: connect.NewClient[v1.CompleteRemoteSignInRequest, v1.CompleteRemoteSignInResponse](
+			httpClient,
+			baseURL+RemoteServiceCompleteRemoteSignInProcedure,
+			connect.WithSchema(remoteServiceMethods.ByName("CompleteRemoteSignIn")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // remoteServiceClient implements RemoteServiceClient.
 type remoteServiceClient struct {
-	listRemotes  *connect.Client[v1.ListRemotesRequest, v1.ListRemotesResponse]
-	getRemote    *connect.Client[v1.GetRemoteRequest, v1.GetRemoteResponse]
-	createRemote *connect.Client[v1.CreateRemoteRequest, v1.CreateRemoteResponse]
-	updateRemote *connect.Client[v1.UpdateRemoteRequest, v1.UpdateRemoteResponse]
-	deleteRemote *connect.Client[v1.DeleteRemoteRequest, v1.DeleteRemoteResponse]
+	listRemotes          *connect.Client[v1.ListRemotesRequest, v1.ListRemotesResponse]
+	getRemote            *connect.Client[v1.GetRemoteRequest, v1.GetRemoteResponse]
+	createRemote         *connect.Client[v1.CreateRemoteRequest, v1.CreateRemoteResponse]
+	updateRemote         *connect.Client[v1.UpdateRemoteRequest, v1.UpdateRemoteResponse]
+	deleteRemote         *connect.Client[v1.DeleteRemoteRequest, v1.DeleteRemoteResponse]
+	startRemoteSignIn    *connect.Client[v1.StartRemoteSignInRequest, v1.StartRemoteSignInResponse]
+	completeRemoteSignIn *connect.Client[v1.CompleteRemoteSignInRequest, v1.CompleteRemoteSignInResponse]
 }
 
 // ListRemotes calls syncr.v1.RemoteService.ListRemotes.
@@ -232,6 +267,16 @@ func (c *remoteServiceClient) DeleteRemote(ctx context.Context, req *connect.Req
 	return c.deleteRemote.CallUnary(ctx, req)
 }
 
+// StartRemoteSignIn calls syncr.v1.RemoteService.StartRemoteSignIn.
+func (c *remoteServiceClient) StartRemoteSignIn(ctx context.Context, req *connect.Request[v1.StartRemoteSignInRequest]) (*connect.Response[v1.StartRemoteSignInResponse], error) {
+	return c.startRemoteSignIn.CallUnary(ctx, req)
+}
+
+// CompleteRemoteSignIn calls syncr.v1.RemoteService.CompleteRemoteSignIn.
+func (c *remoteServiceClient) CompleteRemoteSignIn(ctx context.Context, req *connect.Request[v1.CompleteRemoteSignInRequest]) (*connect.Response[v1.CompleteRemoteSignInResponse], error) {
+	return c.completeRemoteSignIn.CallUnary(ctx, req)
+}
+
 // RemoteServiceHandler is an implementation of the syncr.v1.RemoteService service.
 type RemoteServiceHandler interface {
 	// ListRemotes lists the caller's remotes, by name.
@@ -253,6 +298,21 @@ type RemoteServiceHandler interface {
 	// holds a restic repository. Queued jobs that use it fail with
 	// REMOTE_UNAVAILABLE.
 	DeleteRemote(context.Context, *connect.Request[v1.DeleteRemoteRequest]) (*connect.Response[v1.DeleteRemoteResponse], error)
+	// StartRemoteSignIn begins signing in to an account for a remote of a type
+	// with Backend.sign_in: it returns the provider's address to open (in a
+	// new window). The provider then sends the browser to the controller's
+	// sign-in page (GET /oauth/callback), which hands the grant to the page
+	// that started it, or, when the controller's redirect URL is elsewhere,
+	// to an address the user pastes into CompleteRemoteSignIn.
+	// FAILED_PRECONDITION when the controller has no OAuth client for the
+	// provider; RESOURCE_EXHAUSTED with too many sign-ins under way.
+	StartRemoteSignIn(context.Context, *connect.Request[v1.StartRemoteSignInRequest]) (*connect.Response[v1.StartRemoteSignInResponse], error)
+	// CompleteRemoteSignIn finishes a sign-in of the caller from the address
+	// the provider sent the browser to, pasted by the user. It returns the
+	// grant for RemoteInput.oauth_grant. FAILED_PRECONDITION when the sign-in
+	// is unknown, expired, used or was not allowed; UNAVAILABLE when the
+	// provider could not be reached or refused the code.
+	CompleteRemoteSignIn(context.Context, *connect.Request[v1.CompleteRemoteSignInRequest]) (*connect.Response[v1.CompleteRemoteSignInResponse], error)
 }
 
 // NewRemoteServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -295,6 +355,18 @@ func NewRemoteServiceHandler(svc RemoteServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyIdempotent),
 		connect.WithHandlerOptions(opts...),
 	)
+	remoteServiceStartRemoteSignInHandler := connect.NewUnaryHandler(
+		RemoteServiceStartRemoteSignInProcedure,
+		svc.StartRemoteSignIn,
+		connect.WithSchema(remoteServiceMethods.ByName("StartRemoteSignIn")),
+		connect.WithHandlerOptions(opts...),
+	)
+	remoteServiceCompleteRemoteSignInHandler := connect.NewUnaryHandler(
+		RemoteServiceCompleteRemoteSignInProcedure,
+		svc.CompleteRemoteSignIn,
+		connect.WithSchema(remoteServiceMethods.ByName("CompleteRemoteSignIn")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/syncr.v1.RemoteService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case RemoteServiceListRemotesProcedure:
@@ -307,6 +379,10 @@ func NewRemoteServiceHandler(svc RemoteServiceHandler, opts ...connect.HandlerOp
 			remoteServiceUpdateRemoteHandler.ServeHTTP(w, r)
 		case RemoteServiceDeleteRemoteProcedure:
 			remoteServiceDeleteRemoteHandler.ServeHTTP(w, r)
+		case RemoteServiceStartRemoteSignInProcedure:
+			remoteServiceStartRemoteSignInHandler.ServeHTTP(w, r)
+		case RemoteServiceCompleteRemoteSignInProcedure:
+			remoteServiceCompleteRemoteSignInHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -334,4 +410,12 @@ func (UnimplementedRemoteServiceHandler) UpdateRemote(context.Context, *connect.
 
 func (UnimplementedRemoteServiceHandler) DeleteRemote(context.Context, *connect.Request[v1.DeleteRemoteRequest]) (*connect.Response[v1.DeleteRemoteResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("syncr.v1.RemoteService.DeleteRemote is not implemented"))
+}
+
+func (UnimplementedRemoteServiceHandler) StartRemoteSignIn(context.Context, *connect.Request[v1.StartRemoteSignInRequest]) (*connect.Response[v1.StartRemoteSignInResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("syncr.v1.RemoteService.StartRemoteSignIn is not implemented"))
+}
+
+func (UnimplementedRemoteServiceHandler) CompleteRemoteSignIn(context.Context, *connect.Request[v1.CompleteRemoteSignInRequest]) (*connect.Response[v1.CompleteRemoteSignInResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("syncr.v1.RemoteService.CompleteRemoteSignIn is not implemented"))
 }

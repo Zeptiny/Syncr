@@ -3,6 +3,7 @@ package jobkind
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -96,8 +97,9 @@ func (s *specRemotes) bisyncStateKey(sides [2]bisyncSide) (string, error) {
 //
 // It never contains a secret or an obscured value: only the remotes'
 // options, which hold no secret, enter it, and even an option named like a
-// secret or an obscured key is left out. So a rotated credential keeps the
-// key, and any other change of a side (its remote, the remote's type or
+// secret or an obscured key is left out; a remote that signs in to an
+// account adds only a one-way digest of its account (accountDigest). So a
+// rotated credential keeps the key (except a new sign-in), and any other change of a side (its remote, the remote's type or
 // settings, its root, the path, a union member) or swapping the sides
 // gives a new key, which the worker treats as a new pair (its first run
 // is a resync).
@@ -130,7 +132,10 @@ func (s *specRemotes) bisyncStateInput(sides [2]bisyncSide) ([]byte, error) {
 // encoding of every other remote is what it was before wrappers existed),
 // "wrapped", the wrapped remote the same way and the joined path on it.
 // Moving a wrapper to another folder therefore gives its pairs and
-// mirrors new keys.
+// mirrors new keys. A remote of a type that signs in to an account
+// (accountSecrets) adds "account" and its account digest after its
+// options: the account it reaches is known only from secrets, so signing
+// in to another account, or with another OAuth client, gives new keys.
 func (s *specRemotes) stateRemote(e *keyEncoder, r Remote) error {
 	e.field(r.ID.String())
 	e.field(r.Rclone.Backend)
@@ -139,6 +144,10 @@ func (s *specRemotes) stateRemote(e *keyEncoder, r Remote) error {
 	for _, k := range slices.Sorted(maps.Keys(opts)) {
 		e.field(k)
 		e.field(opts[k])
+	}
+	if d, ok := accountDigest(r); ok {
+		e.field("account")
+		e.field(d)
 	}
 	e.count(len(r.Members))
 	for i, m := range r.Members {
@@ -177,6 +186,42 @@ func (s *specRemotes) stateRemote(e *keyEncoder, r Remote) error {
 		e.field(loc.GetPath())
 	}
 	return nil
+}
+
+// accountSecrets lists, for an rclone backend type that signs in to an
+// account (backend.OAuther), the secrets that tell which account and OAuth
+// client a remote of it uses: the account is not among its options. A
+// "token" is reduced to its refresh_token, which stays the same while
+// rclone refreshes the access token.
+func accountSecrets() map[string][]string {
+	return map[string][]string{"drive": {"client_id", "token"}}
+}
+
+// accountDigest returns the account digest of r when its type is in
+// accountSecrets: the hex SHA-256 of the length-prefixed encoding
+// (keyEncoder) of those secrets in order. The digest is one-way and the
+// secrets are long random values, so it reveals none of them.
+func accountDigest(r Remote) (string, bool) {
+	names, ok := accountSecrets()[r.Rclone.Backend]
+	if !ok {
+		return "", false
+	}
+	e := keyEncoder{}
+	e.field("syncr-account-v1")
+	for _, name := range names {
+		v := r.Rclone.Secrets[name]
+		if name == "token" {
+			var tok struct {
+				RefreshToken string `json:"refresh_token"`
+			}
+			if json.Unmarshal([]byte(v), &tok) == nil && tok.RefreshToken != "" {
+				v = tok.RefreshToken
+			}
+		}
+		e.field(v)
+	}
+	sum := sha256.Sum256(e.b)
+	return hex.EncodeToString(sum[:]), true
 }
 
 // nonSecretOptions are r's options without any that shares its name with

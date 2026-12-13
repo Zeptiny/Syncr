@@ -15,6 +15,10 @@
 // http.CrossOriginProtection, so browsers cannot send cross-origin
 // state-changing requests.
 //
+// GET /oauth/callback (signin.go) is not a Connect procedure either: the
+// account provider redirects the browser there after a remote sign-in. It
+// needs no session; the sign-in's state names the user who started it.
+//
 // GET /metrics is not a Connect procedure: it authenticates through the
 // same Authenticator but accepts only personal API tokens (metrics.go).
 //
@@ -105,6 +109,11 @@ type Deps struct {
 	Remotes RemoteService
 	// Backends serves BackendService: the backend type descriptors.
 	Backends *backend.Registry
+	// SignIn signs in to the accounts of backend types that declare it
+	// (*oauth.Service): RemoteService's StartRemoteSignIn and
+	// CompleteRemoteSignIn, Backend.sign_in and GET SignInCallbackPath. Nil
+	// leaves signing in unavailable.
+	SignIn SignInService
 
 	// Schedules serves ScheduleService (*schedules.Service), with Kinds
 	// checking the definitions, Remotes naming their remotes and Contacts
@@ -251,12 +260,15 @@ func mountProtected(mux *http.ServeMux, deps Deps, logger *slog.Logger, opts []c
 		disabled(syncrv1connect.JobServiceName)
 	}
 	if deps.Backends != nil {
-		mux.Handle(syncrv1connect.NewBackendServiceHandler(&backendHandler{backends: deps.Backends}, opts...))
+		mux.Handle(syncrv1connect.NewBackendServiceHandler(&backendHandler{backends: deps.Backends, signIn: deps.SignIn}, opts...))
 	} else {
 		disabled(syncrv1connect.BackendServiceName)
 	}
 	if deps.Remotes != nil {
-		mux.Handle(syncrv1connect.NewRemoteServiceHandler(&remoteHandler{remotes: deps.Remotes, backends: deps.Backends, errs: errs}, opts...))
+		mux.Handle(syncrv1connect.NewRemoteServiceHandler(&remoteHandler{remotes: deps.Remotes, backends: deps.Backends, signIn: deps.SignIn, errs: errs}, opts...))
+		if deps.SignIn != nil {
+			mux.Handle("GET "+SignInCallbackPath, signInCallback(deps.SignIn, errs))
+		}
 	} else {
 		disabled(syncrv1connect.RemoteServiceName)
 	}

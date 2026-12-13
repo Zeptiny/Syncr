@@ -22,12 +22,14 @@ import (
 	"github.com/Zeptiny/Syncr/internal/adapters/idgen"
 	"github.com/Zeptiny/Syncr/internal/adapters/memstore"
 	notifybuiltin "github.com/Zeptiny/Syncr/internal/adapters/notify/builtin"
+	"github.com/Zeptiny/Syncr/internal/adapters/oauthclient"
 	"github.com/Zeptiny/Syncr/internal/adapters/password"
 	"github.com/Zeptiny/Syncr/internal/adapters/postgres"
 	"github.com/Zeptiny/Syncr/internal/adapters/secrets"
 	"github.com/Zeptiny/Syncr/internal/app/contacts"
 	"github.com/Zeptiny/Syncr/internal/app/jobs"
 	"github.com/Zeptiny/Syncr/internal/app/notifications"
+	"github.com/Zeptiny/Syncr/internal/app/oauth"
 	"github.com/Zeptiny/Syncr/internal/app/remotes"
 	"github.com/Zeptiny/Syncr/internal/app/restic"
 	"github.com/Zeptiny/Syncr/internal/app/schedules"
@@ -160,10 +162,13 @@ type services struct {
 	users    *users.Service
 	remotes  *remotes.Service
 	backends *backend.Registry
-	kinds    *jobkind.Registry
-	jobs     *jobs.Service
-	workers  *workers.Service
-	disp     *dispatch.Service
+	// signIn signs users in to the accounts of remotes such as Google
+	// Drive; its grants are redeemed by the remotes service.
+	signIn  *oauth.Service
+	kinds   *jobkind.Registry
+	jobs    *jobs.Service
+	workers *workers.Service
+	disp    *dispatch.Service
 	// specs builds the workers' job specs; the API shows the time limit
 	// they send (Job.time_limit) through it.
 	specs *dispatch.Specs
@@ -255,8 +260,15 @@ func newServices(cfg controllerconfig.Config, st store, cipher *secrets.Keyring,
 	if err != nil {
 		return nil, fmt.Errorf("backend registry: %w", err)
 	}
+	signIn, err := oauth.New(oauth.Deps{
+		Backends: backends, Providers: oauthProviders(cfg), Exchanger: oauthclient.New(nil, clk.Now), Clock: clk,
+		Logger: log.With("component", "oauth"),
+	}, oauth.Config{})
+	if err != nil {
+		return nil, fmt.Errorf("oauth service: %w", err)
+	}
 	rs, err := remotes.New(remotes.Deps{
-		Remotes: st, Cipher: cipher, Clock: clk, IDs: ids, Backends: backends,
+		Remotes: st, Cipher: cipher, Clock: clk, IDs: ids, Backends: backends, OAuth: oauthGrants{signIn},
 		Logger: log.With("component", "remotes"),
 	}, remotes.Config{})
 	if err != nil {
@@ -385,13 +397,53 @@ func newServices(cfg controllerconfig.Config, st store, cipher *secrets.Keyring,
 	}
 	wake := make(chan struct{}, 1)
 	return &services{
-		users: us, remotes: rs, backends: backends, kinds: kinds, describer: describer,
+		users: us, remotes: rs, backends: backends, signIn: signIn, kinds: kinds, describer: describer,
 		jobs: js, workers: ws, disp: disp, specs: specs, wake: wake,
 		adminWorkers: &wakingWorkers{Service: ws, wake: wake},
 		channels:     channels, contacts: cs, notifications: ns, schedules: ss, scheduler: sched,
 		restic: resticSvc, probes: probe.NewService(runner), seedProbes: seedProbes,
 	}, nil
 }
+
+// oauthProviders returns the configured OAuth clients (oauth.google).
+func oauthProviders(cfg controllerconfig.Config) []oauth.Provider {
+	g := cfg.OAuth.Google
+	if !g.Configured() {
+		return nil
+	}
+	return []oauth.Provider{{
+		ID:           backend.ProviderGoogle,
+		AuthURL:      oauth.GoogleAuthURL,
+		TokenURL:     oauth.GoogleTokenURL,
+		ClientID:     g.ClientID,
+		ClientSecret: g.ClientSecret.Reveal(),
+		RedirectURL:  g.EffectiveRedirectURL(cfg.HTTP.PublicURL),
+	}}
+}
+
+// oauthGrants lets the remotes service redeem the sign-in service's grants
+// (remotes.OAuthGrants).
+type oauthGrants struct{ svc *oauth.Service }
+
+func (g oauthGrants) OAuthGrant(owner domain.UserID, id, typ string) (remotes.OAuthGrant, error) {
+	gr, err := g.svc.Grant(owner, id, typ)
+	if err != nil {
+		return remotes.OAuthGrant{}, err
+	}
+	return remotes.OAuthGrant{Scope: gr.Scope, Secrets: gr.Secrets}, nil
+}
+
+func (g oauthGrants) TakeOAuthGrant(owner domain.UserID, id, typ string) (remotes.OAuthGrant, error) {
+	gr, err := g.svc.Take(owner, id, typ)
+	if err != nil {
+		return remotes.OAuthGrant{}, err
+	}
+	return remotes.OAuthGrant{Scope: gr.Scope, Secrets: gr.Secrets}, nil
+}
+
+func (g oauthGrants) ReleaseOAuthGrant(id string) { g.svc.Release(id) }
+
+func (g oauthGrants) ForgetOAuthGrant(id string) { g.svc.Forget(id) }
 
 // newChannels returns the built-in notification channels. Their HTTP
 // client and SMTP dialer check every connected address against
@@ -690,6 +742,7 @@ func newHandler(lifetime context.Context, cfg controllerconfig.Config, ac apiCon
 		Kinds:            svc.kinds,
 		Remotes:          svc.remotes,
 		Backends:         svc.backends,
+		SignIn:           svc.signIn,
 		Schedules:        svc.schedules,
 		Contacts:         svc.contacts,
 		Deliveries:       svc.notifications,

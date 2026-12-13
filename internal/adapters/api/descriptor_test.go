@@ -76,7 +76,7 @@ func TestBackendToProto(t *testing.T) {
 		{backend.Capabilities{ObjectStore: true, UnionMember: true}, &syncrv1.BackendCapabilities{UnionMember: true}},
 	} {
 		typ := capsBackend{caps: tt.caps}
-		got := backendToProto(typ)
+		got := backendToProto(typ, nil)
 		if !proto.Equal(got.GetCapabilities(), tt.want) {
 			t.Errorf("capabilities %+v = %v, want %v", tt.caps, got.GetCapabilities(), tt.want)
 		}

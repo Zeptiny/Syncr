@@ -119,6 +119,15 @@ const (
 	// WORKER_OUTDATED, and such an init is probed only on a worker with
 	// this feature.
 	FeatureResticCopy = "restic.copy"
+	// FeatureRcloneDrive: the worker accepts Google Drive remotes, remote
+	// definitions with backend_type "drive", and refuses one without its
+	// own client_id, client_secret and a token with a refresh token, or
+	// with another sign-in endpoint or a service account. An older worker
+	// refuses the backend, so the controller sends a job whose spec
+	// defines a Drive remote only to a worker with this feature
+	// (WORKER_OUTDATED otherwise), and picks only such workers for a probe
+	// on one.
+	FeatureRcloneDrive = "rclone.backend.drive"
 )
 
 // Features returns every link feature this build defines, in a fixed order.
@@ -128,7 +137,7 @@ func Features() []string {
 		FeatureProbe, FeatureResticV2, FeatureResticDelete, FeatureJobTimeLimit, FeatureJobHooks,
 		FeatureRcloneBisync, FeatureResticRestoreSubfolderPaths, FeatureResticRemoteSource, FeatureRcloneCrypt,
 		FeatureRcloneSMB, FeatureRcloneFTP, FeatureRcloneAzureBlob, FeatureRcloneGCS,
-		FeatureResticDay2, FeatureResticCopy,
+		FeatureResticDay2, FeatureResticCopy, FeatureRcloneDrive,
 	}
 }
 

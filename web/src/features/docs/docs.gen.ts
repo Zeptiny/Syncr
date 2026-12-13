@@ -30,7 +30,8 @@ export interface DocAnchors {
     | "starting-a-job-from-a-selection"
     | "folder-sizes"
     | "limits-and-known-gaps";
-  "configuration": never;
+  "configuration":
+    | "signing-in-to-remotes";
   "deployment":
     | "first-start"
     | "versions-and-the-compose-file"
@@ -155,6 +156,10 @@ export interface DocAnchors {
     | "ftp--ftps"
     | "azure-blob-storage"
     | "google-cloud-storage"
+    | "google-drive"
+    | "setting-up-google-sign-in"
+    | "without-a-public-address"
+    | "your-own-oauth-client"
     | "checksums"
     | "older-workers"
     | "what-a-remote-can-reach";

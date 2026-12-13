@@ -16,6 +16,7 @@ import { Route as SetupRouteImport } from "./routes/setup";
 import { Route as AppIndexRouteImport } from "./routes/_app/index";
 import { Route as DocsIndexRouteImport } from "./routes/docs/index";
 import { Route as DocsSplatRouteImport } from "./routes/docs/$";
+import { Route as OauthDoneRouteImport } from "./routes/oauth/done";
 import { Route as AppJobsIndexRouteImport } from "./routes/_app/jobs/index";
 import { Route as AppJobsJobIdRouteImport } from "./routes/_app/jobs/$jobId";
 import { Route as AppJobsNewRouteImport } from "./routes/_app/jobs/new";
@@ -76,6 +77,11 @@ const DocsSplatRoute = DocsSplatRouteImport.update({
   id: "/$",
   path: "/$",
   getParentRoute: () => DocsRoute,
+} as any);
+const OauthDoneRoute = OauthDoneRouteImport.update({
+  id: "/oauth/done",
+  path: "/oauth/done",
+  getParentRoute: () => rootRouteImport,
 } as any);
 const AppJobsIndexRoute = AppJobsIndexRouteImport.update({
   id: "/jobs/",
@@ -220,6 +226,7 @@ export interface FileRoutesByFullPath {
   "/login": typeof LoginRoute;
   "/setup": typeof SetupRoute;
   "/docs/$": typeof DocsSplatRoute;
+  "/oauth/done": typeof OauthDoneRoute;
   "/docs/": typeof DocsIndexRoute;
   "/jobs/$jobId": typeof AppJobsJobIdRoute;
   "/jobs/new": typeof AppJobsNewRoute;
@@ -252,6 +259,7 @@ export interface FileRoutesByTo {
   "/login": typeof LoginRoute;
   "/setup": typeof SetupRoute;
   "/docs/$": typeof DocsSplatRoute;
+  "/oauth/done": typeof OauthDoneRoute;
   "/": typeof AppIndexRoute;
   "/docs": typeof DocsIndexRoute;
   "/jobs/$jobId": typeof AppJobsJobIdRoute;
@@ -288,6 +296,7 @@ export interface FileRoutesById {
   "/login": typeof LoginRoute;
   "/setup": typeof SetupRoute;
   "/docs/$": typeof DocsSplatRoute;
+  "/oauth/done": typeof OauthDoneRoute;
   "/_app/": typeof AppIndexRoute;
   "/docs/": typeof DocsIndexRoute;
   "/_app/jobs/$jobId": typeof AppJobsJobIdRoute;
@@ -325,6 +334,7 @@ export interface FileRouteTypes {
     | "/login"
     | "/setup"
     | "/docs/$"
+    | "/oauth/done"
     | "/docs/"
     | "/jobs/$jobId"
     | "/jobs/new"
@@ -357,6 +367,7 @@ export interface FileRouteTypes {
     | "/login"
     | "/setup"
     | "/docs/$"
+    | "/oauth/done"
     | "/"
     | "/docs"
     | "/jobs/$jobId"
@@ -392,6 +403,7 @@ export interface FileRouteTypes {
     | "/login"
     | "/setup"
     | "/docs/$"
+    | "/oauth/done"
     | "/_app/"
     | "/docs/"
     | "/_app/jobs/$jobId"
@@ -427,6 +439,7 @@ export interface RootRouteChildren {
   DocsRoute: typeof DocsRouteWithChildren;
   LoginRoute: typeof LoginRoute;
   SetupRoute: typeof SetupRoute;
+  OauthDoneRoute: typeof OauthDoneRoute;
 }
 
 declare module "@tanstack/react-router" {
@@ -479,6 +492,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/docs/$";
       preLoaderRoute: typeof DocsSplatRouteImport;
       parentRoute: typeof DocsRoute;
+    };
+    "/oauth/done": {
+      id: "/oauth/done";
+      path: "/oauth/done";
+      fullPath: "/oauth/done";
+      preLoaderRoute: typeof OauthDoneRouteImport;
+      parentRoute: typeof rootRouteImport;
     };
     "/_app/jobs/": {
       id: "/_app/jobs/";
@@ -747,6 +767,7 @@ const rootRouteChildren: RootRouteChildren = {
   DocsRoute: DocsRouteWithChildren,
   LoginRoute: LoginRoute,
   SetupRoute: SetupRoute,
+  OauthDoneRoute: OauthDoneRoute,
 };
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

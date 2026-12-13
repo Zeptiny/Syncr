@@ -19,6 +19,7 @@ func backendFeatures() map[string]string {
 		"ftp":       link.FeatureRcloneFTP,
 		"azureblob": link.FeatureRcloneAzureBlob,
 		"gcs":       link.FeatureRcloneGCS,
+		"drive":     link.FeatureRcloneDrive,
 	}
 }
 

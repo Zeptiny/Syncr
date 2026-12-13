@@ -358,6 +358,42 @@ export const backends: Backend[] = [
     ],
   }),
   create(BackendSchema, {
+    id: "drive",
+    label: "Google Drive",
+    description: "A Google Drive, signed in with a Google account.",
+    capabilities: { unionMember: true, resticRepository: true },
+    signIn: {
+      provider: "google",
+      secretFields: ["client_id", "client_secret", "token"],
+      scopeField: "scope",
+      available: true,
+    },
+    fields: [
+      f("client_id", "OAuth client ID", FieldKind.STRING, { required: true, secret: true }),
+      f("client_secret", "OAuth client secret", FieldKind.STRING, { required: true, secret: true }),
+      f("token", "Google account", FieldKind.STRING, { required: true, secret: true }),
+      f("scope", "Access", FieldKind.ENUM, {
+        defaultValue: "drive.file",
+        help: "What Syncr may see in the Drive. Changing it needs signing in again.",
+        choices: [
+          { value: "drive.file", label: "Only the files and folders Syncr creates (recommended)" },
+          { value: "drive", label: "Every file in the Drive" },
+        ],
+      }),
+      f("path", "Folder", FieldKind.STRING, { placeholder: "Backups/syncr" }),
+      f("root_folder_id", "Root folder ID", FieldKind.STRING, { advanced: true }),
+      f("team_drive", "Shared drive ID", FieldKind.STRING, { advanced: true }),
+      f("use_trash", "Move deleted files to the trash", FieldKind.BOOL, {
+        advanced: true,
+        defaultValue: "true",
+      }),
+      f("skip_gdocs", "Skip Google Docs", FieldKind.BOOL, {
+        advanced: true,
+        defaultValue: "false",
+      }),
+    ],
+  }),
+  create(BackendSchema, {
     id: "local",
     label: "Local folder",
     description: "A folder on the worker's own disks, inside its allowed folders.",
