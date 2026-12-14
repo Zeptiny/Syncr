@@ -221,6 +221,7 @@ export function RemoteForm({
             descriptor={backend}
             secretsSet={remote?.secretsSet}
             storedOptions={remote?.options}
+            keptSecrets={signIn?.secretFields}
             idPrefix={idPrefix}
             openAdvanced={advancedOpen}
             onOpenAdvancedChange={setAdvancedOpen}

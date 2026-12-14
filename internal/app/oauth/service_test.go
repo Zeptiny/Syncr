@@ -33,9 +33,17 @@ type fakeExchanger struct {
 	code     string
 	verifier string
 	calls    int
+	// started and release, when set, hold each exchange until release is
+	// closed, after telling started.
+	started chan struct{}
+	release chan struct{}
 }
 
 func (f *fakeExchanger) Exchange(_ context.Context, p oauth.Provider, code, verifier string) (oauth.Token, error) {
+	if f.release != nil {
+		f.started <- struct{}{}
+		<-f.release
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -420,5 +428,35 @@ func TestGrantsPerUserAreCapped(t *testing.T) {
 	}
 	if _, err := e.svc.Grant(e.bob.UserID, bobs, "drive"); err != nil {
 		t.Errorf("another user's grant was dropped: %v", err)
+	}
+}
+
+func TestExchangesCountAsSignInsUnderWay(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	e.ex.started = make(chan struct{})
+	e.ex.release = make(chan struct{})
+	var wg sync.WaitGroup
+	for range oauth.DefaultMaxPendingPerUser {
+		st, err := e.svc.Start(ctx, e.bob, "drive", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Go(func() { _, _ = e.svc.Complete(ctx, st.State, "any-code", "") })
+		<-e.ex.started
+	}
+	// Every pending sign-in is used up, but its code is still being
+	// exchanged: Bob cannot start more until the provider answers.
+	if _, err := e.svc.Start(ctx, e.bob, "drive", ""); !errors.Is(err, domain.ErrRateLimited) {
+		t.Errorf("start during exchanges: %v", err)
+	}
+	if _, err := e.svc.Start(ctx, e.alice, "drive", ""); err != nil {
+		t.Errorf("another user is limited too: %v", err)
+	}
+	close(e.ex.release)
+	wg.Wait()
+	if _, err := e.svc.Start(ctx, e.bob, "drive", ""); err != nil {
+		t.Errorf("start after exchanges: %v", err)
 	}
 }

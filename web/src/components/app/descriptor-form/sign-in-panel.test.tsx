@@ -306,6 +306,21 @@ describe("RemoteForm sign-in", () => {
     expect(screen.getByRole("button", { name: "Sign in again" })).toBeEnabled();
   });
 
+  it("keeps a connected remote's sign-in secrets without offering to clear them", async () => {
+    const user = userEvent.setup();
+    const remote = create(RemoteSchema, {
+      id: "r-1",
+      name: "Photos",
+      backendType: "drive",
+      options: { scope: "drive.file" },
+      secretsSet: ["client_id", "client_secret", "token"],
+    });
+    renderWithProviders(<RemoteForm backend={drive()} remote={remote} onSubmit={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /Advanced/ }));
+    expect(screen.getAllByText("Saved")).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /^Clear / })).not.toBeInTheDocument();
+  });
+
   it("warns when a connected remote's access changes", async () => {
     const user = userEvent.setup();
     const remote = create(RemoteSchema, {

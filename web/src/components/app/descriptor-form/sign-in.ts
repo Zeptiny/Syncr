@@ -43,7 +43,9 @@ export function providerLabel(signIn: BackendSignIn): string {
 }
 
 /** signInFormBackend returns backend as its form shows it: the secrets a
- * sign-in fills are optional and under Advanced options. */
+ * sign-in fills are optional and under Advanced options. A stored remote
+ * keeps or replaces them but cannot clear them (DescriptorFields'
+ * keptSecrets). */
 export function signInFormBackend(backend: Backend): Backend {
   const signIn = backend.signIn;
   if (!signIn) return backend;

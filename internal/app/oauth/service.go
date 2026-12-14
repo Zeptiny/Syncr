@@ -188,6 +188,11 @@ type Service struct {
 	mu      sync.Mutex
 	pending map[string]pending // by state
 	grants  map[string]Grant   // by grant ID
+	// exchanging counts the sign-ins whose code is being exchanged, by
+	// user and in all: they still count against the pending limits, so
+	// finishing a sign-in does not free a slot before the provider answers.
+	exchanging    map[domain.UserID]int
+	exchangingAll int
 }
 
 // New returns a Service.
@@ -225,7 +230,7 @@ func New(d Deps, cfg Config) (*Service, error) {
 	}
 	return &Service{
 		backends: d.Backends, providers: providers, exchanger: d.Exchanger, clock: d.Clock, random: random, log: log, cfg: cfg,
-		pending: map[string]pending{}, grants: map[string]Grant{},
+		pending: map[string]pending{}, grants: map[string]Grant{}, exchanging: map[domain.UserID]int{},
 	}, nil
 }
 
@@ -298,13 +303,13 @@ func (s *Service) Start(_ context.Context, actor domain.Actor, typ, scope string
 	defer s.mu.Unlock()
 	now := s.clock.Now()
 	s.sweep(now)
-	mine := 0
+	mine := s.exchanging[actor.UserID]
 	for _, pd := range s.pending {
 		if pd.owner == actor.UserID {
 			mine++
 		}
 	}
-	if mine >= s.cfg.MaxPendingPerUser {
+	if mine >= s.cfg.MaxPendingPerUser || s.exchangingAll >= s.cfg.MaxPending {
 		return Started{}, fmt.Errorf("start sign-in: %w: too many sign-ins under way; finish one or wait a few minutes", domain.ErrRateLimited)
 	}
 	if len(s.pending) >= s.cfg.MaxPending {
@@ -396,7 +401,17 @@ func (s *Service) complete(ctx context.Context, owner domain.UserID, state, code
 	if err != nil {
 		return done, fmt.Errorf("complete sign-in: %w", err)
 	}
+	s.mu.Lock()
+	s.exchanging[pd.owner]++
+	s.exchangingAll++
+	s.mu.Unlock()
 	tok, err := s.exchanger.Exchange(ctx, p, code, pd.verifier)
+	s.mu.Lock()
+	if s.exchanging[pd.owner]--; s.exchanging[pd.owner] == 0 {
+		delete(s.exchanging, pd.owner)
+	}
+	s.exchangingAll--
+	s.mu.Unlock()
 	if err != nil {
 		return done, fmt.Errorf("complete sign-in: %w: %w", domain.ErrUnavailable, err)
 	}
