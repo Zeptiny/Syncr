@@ -88,6 +88,23 @@ describe("SignInDonePage", () => {
     expect(close).not.toHaveBeenCalled();
   });
 
+  it("still takes a form's late answer after showing the paste instructions", async () => {
+    window.history.replaceState(null, "", "/oauth/done#state=s1&grant=g1");
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    const f = form(false);
+    render(<SignInDonePage />);
+    await tick(3200);
+    expect(screen.getByRole("heading", { name: "No Syncr page answered" })).toBeInTheDocument();
+    const late = new BroadcastChannel(SIGN_IN_CHANNEL);
+    late.postMessage({ state: "s1", ack: true } satisfies SignInMessage);
+    await tick();
+    late.close();
+    f.close();
+    expect(screen.getByRole("heading", { name: "Signed in" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("");
+    expect(close).toHaveBeenCalled();
+  });
+
   it("explains itself when opened without an outcome", () => {
     window.history.replaceState(null, "", "/oauth/done");
     render(<SignInDonePage />);

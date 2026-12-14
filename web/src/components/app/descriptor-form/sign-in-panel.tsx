@@ -32,6 +32,8 @@ export interface SignInPanelProps {
   storedScope?: string;
   grant?: SignInGrant;
   onGrant: (grant: SignInGrant | undefined) => void;
+  /** onStart is called when a new sign-in starts (a retry clears old errors). */
+  onStart?: () => void;
   /** serverError is what the controller said about the sign-in on save. */
   serverError?: string;
 }
@@ -51,6 +53,7 @@ export function SignInPanel({
   storedScope,
   grant,
   onGrant,
+  onStart,
   serverError,
 }: SignInPanelProps) {
   const start = useMutation(RemoteService.method.startRemoteSignIn);
@@ -92,6 +95,7 @@ export function SignInPanel({
 
   const begin = async () => {
     setError(undefined);
+    onStart?.();
     // Open the window now, in the click, so that popup blockers allow it;
     // it goes to the provider once the controller answers.
     const win = window.open("", "syncr-sign-in", popupFeatures);
@@ -137,6 +141,13 @@ export function SignInPanel({
       if (outcome.state !== state) setError(otherSignIn);
       else if (outcome.grant) done(outcome.grant);
       else setError(outcome.error || "The sign-in failed.");
+      return;
+    }
+    // Another sign-in's callback is refused before it reaches the server,
+    // which would use it up.
+    const pastedState = stateOf(address);
+    if (pastedState && pastedState !== state) {
+      setError(otherSignIn);
       return;
     }
     try {
@@ -189,7 +200,8 @@ export function SignInPanel({
         <Button
           type="button"
           variant={grant || connected ? "outline" : "default"}
-          disabled={!signIn.available || start.isPending}
+          // A new sign-in waits for a pasted address being finished.
+          disabled={!signIn.available || start.isPending || complete.isPending}
           onClick={() => void begin()}
         >
           <LogIn aria-hidden />
@@ -294,6 +306,15 @@ export function SignInPanel({
 function originOf(address: string): string {
   try {
     return new URL(address).origin;
+  } catch {
+    return "";
+  }
+}
+
+/** stateOf returns the state query parameter of address, or "". */
+function stateOf(address: string): string {
+  try {
+    return new URL(address).searchParams.get("state") ?? "";
   } catch {
     return "";
   }

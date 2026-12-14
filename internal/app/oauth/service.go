@@ -320,7 +320,7 @@ func (s *Service) Start(_ context.Context, actor domain.Actor, typ, scope string
 	for ; mine >= s.cfg.MaxPendingPerUser; mine-- {
 		s.dropOldestPending(actor.UserID)
 	}
-	if len(s.pending) >= s.cfg.MaxPending {
+	for len(s.pending) > 0 && len(s.pending)+s.exchangingAll >= s.cfg.MaxPending {
 		s.dropOldestPending(domain.UserID{})
 	}
 	s.pending[state] = pending{owner: actor.UserID, typ: typ, scope: scope, verifier: verifier, created: now}
@@ -391,12 +391,23 @@ func (s *Service) complete(ctx context.Context, owner domain.UserID, state, code
 	now := s.clock.Now()
 	s.sweep(now)
 	pd, ok := s.pending[state]
+	exchange := false
 	if ok && (owner.IsZero() || pd.owner == owner) {
 		delete(s.pending, state)
+		// The pending slot passes to the exchange in the same critical
+		// section, so that Start cannot reuse it before the provider
+		// answers.
+		if exchange = providerError == "" && code != ""; exchange {
+			s.exchanging[pd.owner]++
+			s.exchangingAll++
+		}
 	} else {
 		ok = false
 	}
 	s.mu.Unlock()
+	if exchange {
+		defer s.endExchange(pd.owner)
+	}
 	if !ok || state == "" {
 		return Completed{}, fmt.Errorf("complete sign-in: %w", ErrUnknownState)
 	}
@@ -409,17 +420,7 @@ func (s *Service) complete(ctx context.Context, owner domain.UserID, state, code
 	if err != nil {
 		return done, fmt.Errorf("complete sign-in: %w", err)
 	}
-	s.mu.Lock()
-	s.exchanging[pd.owner]++
-	s.exchangingAll++
-	s.mu.Unlock()
 	tok, err := s.exchanger.Exchange(ctx, p, code, pd.verifier)
-	s.mu.Lock()
-	if s.exchanging[pd.owner]--; s.exchanging[pd.owner] == 0 {
-		delete(s.exchanging, pd.owner)
-	}
-	s.exchangingAll--
-	s.mu.Unlock()
 	if err != nil {
 		return done, fmt.Errorf("complete sign-in: %w: %w", domain.ErrUnavailable, err)
 	}
@@ -545,6 +546,16 @@ func (s *Service) dropGrantsOver(owner domain.UserID, keep int) {
 		}
 		delete(s.grants, oldest)
 	}
+}
+
+// endExchange gives back an exchange slot of owner that complete took.
+func (s *Service) endExchange(owner domain.UserID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.exchanging[owner]--; s.exchanging[owner] == 0 {
+		delete(s.exchanging, owner)
+	}
+	s.exchangingAll--
 }
 
 // dropOldestPending drops the oldest pending sign-in of owner, or of

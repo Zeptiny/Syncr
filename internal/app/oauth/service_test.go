@@ -472,3 +472,47 @@ func TestExchangesCountAsSignInsUnderWay(t *testing.T) {
 		t.Errorf("start after exchanges: %v", err)
 	}
 }
+
+// TestGlobalLimitCountsExchanges: a sign-in whose code is being exchanged
+// counts against MaxPending, so a new sign-in makes room by dropping the
+// oldest pending one, never the exchange.
+func TestGlobalLimitCountsExchanges(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	reg, err := backend.NewRegistry(builtin.Types()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := oauth.New(oauth.Deps{
+		Backends: reg, Exchanger: e.ex, Clock: e.clock,
+		Providers: []oauth.Provider{{ID: backend.ProviderGoogle, ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirect}},
+	}, oauth.Config{MaxPending: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	e.ex.started = make(chan struct{})
+	e.ex.release = make(chan struct{})
+	exchanging, err := svc.Start(ctx, e.alice, "drive", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _ = svc.Complete(ctx, exchanging.State, "any-code", "") })
+	<-e.ex.started
+	older, err := svc.Start(ctx, e.bob, "drive", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(time.Second)
+	if _, err := svc.Start(ctx, e.bob, "drive", ""); err != nil {
+		t.Fatal(err)
+	}
+	// One exchange and one pending sign-in fill MaxPending: the older
+	// pending one made room.
+	if _, err := svc.Complete(ctx, older.State, "", "access_denied"); !errors.Is(err, oauth.ErrUnknownState) {
+		t.Errorf("the older pending sign-in is still there: %v", err)
+	}
+	close(e.ex.release)
+	wg.Wait()
+}

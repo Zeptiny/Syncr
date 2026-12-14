@@ -215,6 +215,10 @@ describe("RemoteForm sign-in", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Sign in again");
     // The refused grant is dropped: saving again does not send it.
     expect(screen.getByTestId("sign-in-status")).toHaveTextContent("Not signed in yet.");
+    // Signing in again clears the old message.
+    await user.click(screen.getByRole("button", { name: "Sign in with Google" }));
+    await screen.findByText(/Waiting for the Google window/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("takes the address of a sign-in page that could not report", async () => {
@@ -261,10 +265,11 @@ describe("RemoteForm sign-in", () => {
   it("refuses a pasted callback of another sign-in", async () => {
     const user = userEvent.setup();
     fakeWindow();
+    const complete = vi.fn().mockReturnValue({ oauthGrant: "g-9", state: "st-other" });
     const transport = mockTransport((r) =>
       r.service(RemoteService, {
         startRemoteSignIn: () => ({ state: "st-1", authorizationUrl: authURL }),
-        completeRemoteSignIn: () => ({ oauthGrant: "g-9", state: "st-other" }),
+        completeRemoteSignIn: complete,
       }),
     );
     renderWithProviders(<RemoteForm backend={drive()} onSubmit={vi.fn()} />, { transport });
@@ -277,6 +282,8 @@ describe("RemoteForm sign-in", () => {
     await user.click(screen.getByRole("button", { name: "Finish sign-in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/from another sign-in/);
     expect(screen.getByTestId("sign-in-status")).not.toHaveTextContent("Signed in.");
+    // Refused before the server would use up the other sign-in.
+    expect(complete).not.toHaveBeenCalled();
   });
 
   it("asks to sign in before saving a new remote", async () => {

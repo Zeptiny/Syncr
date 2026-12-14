@@ -363,8 +363,10 @@ Good to know:
   OAuth client from another project does not see the files the old one
   created: keep the client, or sign in with **Every file in the Drive**.
 - Google keeps at most 100 sign-ins (refresh tokens) per account and
-  client; the 101st silently ends the oldest. Signing in for more than
-  100 remotes with one account is not possible.
+  client; the 101st silently ends the oldest. Every **Sign in with
+  Google** is one, also **Sign in again**, so signing in more than 100
+  times with one account stops the remotes signed in first until they
+  sign in again.
 - Drive allows about 750 GB of uploads per account and day; past it,
   uploads fail until the next day.
 - Drive keeps MD5 checksums for ordinary files (not for Google Docs).

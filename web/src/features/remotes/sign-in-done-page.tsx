@@ -35,10 +35,9 @@ export function SignInDonePage() {
     }
     if (!canPost) return;
     const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
-    const timer = window.setTimeout(() => {
-      setDelivery("unanswered");
-      channel.close();
-    }, ACK_TIMEOUT_MS);
+    // The channel stays open after the timeout: a form that answers later
+    // (it got the outcome) still clears the paste instructions.
+    const timer = window.setTimeout(() => setDelivery("unanswered"), ACK_TIMEOUT_MS);
     channel.onmessage = (e: MessageEvent<SignInMessage>) => {
       if (!e.data?.ack || e.data.state !== outcome.state) return;
       window.clearTimeout(timer);

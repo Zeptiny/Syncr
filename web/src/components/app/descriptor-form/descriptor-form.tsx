@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { FormProvider, useForm, type FieldPath, type Resolver } from "react-hook-form";
 
 import { Button } from "@/components/ui/button";
@@ -89,6 +89,11 @@ export function RemoteForm({
   const backend = useMemo(() => signInFormBackend(descriptor), [descriptor]);
   const signIn = descriptor.signIn;
   const [grant, setGrant] = useState<SignInGrant | undefined>();
+  // The current grant, for a save that ends after another sign-in.
+  const grantRef = useRef(grant);
+  useEffect(() => {
+    grantRef.current = grant;
+  });
   const [signInError, setSignInError] = useState<string | undefined>();
   const schema = useMemo(
     () => buildSchema(backend, { secretsSet: remote?.secretsSet, editing: !!remote }),
@@ -149,17 +154,23 @@ export function RemoteForm({
       setSignInError(`Sign in with ${providerLabel(signIn)} first.`);
       return;
     }
+    // A sign-in finished while the save runs replaces the grant: only the
+    // grant this save sent is used up or refused.
+    const sent = grant?.id;
+    const dropSent = () => setGrant((g) => (g?.id === sent ? undefined : g));
     try {
       await onSubmit(input(values));
       // The grant is used up once saved.
-      setGrant(undefined);
+      dropSent();
     } catch (err) {
       const violations = fieldViolations(err);
       const signInViolations = violations.filter((v) => v.field === "oauth_grant");
       if (signInViolations.length) {
         // The controller refused the grant (expired, used): it is no use.
-        setGrant(undefined);
-        setSignInError(signInViolations.map((v) => capitalize(v.message)).join(" "));
+        if (grantRef.current?.id === sent) {
+          setSignInError(signInViolations.map((v) => capitalize(v.message)).join(" "));
+        }
+        dropSent();
       }
       const { fields, other } = mapViolations(
         backend,
@@ -220,6 +231,7 @@ export function RemoteForm({
                 setGrant(g);
                 setSignInError(undefined);
               }}
+              onStart={() => setSignInError(undefined)}
               serverError={signInError}
             />
           )}

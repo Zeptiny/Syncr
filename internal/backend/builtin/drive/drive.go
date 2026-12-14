@@ -24,6 +24,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Zeptiny/Syncr/internal/backend"
@@ -138,6 +139,11 @@ func (t Type) Validate(cfg backend.Config) error {
 type token struct {
 	AccessToken  *string `json:"access_token"`
 	RefreshToken *string `json:"refresh_token"`
+	// The other members of golang.org/x/oauth2's Token, which rclone
+	// decodes whole: one of another type would fail there.
+	TokenType string    `json:"token_type"`
+	Expiry    time.Time `json:"expiry"`
+	ExpiresIn int64     `json:"expires_in"`
 }
 
 // checkToken returns why tok is not a token rclone can use without asking
@@ -302,6 +308,7 @@ func (Type) InvalidExamples() []backend.InvalidExample {
 		{Name: "no refresh token", Config: cfg(`{"access_token":"ya29.only-an-access-token","token_type":"Bearer"}`), Field: field},
 		{Name: "an empty refresh token", Config: cfg(exampleToken("")), Field: field},
 		{Name: "a refresh token that is no string", Config: cfg(`{"refresh_token":42}`), Field: field},
+		{Name: "an expiry that is no time", Config: cfg(`{"refresh_token":"1//r","expiry":42}`), Field: field},
 		{Name: "a second refresh token", Config: cfg(strings.TrimSuffix(good, "}") + `,"Refresh_Token":"other-refresh-token"}`), Field: field},
 		{Name: "a path that leaves the Drive", Config: backend.Config{
 			Options: map[string]string{"path": "../elsewhere"}, Secrets: exampleSecrets(),
