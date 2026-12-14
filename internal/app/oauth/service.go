@@ -68,7 +68,8 @@ const (
 	// DefaultMaxPending caps the pending sign-ins of all users; the
 	// oldest is dropped beyond it.
 	DefaultMaxPending = 1000
-	// DefaultMaxPendingPerUser caps one user's pending sign-ins.
+	// DefaultMaxPendingPerUser caps one user's pending sign-ins; the
+	// user's oldest is dropped beyond it.
 	DefaultMaxPendingPerUser = 10
 	// DefaultMaxGrantsPerUser caps one user's grants waiting to be stored;
 	// a further sign-in drops the user's oldest.
@@ -267,8 +268,8 @@ type Started struct {
 // scope choice scope (empty for the type's default). Errors:
 // domain.ErrPermissionDenied for an actor without a user account,
 // ErrInvalidArgument for a type that does not sign in or an unknown
-// scope, ErrNotConfigured, and domain.ErrRateLimited when actor has
-// too many sign-ins under way.
+// scope, and ErrNotConfigured. Beyond MaxPendingPerUser, actor's oldest
+// pending sign-in is dropped (an abandoned window, a blocked popup).
 func (s *Service) Start(_ context.Context, actor domain.Actor, typ, scope string) (Started, error) {
 	if actor.UserID.IsZero() {
 		return Started{}, fmt.Errorf("start sign-in: %w: remotes belong to a user account", domain.ErrPermissionDenied)
@@ -304,11 +305,11 @@ func (s *Service) Start(_ context.Context, actor domain.Actor, typ, scope string
 			mine++
 		}
 	}
-	if mine >= s.cfg.MaxPendingPerUser {
-		return Started{}, fmt.Errorf("start sign-in: %w: too many sign-ins under way; finish one or wait a few minutes", domain.ErrRateLimited)
+	for ; mine >= s.cfg.MaxPendingPerUser; mine-- {
+		s.dropOldestPending(actor.UserID)
 	}
 	if len(s.pending) >= s.cfg.MaxPending {
-		s.dropOldestPending()
+		s.dropOldestPending(domain.UserID{})
 	}
 	s.pending[state] = pending{owner: actor.UserID, typ: typ, scope: scope, verifier: verifier, created: now}
 
@@ -524,12 +525,15 @@ func (s *Service) dropGrantsOver(owner domain.UserID, keep int) {
 	}
 }
 
-// dropOldestPending drops the oldest pending sign-in. The caller holds
-// s.mu.
-func (s *Service) dropOldestPending() {
+// dropOldestPending drops the oldest pending sign-in of owner, or of
+// anyone when owner is zero. The caller holds s.mu.
+func (s *Service) dropOldestPending(owner domain.UserID) {
 	var oldest string
 	var at time.Time
 	for k, pd := range s.pending {
+		if !owner.IsZero() && pd.owner != owner {
+			continue
+		}
 		if oldest == "" || pd.created.Before(at) {
 			oldest, at = k, pd.created
 		}

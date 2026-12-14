@@ -125,6 +125,10 @@ func (c *Client) Exchange(ctx context.Context, p oauth.Provider, code, verifier 
 	if tr.Scope != "" {
 		tok.Scopes = strings.Fields(tr.Scope)
 	}
+	// Without a usable expires_in the access token counts as expired at
+	// once: a token without an expiry is never refreshed (rclone, like
+	// golang.org/x/oauth2, takes it as valid forever).
+	tok.Expiry = start.UTC()
 	if secs, ok := expiresIn(tr.ExpiresIn); ok && secs > 0 {
 		tok.Expiry = start.Add(time.Duration(secs) * time.Second).UTC()
 	}

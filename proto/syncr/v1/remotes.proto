@@ -59,7 +59,8 @@ message BackendSignIn {
   string provider = 1;
 
   // The secret fields the sign-in sets (the client ID, the client secret
-  // and the token): the form never shows them.
+  // and the token): the form shows them only under Advanced options,
+  // optional.
   repeated string secret_fields = 2;
 
   // The enum option field that picks the access the sign-in asks for;
@@ -229,7 +230,8 @@ service RemoteService {
   // that started it, or, when the controller's redirect URL is elsewhere,
   // to an address the user pastes into CompleteRemoteSignIn.
   // FAILED_PRECONDITION when the controller has no OAuth client for the
-  // provider; RESOURCE_EXHAUSTED with too many sign-ins under way.
+  // provider. Beyond a few sign-ins under way, the caller's oldest is
+  // dropped.
   rpc StartRemoteSignIn(StartRemoteSignInRequest) returns (StartRemoteSignInResponse) {}
 
   // CompleteRemoteSignIn finishes a sign-in of the caller from the address

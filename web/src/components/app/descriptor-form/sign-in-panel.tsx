@@ -95,6 +95,9 @@ export function SignInPanel({
     // Open the window now, in the click, so that popup blockers allow it;
     // it goes to the provider once the controller answers.
     const win = window.open("", "syncr-sign-in", popupFeatures);
+    // A sign-in window still open from before is reused by its name, and
+    // stays behind this one unless brought forward.
+    win?.focus();
     try {
       const res = await start.mutateAsync({ backendType: backend.id, scope });
       setState(res.state);
@@ -103,7 +106,10 @@ export function SignInPanel({
       const back = originOf(res.redirectUrl);
       setElsewhere(back && back !== window.location.origin ? back : undefined);
       setPasteOpen(!!back && back !== window.location.origin);
-      if (win) win.location.href = res.authorizationUrl;
+      if (win) {
+        win.location.href = res.authorizationUrl;
+        win.focus();
+      }
     } catch (err) {
       win?.close();
       setError(errorMessage(err));

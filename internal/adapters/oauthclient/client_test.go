@@ -86,7 +86,8 @@ func TestExchangeWithoutExpiry(t *testing.T) {
 	t.Parallel()
 	srv := server(t, http.StatusOK, "application/json", `{"access_token":"ya29.a","token_type":"Bearer"}`)
 	tok, err := exchange(t, srv)
-	if err != nil || !tok.Expiry.IsZero() || tok.RefreshToken != "" || tok.Scopes != nil {
+	// Expired at once, so that rclone refreshes it before using it.
+	if err != nil || !tok.Expiry.Equal(now) || tok.RefreshToken != "" || tok.Scopes != nil {
 		t.Fatalf("token = %+v, %v (no scope member: Scopes stays nil)", tok, err)
 	}
 }

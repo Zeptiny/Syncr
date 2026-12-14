@@ -71,9 +71,9 @@ func (Type) Fields() []backend.Field {
 			Help: "Set when you sign in (the controller's OAuth client). To use your own client instead, enter its ID here."},
 		{Name: clientSecretField, Label: "OAuth client secret", Kind: backend.KindString, Secret: true, Required: true,
 			Help: "Set when you sign in. With your own client, enter its secret here."},
-		{Name: tokenField, Label: "Google account", Kind: backend.KindString, Secret: true, Required: true,
+		{Name: tokenField, Label: "OAuth token (JSON)", Kind: backend.KindString, Secret: true, Required: true,
 			Help: "Set when you sign in with the Google account whose Drive this remote uses. With your own client, " +
-				"paste the token that `rclone authorize drive <client ID> <client secret>` prints (the JSON object)."},
+				`paste the token that "rclone authorize drive <client ID> <client secret>" prints (the JSON object).`},
 		{Name: scopeField, Label: "Access", Kind: backend.KindEnum, Default: ScopeFile,
 			Help: "What Syncr may see in the Drive. Changing it needs signing in again.",
 			Choices: []backend.Choice{

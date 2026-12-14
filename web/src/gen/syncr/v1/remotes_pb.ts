@@ -123,7 +123,8 @@ export type BackendSignIn = Message<"syncr.v1.BackendSignIn"> & {
 
   /**
    * The secret fields the sign-in sets (the client ID, the client secret
-   * and the token): the form never shows them.
+   * and the token): the form shows them only under Advanced options,
+   * optional.
    *
    * @generated from field: repeated string secret_fields = 2;
    */
@@ -1072,7 +1073,8 @@ export const RemoteService: GenService<{
    * that started it, or, when the controller's redirect URL is elsewhere,
    * to an address the user pastes into CompleteRemoteSignIn.
    * FAILED_PRECONDITION when the controller has no OAuth client for the
-   * provider; RESOURCE_EXHAUSTED with too many sign-ins under way.
+   * provider. Beyond a few sign-ins under way, the caller's oldest is
+   * dropped.
    *
    * @generated from rpc syncr.v1.RemoteService.StartRemoteSignIn
    */

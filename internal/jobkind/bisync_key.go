@@ -192,7 +192,10 @@ func (s *specRemotes) stateRemote(e *keyEncoder, r Remote) error {
 // account (backend.OAuther), the secrets that tell which account and OAuth
 // client a remote of it uses: the account is not among its options. A
 // "token" is reduced to its refresh_token, which stays the same while
-// rclone refreshes the access token.
+// rclone refreshes the access token. Every sign-in gets a new refresh
+// token (Google issues one per consent), so any new sign-in, also to the
+// same account (another scope, a reconnect), gives new keys: the pair's
+// next run resyncs and a backup's mirror is downloaded again.
 func accountSecrets() map[string][]string {
 	return map[string][]string{"drive": {"client_id", "token"}}
 }

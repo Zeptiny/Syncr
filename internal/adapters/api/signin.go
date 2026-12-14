@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"connectrpc.com/connect"
 
@@ -77,7 +78,7 @@ func (h *remoteHandler) CompleteRemoteSignIn(ctx context.Context, req *connect.R
 	actor, _ := ActorFrom(ctx)
 	done, err := h.signIn.CompleteURL(ctx, actor, req.Msg.GetCallbackUrl())
 	if err != nil {
-		return nil, h.errs.toConnect(ctx, procedure, "sign-in", err)
+		return nil, signInError(ctx, h.errs, procedure, err)
 	}
 	return connect.NewResponse(&syncrv1.CompleteRemoteSignInResponse{OauthGrant: done.GrantID, State: done.State}), nil
 }
@@ -99,12 +100,7 @@ func signInCallback(signIn SignInService, errs errorMapper) http.HandlerFunc {
 		frag.Set("state", state)
 		done, err := signIn.Complete(r.Context(), state, q.Get("code"), q.Get("error"))
 		if err != nil {
-			msg := "the sign-in failed"
-			var cerr *connect.Error
-			if errors.As(errs.toConnect(r.Context(), "GET "+SignInCallbackPath, "sign-in", err), &cerr) {
-				msg = cerr.Message()
-			}
-			frag.Set("error", msg)
+			frag.Set("error", signInError(r.Context(), errs, "GET "+SignInCallbackPath, err).Message())
 		} else {
 			frag.Set("grant", done.GrantID)
 			frag.Set("type", done.Type)
@@ -113,4 +109,57 @@ func signInCallback(signIn SignInService, errs errorMapper) http.HandlerFunc {
 		w.Header().Set("Location", signInDone+"#"+frag.Encode())
 		w.WriteHeader(http.StatusSeeOther)
 	}
+}
+
+// signInError is toConnect for a failed sign-in, whose message the user
+// reads on its own (the sign-in window, the form): for the codes whose
+// message is the error's, it keeps only signInMessage, without the
+// operation and the error category before it.
+func signInError(ctx context.Context, errs errorMapper, procedure string, err error) *connect.Error {
+	var cerr *connect.Error
+	if !errors.As(errs.toConnect(ctx, procedure, "sign-in", err), &cerr) {
+		return connect.NewError(connect.CodeInternal, errors.New("the sign-in failed"))
+	}
+	switch cerr.Code() {
+	case connect.CodeInvalidArgument, connect.CodeFailedPrecondition, connect.CodeUnavailable:
+		clean := connect.NewError(cerr.Code(), errors.New(signInMessage(err)))
+		for _, d := range cerr.Details() {
+			clean.AddDetail(d)
+		}
+		return clean
+	}
+	return cerr
+}
+
+// signInMessage is err's message for the user, as a sentence: a
+// validation error's field messages, or the text after the domain error
+// it wraps ("complete sign-in: failed precondition: the account did not
+// grant access…" becomes "The account did not grant access…").
+func signInMessage(err error) string {
+	msg := err.Error()
+	var verr *domain.ValidationError
+	if errors.As(err, &verr) {
+		parts := make([]string, 0, len(verr.Fields))
+		for _, f := range verr.Fields {
+			m := f.Message
+			if f.Field == "callback_url" {
+				m = "this " + m
+			}
+			parts = append(parts, m)
+		}
+		msg = strings.Join(parts, "; ")
+	} else {
+		for _, sentinel := range []error{domain.ErrFailedPrecondition, domain.ErrUnavailable, domain.ErrInvalidArgument} {
+			if prefix := sentinel.Error() + ": "; errors.Is(err, sentinel) {
+				if i := strings.Index(msg, prefix); i >= 0 {
+					msg = msg[i+len(prefix):]
+					break
+				}
+			}
+		}
+	}
+	if msg == "" {
+		return "The sign-in failed."
+	}
+	return strings.ToUpper(msg[:1]) + msg[1:]
 }

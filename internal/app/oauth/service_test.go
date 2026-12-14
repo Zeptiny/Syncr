@@ -186,13 +186,25 @@ func TestStartErrors(t *testing.T) {
 		t.Error("Available is wrong")
 	}
 
+	// Beyond the cap, the user's oldest sign-in makes room (an abandoned
+	// window), and the others stay.
+	var states []string
 	for range oauth.DefaultMaxPendingPerUser {
-		if _, err := e.svc.Start(ctx, e.bob, "drive", ""); err != nil {
+		st, err := e.svc.Start(ctx, e.bob, "drive", "")
+		if err != nil {
 			t.Fatal(err)
 		}
+		states = append(states, st.State)
+		e.clock.Advance(time.Second)
 	}
-	if _, err := e.svc.Start(ctx, e.bob, "drive", ""); !errors.Is(err, domain.ErrRateLimited) {
-		t.Errorf("too many: %v", err)
+	if _, err := e.svc.Start(ctx, e.bob, "drive", ""); err != nil {
+		t.Errorf("one more sign-in: %v", err)
+	}
+	if _, err := e.svc.Complete(ctx, states[0], "", "access_denied"); !errors.Is(err, oauth.ErrUnknownState) {
+		t.Errorf("the oldest sign-in is still pending: %v", err)
+	}
+	if _, err := e.svc.Complete(ctx, states[1], "", "access_denied"); !errors.Is(err, oauth.ErrDenied) {
+		t.Errorf("the second oldest sign-in was dropped too: %v", err)
 	}
 	if _, err := e.svc.Start(ctx, e.alice, "drive", ""); err != nil {
 		t.Errorf("another user is limited too: %v", err)

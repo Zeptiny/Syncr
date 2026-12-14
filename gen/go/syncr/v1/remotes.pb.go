@@ -277,7 +277,8 @@ type BackendSignIn struct {
 	// The account provider, e.g. "google".
 	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	// The secret fields the sign-in sets (the client ID, the client secret
-	// and the token): the form never shows them.
+	// and the token): the form shows them only under Advanced options,
+	// optional.
 	SecretFields []string `protobuf:"bytes,2,rep,name=secret_fields,json=secretFields,proto3" json:"secret_fields,omitempty"`
 	// The enum option field that picks the access the sign-in asks for;
 	// changing it needs a new sign-in.

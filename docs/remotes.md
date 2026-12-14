@@ -332,7 +332,7 @@ button says that signing in is not set up and you can still
 | **Shared drive ID** (Advanced) | A shared drive to use instead of My Drive. |
 | **Move deleted files to the trash** (Advanced) | **On by default:** files a sync or a prune deletes go to the Drive's trash (where they still count against the storage quota until it is emptied). Off: deleted for good. |
 | **Skip Google Docs** (Advanced) | Leave Docs, Sheets and Slides out. Otherwise they are copied as Office files (they have no size or checksum in Drive, so every sync copies them again). |
-| **OAuth client ID**, **OAuth client secret**, **Google account** (Advanced) | Filled in by signing in, and never shown. Only for [your own OAuth client](#your-own-oauth-client). |
+| **OAuth client ID**, **OAuth client secret**, **OAuth token (JSON)** (Advanced) | Filled in by signing in, and never shown. Only for [your own OAuth client](#your-own-oauth-client). |
 
 If the sign-in window ends on an error page instead of closing (the
 browser could not reach the controller at the redirect URL, for example
@@ -346,7 +346,11 @@ remote within 30.
 controller's client ID and secret and the account's token (with its
 refresh token) in the remote; the worker hands them to rclone, which
 renews the short-lived access token itself on each run. Signing in again
-replaces the token. To take Syncr's access away, remove it in the Google
+replaces the token, also for the same account (and changing **Access**
+needs signing in again). Two-way syncs on the remote then start over: their
+next run is a resync, which copies back files deleted on one side since
+the last run. Backups of a folder of the remote that mirror it download
+the folder again. To take Syncr's access away, remove it in the Google
 account (**Security, Your connections to third-party apps & services**):
 jobs on the remote then fail until someone signs in again.
 
@@ -421,7 +425,7 @@ only works for the sign-in that you started, for 10 minutes.
 
 Without the administrator's client, or to use another one, fill in the
 three Advanced fields yourself: the ID and secret of an OAuth client of
-your own (type **Desktop app** works), and in **Google account** the
+your own (type **Desktop app** works), and in **OAuth token (JSON)** the
 token that `rclone authorize drive "<client ID>" "<client secret>"`
 prints on a computer with a browser (the JSON object between the arrows).
 That token grants **Every file in the Drive**; set **Access** to match.

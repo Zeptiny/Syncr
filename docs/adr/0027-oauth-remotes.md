@@ -76,7 +76,8 @@ token exchange behind a port (`oauth.Exchanger`, implemented by
    a PKCE verifier (S256), the user, the type and the scope, and returns
    Google's authorization URL (`access_type=offline`, `prompt=consent`, so
    Google always returns a refresh token). Pending sign-ins live in memory
-   for 10 minutes, at most 10 per user and 1000 in all.
+   for 10 minutes, at most 10 per user and 1000 in all (beyond either,
+   the oldest is dropped).
 2. Google redirects the browser to `GET /oauth/callback?state&code`. The
    callback needs no session: the state is unguessable, single use and
    names the user who started it. It exchanges the code (with the
@@ -130,7 +131,12 @@ workers that have it.
   client ID and refresh token (`jobkind.accountDigest`): signing in to
   another account, or with another client, makes a new pair whose first
   run is a resync, instead of comparing against another account's
-  baseline.
+  baseline. Google issues a new refresh token on every sign-in, so any
+  new sign-in does the same, also to the same account (changing the
+  access, reconnecting): the next run resyncs (files deleted on one side
+  since the last run come back) and a backup's mirror is downloaded
+  again. Keying on a stable account ID instead would need it from Google
+  at sign-in.
 - The sign-in window's last page (`/oauth/done`) hands the grant to the
   form over a `BroadcastChannel`, which reaches only pages at the same
   origin. The page waits for the form's acknowledgement; without one it

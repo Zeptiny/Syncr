@@ -263,8 +263,9 @@ func TestRemoteSignInCallbackErrors(t *testing.T) {
 	}
 	started := e.start(t, testUser)
 	frag = e.callback(t, url.Values{"state": {started.GetState()}, "error": {"access_denied"}})
-	if !strings.Contains(frag.Get("error"), "did not grant access") {
-		t.Errorf("denied: %v", frag)
+	// The user reads the message alone: no operation or error category.
+	if got := frag.Get("error"); got != "The account did not grant access: sign in again and allow it" {
+		t.Errorf("denied: %q", got)
 	}
 	if e.ex.calls != 0 {
 		t.Errorf("exchanger called %d times, want 0", e.ex.calls)
@@ -278,8 +279,15 @@ func TestCompleteRemoteSignIn(t *testing.T) {
 
 	// Only the user who started it may finish it.
 	_, err := e.remotesFor(testOther).CompleteRemoteSignIn(t.Context(), connect.NewRequest(&syncrv1.CompleteRemoteSignInRequest{CallbackUrl: pasted}))
-	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Fatalf("other user's complete: %v, want FailedPrecondition", err)
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) || cerr.Code() != connect.CodeFailedPrecondition ||
+		cerr.Message() != "This sign-in has expired or was already used: sign in again" {
+		t.Fatalf("other user's complete: %v, want FailedPrecondition with the message alone", err)
+	}
+	_, err = e.remotesFor(testUser).CompleteRemoteSignIn(t.Context(), connect.NewRequest(&syncrv1.CompleteRemoteSignInRequest{CallbackUrl: signInRedirect}))
+	if !errors.As(err, &cerr) || cerr.Code() != connect.CodeInvalidArgument ||
+		!strings.HasPrefix(cerr.Message(), "This is not the address the sign-in ended on") {
+		t.Fatalf("an address without a state: %v", err)
 	}
 	resp, err := e.remotesFor(testUser).CompleteRemoteSignIn(t.Context(), connect.NewRequest(&syncrv1.CompleteRemoteSignInRequest{CallbackUrl: pasted}))
 	if err != nil {

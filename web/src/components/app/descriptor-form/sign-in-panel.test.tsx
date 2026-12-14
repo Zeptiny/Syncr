@@ -37,7 +37,7 @@ function listen() {
 }
 
 function fakeWindow() {
-  const win = { location: { href: "" }, close: vi.fn() };
+  const win = { location: { href: "" }, close: vi.fn(), focus: vi.fn() };
   const open = vi.spyOn(window, "open").mockReturnValue(win as unknown as Window);
   return { win, open };
 }
@@ -76,6 +76,8 @@ describe("RemoteForm sign-in", () => {
     expect(start.mock.calls[0][0]).toMatchObject({ backendType: "drive", scope: "drive.file" });
     expect(open).toHaveBeenCalledWith("", "syncr-sign-in", expect.stringContaining("popup"));
     await waitFor(() => expect(win.location.href).toBe(authURL));
+    // A window reused by its name comes to the front.
+    expect(win.focus).toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Open the Google sign-in" })).toHaveAttribute(
       "href",
       authURL,

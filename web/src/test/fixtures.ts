@@ -371,7 +371,7 @@ export const backends: Backend[] = [
     fields: [
       f("client_id", "OAuth client ID", FieldKind.STRING, { required: true, secret: true }),
       f("client_secret", "OAuth client secret", FieldKind.STRING, { required: true, secret: true }),
-      f("token", "Google account", FieldKind.STRING, { required: true, secret: true }),
+      f("token", "OAuth token (JSON)", FieldKind.STRING, { required: true, secret: true }),
       f("scope", "Access", FieldKind.ENUM, {
         defaultValue: "drive.file",
         help: "What Syncr may see in the Drive. Changing it needs signing in again.",
