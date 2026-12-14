@@ -102,6 +102,7 @@ test-integration: ## Run integration tests against the pinned tools (fetched lik
 		[ -n "$$restic" ] || restic=$$(echo "$$out" | sed -n 's/^restic  *[^ ]*  *[^ ]*  *[^ ]*  *//p'); \
 	fi; \
 	echo "SYNCR_TEST_RCLONE=$$rclone"; echo "SYNCR_TEST_RESTIC=$$restic"; \
+	TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT="$${TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT:-5m}" \
 	SYNCR_TEST_RCLONE="$$rclone" SYNCR_TEST_RESTIC="$$restic" $(GO) test -tags integration -count=1 ./...
 
 .PHONY: build

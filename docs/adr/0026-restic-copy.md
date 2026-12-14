@@ -58,10 +58,16 @@ And what the pinned restic 0.19.1 does:
   source snapshot <source>` and, with `--verbose`, `skipping source
   snapshot <source>, was already copied to snapshot <copy>`, with IDs
   shortened to 8 hex digits, and a "packs copied" progress bar per
-  snapshot, with no total over the snapshots. A named snapshot it does not
+  snapshot, with no total over the snapshots. Before each snapshot it
+  copies it prints the snapshot's description, with its paths, host and
+  user name as they are, at any verbosity. A named snapshot it does not
   find is `Ignoring "<id>"` on standard error. It saves the snapshots of a
-  batch once their data is in the destination, so a snapshot it said it
-  saved is complete even when it fails afterwards.
+  batch once their data is in the destination, so a snapshot it saved is
+  complete even when it fails afterwards.
+- **A copy records the snapshot's persistent ID** as its original: the
+  source snapshot's own original when it is a copy itself, else its ID.
+  A copy of a copy names the first snapshot, not the one it was copied
+  from.
 
 ## Decision
 
@@ -131,24 +137,102 @@ source, and **Copy to…** on chosen snapshots proposes the online worker
 whose host name is theirs (it made them, so it is near the source).
 Schedules may target a label: a copy keeps no state on the worker.
 
-### Output read from text
+### Counts from snapshot listings
 
-The worker runs `restic --verbose copy` and reads two whole lines of its
-standard output, `copySaved` and `copySkipped`, counting each pair of a
-source snapshot and its copy once: an exact repeat counts once, and two
-source snapshots that share a short ID count twice. restic prints paths, hosts and user names only in a
-snapshot's description, another line, but as they are: a line break in
-one (a snapshot made outside Syncr) can start a line that looks like
-those two. Such a line changes only the counts and pairs of that copy,
-from the owner's own source; no line of copy's standard output is read as
-a JSON message, so none can stand for restic's exit error. `ResticCopyOutput` holds the first 1,000 pairs of a source
-snapshot and its copy, by their short IDs (restic prints no others, and
-the snapshot browser accepts them), and both counts. Named snapshots that restic did not find are
-warnings; none found at all is NOT_FOUND. A copy that fails after it saved
-snapshots keeps its output (`runner.Result.Kept`), as a forget does whose
-prune stopped (ADR 0025). The recorded outputs are
-`runner/restic/testdata/copy.out`, `copy_skipped.out` and
-`copy_missing.err`.
+restic's text cannot be trusted for what a copy did: a line break in a
+path, host or user name of a snapshot made outside Syncr prints, in its
+description, a line that looks like any of restic's, such as a saved or
+skipped line. The first version read those two lines, so such a snapshot
+could change the counts and pairs on the job's page and in notifications
+(issue #75; this section amends that design). The worker reads no line
+of copy's standard output, neither as a JSON message nor for counts, and
+does not pass `--verbose`. It counts from `restic --no-lock snapshots
+--json`, whose JSON escapes every value:
+
+- **Before the copy** it lists the source with the copy's own arguments
+  (its filters, or its snapshot IDs: what the copy selects) and the
+  destination with the copy's filters (none with snapshot IDs), as restic
+  copy reads it to find the copies made before.
+- **After the copy** it lists the destination again, also after a copy
+  that failed or was stopped once restic ran (not after exit codes 10, 11
+  and 12, at which restic changed nothing). When the job's context ends
+  (a cancel, the time limit, a shutdown) before or during that listing,
+  it lists once more with a context of its own (below).
+- **restic's rule, applied to the listings** (`copyTally`): a source
+  snapshot is skipped when the destination held a snapshot filed under
+  its persistent ID (its original, unless null, or its ID) that is
+  similar to it (`similarSnapshots`: everything but the parent and the
+  original), and copied when the destination gained a similar one whose
+  original is that ID. The pair is the source snapshot and that one, by
+  their short IDs, so a copy of a copy is paired with the snapshot the
+  job copied from. Each new snapshot pairs with one source snapshot; two
+  source snapshots that cannot be told apart may have their copies
+  paired the other way round. The listings' JSON replaces invalid UTF-8,
+  so two values restic tells apart can look equal: a copy is looked for
+  before a skip, so a snapshot restic copied never counts as skipped.
+
+The listings take no lock, so they never meet one, and a copy that exited
+with 11 changed nothing, so the first listing of the destination holds
+for its run after a stale lock is removed. The destination's listings
+keep only the snapshots that may be copies of the source's selection.
+A listing longer than the worker reads in one line (32 MiB) cannot be
+read.
+
+**A listing must be complete.** `restic snapshots` exits 0 when it leaves
+a snapshot out: one it cannot load is `Ignoring "<id>": <error>` on
+standard error, and `could not load snapshots: ...` ends the listing
+early (`FindFilteredSnapshots`). Any such report fails the listing, with
+one exception: in the source's listing of chosen snapshots, a report of
+a chosen ID. restic says the same of a full ID that does not exist and of
+one it cannot read (`failed to load snapshot <short>: <the backend's
+error>`, recorded in `snapshots_missing.err`; the backend's words differ),
+so the worker accepts it only when restic copy reported that ID too:
+otherwise restic may have copied a snapshot the listing lacks.
+
+**restic copy's own reports of the chosen snapshots it did not find are
+final.** When it found none of them the job is NOT_FOUND, whatever the
+listing of the source saw (restic copied nothing), and a chosen snapshot
+it did not find counts neither as copied nor as skipped. Its standard
+error carries no snapshot's paths or host (descriptions go to standard
+output), so those reports cannot be forged by a snapshot's content.
+
+A listing that fails does not stop the copy, which restic decides on its
+own. A copy that succeeded then reports no counts, with a warning that
+says why: no counts rather than wrong ones (`ResticCopyOutput` cannot say
+that a count is unknown, and a job without output shows no **Copy
+result**). A failed copy then keeps nothing. Counts are right as long as
+nothing outside Syncr changes either repository during the job; Syncr's
+own jobs wait for it.
+
+**After the job was stopped.** A copy that restic completed succeeds,
+with its counts, even when the job's context ends during the last
+listing: what restic copied is in the destination, and the job does not
+end as cancelled or timed out. The listing after a stop must not lose
+the result itself, though: at a shutdown the agent waits for its jobs
+only `agentShutdownTimeout` (the supervisor's grace period and 2 s), and
+a job's result reaches the outbox only once its runner returned. So the
+worker records when the context ended, and runs that listing only until
+`StoppedCopyLimit` (the grace period less a second, its own stop
+included) after that moment, whatever stopped the job; when restic copy
+took that long to stop, it lists nothing and reports no counts (a stopped
+copy then keeps nothing). A test in `cmd/syncr-worker` pins the limit
+below `agentShutdownTimeout`.
+
+`ResticCopyOutput` holds the first 1,000 pairs of a source snapshot and
+its copy, by their short IDs (the snapshot browser accepts them), in the
+order of the source's listing (oldest first), and both counts. Named
+snapshots that restic did not find are warnings. A copy that fails after
+it saved snapshots keeps those the destination gained as its output
+(`runner.Result.Kept`), as a forget does whose prune stopped (ADR 0025),
+with no skipped count: restic decides each skip lazily, as it reaches the
+source snapshot, so the listings cannot tell which skips a failed copy
+got to (the job's page shows no **Skipped** figure for it). The recorded
+outputs are in `runner/restic/testdata`: `copy.out` and the listings
+around it (`copy_src.out`, `copy_dst.out`), a copy of copies
+(`copy_chained*.out`), a snapshot whose host and path print copy's lines
+(`copy_injected*.out`), one snapshot by ID (`copy_*one.out`),
+`copy_missing.err`, and listings that leave a snapshot out
+(`snapshots_missing.err`, `snapshots_unreadable.*`).
 
 Progress is the elapsed time only: a bar per snapshot, without a total,
 would show a copy of 50 snapshots as done 50 times.
@@ -232,10 +316,17 @@ one. The UI reads the prefix and offers **Remove stale locks from
   choice.
 - A destination that keeps less than its source pays for the difference at
   every copy, and nothing in Syncr warns but the editor and the docs.
-- The output depends on two lines of restic's text. A restic upgrade must
-  check `cmd_copy.go`'s messages, its locks and its skip rule
-  (`similarSnapshots`) again and record `copy.out`, `copy_skipped.out`,
-  `copy_missing.err` and `list_locks.out` again.
+- The counts depend on restic's skip rule, which the worker applies to
+  snapshot listings. A restic upgrade must check `cmd_copy.go`'s skip
+  rule (`collectAllSnapshots`, `similarSnapshots`, `copySaveSnapshot`),
+  its locks, the JSON of `restic snapshots` and what it reports when it
+  leaves snapshots out (`FindFilteredSnapshots`) again, and record the
+  `copy*.out`, `copy_missing.err`, `snapshots_missing.err`,
+  `snapshots_unreadable.*` and `list_locks.out` files again.
+- Every copy lists snapshots three times, twice in the destination. With
+  the worker's restic cache, a listing downloads only the snapshot files
+  it has not seen, but a first copy of repositories with many snapshots
+  on a remote takes longer.
 - Workers without `restic.copy` cannot copy or create a repository with
   another's chunker parameters; RunJob and the forms say so.
 - Migration 00016 adds the nullable `source_repository_id` to jobs and

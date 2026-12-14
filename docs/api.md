@@ -216,3 +216,184 @@ An empty `groupId` moves the schedules out of their group.
 so a script written before groups existed, which sends no `groupId`,
 takes the schedule out of its group. Send back the `groupId` that
 `GetSchedule` returns, with the schedule's other settings.
+
+## Restic maintenance and copies
+
+[Repository maintenance](restic.md#repository-maintenance) and
+[copies](restic.md#copy-snapshots-to-a-second-repository) are job kinds
+for `RunJob`, and a repository's size is a call of `ResticService`. They
+need workers of 2.5.0 or later, which report the link features
+`restic.day2` (the maintenance jobs and repository sizes) and
+`restic.copy` (copies and copied chunker parameters) in `ListWorkers`
+under `info.features`.
+
+For every kind, `RunJob` refuses a worker whose latest report lacks a
+feature the kind needs, with a field error on `worker_id`
+(`worker "nas" must be upgraded to run unlock jobs`). A worker that has
+not reported yet passes, and a job that reaches an older worker anyway
+fails with `JOB_ERROR_CODE_WORKER_OUTDATED`.
+
+### Maintenance jobs
+
+| Kind (definition key) | Fields | What it runs |
+|---|---|---|
+| `restic_unlock` (`resticUnlock`) | `repositoryId`, `removeAll` | `restic unlock`, which removes the locks restic calls stale; with `removeAll`, every lock ([locks](restic.md#locks)) |
+| `restic_repair_index` (`resticRepairIndex`) | `repositoryId`, `readAllPacks` | `restic repair index`, from every pack file with `readAllPacks` ([repair the index](restic.md#repair-the-index)) |
+| `restic_forget_snapshots` (`resticForgetSnapshots`) | `repositoryId`, `snapshotIds`, `prune`, `dryRun` | `restic forget` of the snapshots named, whatever the retention policies say ([forget or tag a snapshot](restic.md#forget-or-tag-a-snapshot)) |
+| `restic_tag` (`resticTag`) | `repositoryId`, `snapshotIds`, `addTags`, `removeTags` | `restic tag` with `--add` and `--remove` on the snapshots named ([snapshot tags](restic.md#snapshot-tags)) |
+
+```sh
+curl -sS -H "Authorization: Bearer $SYNCR_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"workerId":"<worker id>","definition":{"resticForgetSnapshots":{"repositoryId":"<repository id>",
+       "snapshotIds":["<full snapshot id>","<full snapshot id>"],"prune":true}}}' \
+  http://127.0.0.1:8080/syncr.v1.JobService/RunJob
+```
+
+- They run by hand only: schedules refuse them, with a field error on the
+  kind (`definition.restic_unlock`, `definition.restic_tag`, …).
+- `snapshotIds` are 1 to 100 full IDs (64 lowercase hex digits, each
+  once), as `ListSnapshots` returns them; short IDs are refused. A
+  snapshot that is gone when the job runs is skipped with a warning
+  (`warnings`); when none is left, the job fails with
+  `JOB_ERROR_CODE_NOT_FOUND`.
+- A tag job names at least one tag to add or remove, at most 32 of each
+  and never the same one in both lists; it cannot replace a snapshot's
+  tags as a whole. Tags that start with `syncr-remote:` are refused, on
+  `definition.restic_tag.add_tags[i]` and `.remove_tags[i]`: Syncr manages
+  them ([snapshots of a remote](restic.md#snapshots-of-a-remote)).
+- restic gives every snapshot that a tag job changes a new ID.
+  `output.resticTag` counts them (`changedSnapshots`) and pairs each
+  `oldSnapshotId` with its `newSnapshotId` in `changes`. Nothing else
+  follows the new IDs: a job queued with an old one does not find its
+  snapshot.
+- The other outputs: `output.resticUnlock` has `removedLocks` and
+  `remainingLocks`, `output.resticRepairIndex` has `readAllPacks`, and
+  `output.resticForgetSnapshots` has `removedSnapshotIds` (with `dryRun`,
+  the snapshots it would remove).
+- A prune (`resticPrune`), or a forget with prune (`resticForget` or
+  `resticForgetSnapshots`), that stops at a pack file whose size differs
+  from the index's fails with `JOB_ERROR_CODE_INDEX_REPAIR_NEEDED` (33),
+  before it deleted anything. Run `resticRepairIndex`, then prune again. A
+  forget's snapshots are gone by then: its `output` lists them although
+  the job failed.
+- A job that finds its repository locked removes stale locks itself and,
+  if it removed one, runs once more with a warning (unlock and data
+  deletion jobs do not); `removeAll` is never automatic. A job that still
+  fails with `JOB_ERROR_CODE_REPOSITORY_LOCKED` names the lock's holder in
+  `error.message` ([locks](restic.md#locks)).
+
+### Copies
+
+A copy is the kind `restic_copy` (`resticCopy`, `ResticCopyDefinition` in
+[`api.proto`](../proto/syncr/v1/api.proto)). It copies snapshots from
+`sourceRepositoryId` into `destinationRepositoryId`, two different
+repositories of yours. Here a new repository gets the source's chunker
+parameters, then the snapshots of one host are copied into it:
+
+```sh
+curl -sS -H "Authorization: Bearer $SYNCR_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"input":{"name":"Offsite B2","remoteId":"<remote id>","path":"restic/documents","password":"<password>",
+       "mode":"REPOSITORY_CREATE_MODE_INIT","copyChunkerParamsFromRepositoryId":"<source repository id>"}}' \
+  http://127.0.0.1:8080/syncr.v1.ResticService/CreateRepository
+# {"repository":{"id":"019b...","name":"Offsite B2",...},"worker":{...}}
+
+curl -sS -H "Authorization: Bearer $SYNCR_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"workerId":"<worker id>","definition":{"resticCopy":{"sourceRepositoryId":"<source repository id>",
+       "destinationRepositoryId":"<destination repository id>","host":"nas-01"}}}' \
+  http://127.0.0.1:8080/syncr.v1.JobService/RunJob
+# {"job":{"id":"019b...","kind":"restic_copy","status":"JOB_STATUS_QUEUED",
+#  "repository":{"id":"019b...","name":"Offsite B2"},"sourceRepository":{"id":"0199...","name":"NAS documents"},...}}
+```
+
+- **Which snapshots:** without filters, every snapshot of the source.
+  `tags` (any of them, at most 32), `host` and `paths` (the snapshots that
+  include every one, at most 100, as the snapshots list them) narrow it.
+  Or `snapshotIds`, up to 100 full IDs, for one run: never with the
+  filters (field errors on `definition.restic_copy.tags`, `.host` and
+  `.paths`), and schedules refuse them
+  (`definition.restic_copy.snapshot_ids`). Otherwise a copy can be
+  scheduled. Each run copies what the destination has no copy of yet
+  ([which snapshots are copied](restic.md#which-snapshots-are-copied)).
+- **Two repositories:** a copy job's or schedule's `repository` is the
+  destination and `sourceRepository` the source (unset for other kinds).
+  The `repositoryId` filter of `ListJobs` and `ListSchedules`, and a
+  repository's `stats.scheduleCount`, match either side. A copy holds
+  both repositories: other jobs on either wait for it
+  ([the first copy](restic.md#the-first-copy)). While either one's data is
+  being deleted, `RunJob` refuses a copy with `failed_precondition`, and
+  its copy schedules are paused.
+- **The result:** `output.resticCopy` has `copiedCount`, `skippedCount`
+  (snapshots the destination held a copy of already) and `copied`, which
+  pairs each copy's `sourceSnapshotId` with its `snapshotId` in the
+  destination (the first 1,000). A copy that fails or is cancelled after
+  it saved snapshots keeps them, and its `output` lists them. Live
+  progress is the elapsed time only. Only the destination's snapshot list
+  and size go out of date (`snapshotsStale`, `statsStale`), and its
+  `stats.lastBackup` is never a copy.
+- **Errors:** with `JOB_ERROR_CODE_REPOSITORY_LOCKED`, the message says
+  which repository holds the lock (`source repository:`,
+  `destination repository:`, or `source or destination repository:` when
+  the worker could not tell;
+  [locks during a copy](restic.md#locks-during-a-copy)).
+  `JOB_ERROR_CODE_WRONG_PASSWORD` can be either repository's: restic does
+  not say which.
+- **Chunker parameters:** `copyChunkerParamsFromRepositoryId` is for
+  `REPOSITORY_CREATE_MODE_INIT` only: another of your repositories, whose
+  data is not being deleted. They cannot be changed later
+  ([set up a copy](restic.md#set-up-a-copy)). It needs a worker with
+  `restic.copy`: the controller picks one, and an older worker you choose
+  fails the call with `failed_precondition`. A field error on
+  `copy_chunker_params_from_repository_id` refuses it with
+  `REPOSITORY_CREATE_MODE_CONNECT`, for a repository that is not yours or
+  whose data is being deleted, and when that repository's stored password
+  does not open it. When that repository is on a worker's disk,
+  `workerId` is required.
+
+### Repository size
+
+`ResticService/RefreshRepositoryStats` (`repositoryId`, optional
+`workerId`) measures a repository through a worker
+(`restic stats --mode=raw-data`) and stores the figures with it. It
+answers with the repository and the worker:
+
+```sh
+curl -sS -H "Authorization: Bearer $SYNCR_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"repositoryId":"<repository id>"}' \
+  http://127.0.0.1:8080/syncr.v1.ResticService/RefreshRepositoryStats
+# {"repository":{"id":"0199...","name":"NAS documents",...,"stats":{...,"rawSizeBytes":"41231686041",
+#  "uncompressedSizeBytes":"58934067200","blobCount":"812734","statsRefreshedAt":"2026-12-13T09:12:44Z"}},
+#  "worker":{...}}
+```
+
+`GetRepository` and `ListRepositories` return the stored figures in each
+repository's `stats`:
+
+| Field | What it is |
+|---|---|
+| `rawSizeBytes` | what the snapshots take in the repository, deduplicated and compressed (**Data in snapshots** in the UI); unset until the first measurement |
+| `uncompressedSizeBytes` | the same data before compression; `0` for a repository of format version 1 (`formatVersion`), which has no compression |
+| `blobCount` | the number of blobs |
+| `statsRefreshedAt` | when the stored measurement was asked for |
+| `statsStale` | it was never measured, or a job that may have changed the repository ended since |
+
+- The three counts are 64-bit numbers, which Connect's JSON writes as
+  strings.
+- It is a heavy scan like the file browser's in the table above: POST
+  only, bounded by `probe.scan_timeout`, and one at a time per worker with
+  them (`unavailable`, "already measuring or searching"). Unlike them it
+  has no partial answer: when restic does not finish in time, it fails
+  with `unavailable` and nothing is stored. The first measurement through
+  a worker that has not used the repository is the slowest: choose the
+  worker that runs its backups.
+- Nothing measures it on its own. `statsStale` turns true when a job that
+  may have changed the repository ends, however it ended: a backup,
+  retention, prune, forget, tag, index repair, data deletion or a copy
+  into it (not an unlock, nor a copy from it).
+- A measurement asked for later wins: an earlier one that ends last is
+  dropped, and its call answers with the stored figures.
+- It is not the space the repository takes on the backend
+  ([repository size](restic.md#repository-size)):
+  `ProbeService/MeasureRemoteFolder` on the repository's `remoteId` and
+  `path` measures that.
+- It needs a worker with `restic.day2`: the controller picks one, and an
+  older worker you choose fails the call with `failed_precondition`.

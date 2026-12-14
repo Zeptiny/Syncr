@@ -219,8 +219,12 @@ WHERE id = sqlc.arg(id)::uuid AND deleting AND deletion_job_id = sqlc.arg(job_id
 
 -- name: LockLiveRepository :one
 -- Locks a live repository for the rest of the transaction
--- (ReplaceSnapshots), so concurrent replaces serialize.
-SELECT id FROM restic_repositories WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL FOR UPDATE;
+-- (ReplaceSnapshots, SetRepoStats), so concurrent replaces serialize and
+-- the time compared with what is stored is read after everything stored
+-- before. Returns when its snapshot cache was asked for (NULL if never
+-- listed), which decides whether an older listing is dropped
+-- (restic.NewerStored). No row: missing or deleted.
+SELECT snapshots_refreshed_at FROM restic_repositories WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL FOR UPDATE;
 
 -- name: DeleteRepositorySnapshots :exec
 DELETE FROM restic_snapshots WHERE repository_id = sqlc.arg(repository_id)::uuid;
@@ -264,8 +268,12 @@ WHERE repository_id = sqlc.arg(repository_id)::uuid AND status IN ('succeeded', 
 -- name: SetRepositoryStats :execrows
 -- Records a repository's cached raw-data stats and the change mark read
 -- before the measurement started, unless the stored stats are from a later
--- measurement (stats_refreshed_at is when it was asked for). 0 rows:
--- GetRepositoryState tells NotFound from an older measurement, dropped.
+-- measurement stored while this one ran (restic.NewerStored:
+-- stats_refreshed_at is when it was asked for, after refreshed_at and not
+-- after answered_at, the time read once LockLiveRepository locked the row;
+-- a stored time after answered_at is from a clock that moved back). 0
+-- rows: GetRepositoryState tells NotFound from an older measurement,
+-- dropped.
 UPDATE restic_repositories SET
     stats_raw_bytes = sqlc.arg(raw_bytes)::bigint,
     stats_uncompressed_bytes = sqlc.arg(uncompressed_bytes)::bigint,
@@ -274,4 +282,5 @@ UPDATE restic_repositories SET
     stats_mark_jobs = sqlc.arg(mark_jobs)::bigint,
     stats_mark_finished_at = sqlc.narg(mark_finished_at)::timestamptz
 WHERE id = sqlc.arg(id)::uuid AND deleted_at IS NULL
-  AND (stats_refreshed_at IS NULL OR stats_refreshed_at <= sqlc.arg(refreshed_at)::timestamptz);
+  AND (stats_refreshed_at IS NULL OR stats_refreshed_at <= sqlc.arg(refreshed_at)::timestamptz
+       OR stats_refreshed_at > sqlc.arg(answered_at)::timestamptz);

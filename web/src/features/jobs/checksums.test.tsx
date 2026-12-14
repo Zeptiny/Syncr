@@ -155,8 +155,23 @@ describe("checksums and remotes that keep none", () => {
     const user = userEvent.setup();
     renderWithProviders(<TransferHarness initial={transfer(fx.ids.minio, fx.ids.b2)} />);
     expect(screen.queryByText(/keeps no checksums/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole("combobox", { name: "Decide what changed by" }));
-    expect(screen.getByRole("option", { name: "Checksum (slower, exact)" })).toBeInTheDocument();
+    expect(screen.queryByText(/Checksums are compared/)).not.toBeInTheDocument();
+    const select = screen.getByRole("combobox", { name: "Decide what changed by" });
+    await user.click(select);
+    await user.click(screen.getByRole("option", { name: "Checksum (slower)" }));
+
+    // Chosen, it says that files without a checksum of the same kind are
+    // compared by size (S3 keeps MD5, B2 SHA-1).
+    const help = screen.getByText(
+      "Checksums are compared where both files have one of the same kind; other files are compared by size only.",
+    );
+    expect(select).toHaveAttribute("aria-describedby", "opt-compare-help");
+    expect(help.closest("#opt-compare-help")).not.toBeNull();
+    expect(screen.getByRole("link", { name: /When files have none/ })).toHaveAttribute(
+      "href",
+      "/docs/remotes#checksums",
+    );
+    expect(screen.queryByText(/exact/)).not.toBeInTheDocument();
   });
 
   it("keys on the capability, not on a type", () => {
@@ -212,7 +227,7 @@ describe("checksums and remotes that keep none", () => {
     renderWithProviders(<TransferHarness initial={transfer(fx.ids.pooled, fx.ids.gcsBackups)} />);
     expect(screen.queryByText(/keeps no checksums/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("combobox", { name: "Decide what changed by" }));
-    expect(screen.getByRole("option", { name: "Checksum (slower, exact)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Checksum (slower)" })).toBeInTheDocument();
   });
 
   it("hides the checksum box of a two-way sync with a union with an SMB member", () => {
@@ -235,7 +250,7 @@ describe("checksums and remotes that keep none", () => {
       <TransferHarness initial={transfer(fx.ids.minio, fx.ids.vault, "checksum")} />,
     );
     const select = screen.getByRole("combobox", { name: "Decide what changed by" });
-    expect(select).toHaveTextContent("Checksum (slower, exact)");
+    expect(select).toHaveTextContent("Checksum (slower)");
     expect(select).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Checksum comparison is not available: Vault keeps no checksums. Choose another way to compare.",
@@ -262,6 +277,29 @@ describe("checksums and remotes that keep none", () => {
       .getByRole("combobox", { name: "Decide what changed by" })
       .closest("[data-field]") as HTMLElement;
     expect(within(shell).getByRole("alert")).toHaveTextContent(/keeps no checksums/);
+  });
+
+  it("says what a two-way sync's checksum compares", () => {
+    renderWithProviders(
+      <BisyncHarness
+        initial={{
+          ...emptyBisync(),
+          path1: { remoteId: fx.ids.minio, path: "shared" },
+          path2: { remoteId: fx.ids.b2, path: "shared" },
+        }}
+      />,
+    );
+    expect(screen.getByRole("checkbox", { name: "Checksum" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Adding the checksum is slower, and checksums are compared only where both files have one of the same kind.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /When files have none/ })).toHaveAttribute(
+      "href",
+      "/docs/remotes#checksums",
+    );
+    expect(screen.queryByText(/exact/)).not.toBeInTheDocument();
   });
 
   it("hides the checksum box of a two-way sync with such a side", async () => {

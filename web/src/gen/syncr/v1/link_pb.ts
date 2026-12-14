@@ -3727,14 +3727,16 @@ export const ResticCopySchema: GenMessage<ResticCopy> = /*@__PURE__*/
   messageDesc(file_syncr_v1_link, 67);
 
 /**
- * ResticCopyOutput is what a restic copy did, as restic reported it.
+ * ResticCopyOutput is what a restic copy did, as the snapshot lists of
+ * both repositories, read before and after it, show (never restic copy's
+ * text, which prints snapshots' paths and hosts as they are).
  *
  * @generated from message syncr.v1.ResticCopyOutput
  */
 export type ResticCopyOutput = Message<"syncr.v1.ResticCopyOutput"> & {
   /**
-   * The snapshots it copied, in the order restic saved them: the first
-   * 1000 (copied_count counts them all).
+   * The snapshots it copied, in the order the source lists them (oldest
+   * first): the first 1000 (copied_count counts them all).
    *
    * @generated from field: repeated syncr.v1.ResticCopiedSnapshot copied = 1;
    */
@@ -3742,7 +3744,9 @@ export type ResticCopyOutput = Message<"syncr.v1.ResticCopyOutput"> & {
 
   /**
    * The source snapshots it skipped because the destination already holds
-   * a copy of each.
+   * a copy of each. Always 0 in the output a failed or stopped copy keeps:
+   * restic decides each skip as it reaches the snapshot, which the
+   * listings cannot tell.
    *
    * @generated from field: int32 skipped_count = 2;
    */
@@ -3765,7 +3769,7 @@ export const ResticCopyOutputSchema: GenMessage<ResticCopyOutput> = /*@__PURE__*
 
 /**
  * ResticCopiedSnapshot is one snapshot restic copy saved. The IDs are the
- * short ones (the first 8 hex digits) restic prints.
+ * short ones (the first 8 hex digits).
  *
  * @generated from message syncr.v1.ResticCopiedSnapshot
  */

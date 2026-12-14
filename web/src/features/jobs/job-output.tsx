@@ -400,9 +400,11 @@ function SnapshotLink({
  * CopyCard shows what a copy of snapshots did: how many it copied into the
  * destination and how many it skipped (the destination already held a
  * copy), and each copy's source snapshot and new ID, both opening in the
- * snapshot browser of their repository (by the short IDs restic reports,
- * which the browser accepts). A copy that failed may still have saved
- * some: they are complete snapshots.
+ * snapshot browser of their repository (by their short IDs, which the
+ * browser accepts). A copy that failed may still have saved some: they are
+ * complete snapshots. It has no Skipped figure: restic decides each skip
+ * as it reaches the snapshot, so the worker cannot tell which ones a
+ * failed copy got to, and reports none.
  */
 export function CopyCard({ out, job }: { out: ResticCopyOutput; job: Job }) {
   const src = job.sourceRepository;
@@ -436,11 +438,13 @@ export function CopyCard({ out, job }: { out: ResticCopyOutput; job: Job }) {
             value={formatCount(copied)}
             sub={copied === 1 ? "snapshot" : "snapshots"}
           />
-          <Figure
-            label="Skipped"
-            value={formatCount(out.skippedCount)}
-            sub="already in the destination"
-          />
+          {!failed && (
+            <Figure
+              label="Skipped"
+              value={formatCount(out.skippedCount)}
+              sub="already in the destination"
+            />
+          )}
         </div>
         <p className="text-[13px] leading-5 text-muted-foreground">
           {failed
