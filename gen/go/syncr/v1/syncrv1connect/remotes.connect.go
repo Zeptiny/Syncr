@@ -163,7 +163,7 @@ type RemoteServiceClient interface {
 	// to an address the user pastes into CompleteRemoteSignIn.
 	// FAILED_PRECONDITION when the controller has no OAuth client for the
 	// provider. Beyond a few sign-ins under way, the caller's oldest is
-	// dropped.
+	// dropped; RESOURCE_EXHAUSTED only while that many are being finished.
 	StartRemoteSignIn(context.Context, *connect.Request[v1.StartRemoteSignInRequest]) (*connect.Response[v1.StartRemoteSignInResponse], error)
 	// CompleteRemoteSignIn finishes a sign-in of the caller from the address
 	// the provider sent the browser to, pasted by the user. It returns the
@@ -307,7 +307,7 @@ type RemoteServiceHandler interface {
 	// to an address the user pastes into CompleteRemoteSignIn.
 	// FAILED_PRECONDITION when the controller has no OAuth client for the
 	// provider. Beyond a few sign-ins under way, the caller's oldest is
-	// dropped.
+	// dropped; RESOURCE_EXHAUSTED only while that many are being finished.
 	StartRemoteSignIn(context.Context, *connect.Request[v1.StartRemoteSignInRequest]) (*connect.Response[v1.StartRemoteSignInResponse], error)
 	// CompleteRemoteSignIn finishes a sign-in of the caller from the address
 	// the provider sent the browser to, pasted by the user. It returns the

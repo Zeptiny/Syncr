@@ -1074,7 +1074,7 @@ export const RemoteService: GenService<{
    * to an address the user pastes into CompleteRemoteSignIn.
    * FAILED_PRECONDITION when the controller has no OAuth client for the
    * provider. Beyond a few sign-ins under way, the caller's oldest is
-   * dropped.
+   * dropped; RESOURCE_EXHAUSTED only while that many are being finished.
    *
    * @generated from rpc syncr.v1.RemoteService.StartRemoteSignIn
    */

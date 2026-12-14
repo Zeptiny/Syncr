@@ -77,7 +77,8 @@ token exchange behind a port (`oauth.Exchanger`, implemented by
    Google's authorization URL (`access_type=offline`, `prompt=consent`, so
    Google always returns a refresh token). Pending sign-ins live in memory
    for 10 minutes, at most 10 per user and 1000 in all (beyond either,
-   the oldest is dropped).
+   the oldest pending one is dropped); a sign-in whose code is being
+   exchanged still counts until the provider answers, and is never dropped.
 2. Google redirects the browser to `GET /oauth/callback?state&code`. The
    callback needs no session: the state is unguessable, single use and
    names the user who started it. It exchanges the code (with the

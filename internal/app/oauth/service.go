@@ -189,6 +189,11 @@ type Service struct {
 	mu      sync.Mutex
 	pending map[string]pending // by state
 	grants  map[string]Grant   // by grant ID
+	// exchanging counts the sign-ins whose code is being exchanged, by
+	// user and in all: they still count against the pending limits, so
+	// finishing a sign-in does not free a slot before the provider answers.
+	exchanging    map[domain.UserID]int
+	exchangingAll int
 }
 
 // New returns a Service.
@@ -226,7 +231,7 @@ func New(d Deps, cfg Config) (*Service, error) {
 	}
 	return &Service{
 		backends: d.Backends, providers: providers, exchanger: d.Exchanger, clock: d.Clock, random: random, log: log, cfg: cfg,
-		pending: map[string]pending{}, grants: map[string]Grant{},
+		pending: map[string]pending{}, grants: map[string]Grant{}, exchanging: map[domain.UserID]int{},
 	}, nil
 }
 
@@ -269,7 +274,9 @@ type Started struct {
 // domain.ErrPermissionDenied for an actor without a user account,
 // ErrInvalidArgument for a type that does not sign in or an unknown
 // scope, and ErrNotConfigured. Beyond MaxPendingPerUser, actor's oldest
-// pending sign-in is dropped (an abandoned window, a blocked popup).
+// pending sign-in is dropped (an abandoned window, a blocked popup);
+// domain.ErrRateLimited only while sign-ins whose code is being exchanged
+// fill a limit on their own.
 func (s *Service) Start(_ context.Context, actor domain.Actor, typ, scope string) (Started, error) {
 	if actor.UserID.IsZero() {
 		return Started{}, fmt.Errorf("start sign-in: %w: remotes belong to a user account", domain.ErrPermissionDenied)
@@ -299,7 +306,12 @@ func (s *Service) Start(_ context.Context, actor domain.Actor, typ, scope string
 	defer s.mu.Unlock()
 	now := s.clock.Now()
 	s.sweep(now)
-	mine := 0
+	// Sign-ins whose code is being exchanged count but cannot be dropped:
+	// they end within the exchange's timeout.
+	mine := s.exchanging[actor.UserID]
+	if mine >= s.cfg.MaxPendingPerUser || s.exchangingAll >= s.cfg.MaxPending {
+		return Started{}, fmt.Errorf("start sign-in: %w: too many sign-ins under way; finish one or wait a few minutes", domain.ErrRateLimited)
+	}
 	for _, pd := range s.pending {
 		if pd.owner == actor.UserID {
 			mine++
@@ -397,7 +409,17 @@ func (s *Service) complete(ctx context.Context, owner domain.UserID, state, code
 	if err != nil {
 		return done, fmt.Errorf("complete sign-in: %w", err)
 	}
+	s.mu.Lock()
+	s.exchanging[pd.owner]++
+	s.exchangingAll++
+	s.mu.Unlock()
 	tok, err := s.exchanger.Exchange(ctx, p, code, pd.verifier)
+	s.mu.Lock()
+	if s.exchanging[pd.owner]--; s.exchanging[pd.owner] == 0 {
+		delete(s.exchanging, pd.owner)
+	}
+	s.exchangingAll--
+	s.mu.Unlock()
 	if err != nil {
 		return done, fmt.Errorf("complete sign-in: %w: %w", domain.ErrUnavailable, err)
 	}
