@@ -126,7 +126,13 @@ export function RemoteForm({
   });
 
   const connected = !!signIn && signIn.secretFields.every((n) => remote?.secretsSet.includes(n));
-  const storedScope = signIn?.scopeField ? remote?.options[signIn.scopeField] : undefined;
+  // A remote saved without the scope option (an API client may omit it)
+  // has the field's default, as the controller reads it.
+  const storedScope =
+    signIn?.scopeField && remote
+      ? remote.options[signIn.scopeField] ||
+        descriptor.fields.find((f) => f.name === signIn.scopeField)?.defaultValue
+      : undefined;
 
   const submit = form.handleSubmit(async (values) => {
     setFormError(undefined);

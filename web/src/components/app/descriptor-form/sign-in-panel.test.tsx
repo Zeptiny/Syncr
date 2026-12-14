@@ -323,13 +323,17 @@ describe("RemoteForm sign-in", () => {
     expect(screen.queryByRole("button", { name: /^Clear / })).not.toBeInTheDocument();
   });
 
-  it("warns when a connected remote's access changes", async () => {
+  it.each([
+    ["saved", { scope: "drive.file" }],
+    // An API client may leave the scope to its default.
+    ["left to its default", {}],
+  ])("warns when a connected remote's access (%s) changes", async (_, options) => {
     const user = userEvent.setup();
     const remote = create(RemoteSchema, {
       id: "r-1",
       name: "Photos",
       backendType: "drive",
-      options: { scope: "drive.file" },
+      options,
       secretsSet: ["client_id", "client_secret", "token"],
     });
     renderWithProviders(<RemoteForm backend={drive()} remote={remote} onSubmit={vi.fn()} />);
