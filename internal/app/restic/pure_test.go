@@ -206,6 +206,29 @@ func TestIsChange(t *testing.T) {
 	}
 }
 
+func TestNewerStored(t *testing.T) {
+	t.Parallel()
+	asked := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name        string
+		stored, now time.Time
+		want        bool
+	}{
+		{"nothing stored", time.Time{}, asked.Add(time.Minute), false},
+		{"stored earlier", asked.Add(-time.Second), asked.Add(time.Minute), false},
+		{"stored at the same time", asked, asked.Add(time.Minute), false},
+		{"stored later, while this one ran", asked.Add(time.Second), asked.Add(time.Minute), true},
+		{"stored at now", asked.Add(time.Minute), asked.Add(time.Minute), true},
+		{"stored after now: the clock moved back", asked.Add(time.Hour), asked.Add(time.Minute), false},
+		{"the clock moved back while this one ran", asked.Add(time.Second), asked.Add(-time.Minute), false},
+	}
+	for _, tt := range tests {
+		if got := NewerStored(tt.stored, asked, tt.now); got != tt.want {
+			t.Errorf("%s: NewerStored = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestWithin(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

@@ -250,11 +250,19 @@ func (e *engine) removeStaleLocks(ctx context.Context, x execution, repos []*syn
 }
 
 // aside runs cmd, a command on one repository of x's job, with x's remotes,
-// secrets, scratch directory and claim, outside its progress. Its error is
-// scrubbed, unless it is ctx's.
+// secrets, scratch directory and claim, outside its progress (the locks
+// and unlocks here, a copy's snapshot listings). The session keeps
+// standard output as text when cmd collects it, and the last JSON array
+// it printed. Its error is scrubbed, unless it is ctx's.
 func (e *engine) aside(ctx context.Context, x execution, cmd command) (*session, error) {
+	return e.asideWithin(ctx, x, cmd, 0)
+}
+
+// asideWithin is aside with grace, if positive, bounding how long restic
+// may take to stop once ctx ends (proc.Spec.GracePeriod).
+func (e *engine) asideWithin(ctx context.Context, x execution, cmd command, grace time.Duration) (*session, error) {
 	x.kind, x.cmd = kindUnlock, cmd
-	x.emit, x.stdout, x.chunks, x.grace, x.workdir = nil, nil, false, 0, ""
+	x.emit, x.stdout, x.chunks, x.grace, x.workdir = nil, nil, false, grace, ""
 	_, s, sc, err := e.exec(ctx, x)
 	switch {
 	case runner.Canceled(err):

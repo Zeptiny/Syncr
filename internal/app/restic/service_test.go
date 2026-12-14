@@ -374,6 +374,18 @@ func snap(n int, at time.Time) restic.Snapshot {
 		Summary: &restic.SnapshotSummary{TotalBytesProcessed: int64(n) * 1000}}
 }
 
+// clockAt returns a clock that always reads at.
+func clockAt(at time.Time) func() time.Time { return func() time.Time { return at } }
+
+// snapshotIDs returns the IDs of snaps, in order.
+func snapshotIDs(snaps []restic.Snapshot) []string {
+	ids := make([]string, len(snaps))
+	for i, sn := range snaps {
+		ids[i] = sn.ID
+	}
+	return ids
+}
+
 func TestNewRejectsMissingDependencies(t *testing.T) {
 	t.Parallel()
 	if _, err := restic.New(restic.Deps{}, restic.Config{}); err == nil {
@@ -617,7 +629,7 @@ func TestOwnerScoping(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	r := e.create()
-	if err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}); err != nil {
+	if _, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, clockAt(t0)); err != nil {
 		t.Fatal(err)
 	}
 	calls := func() int {
@@ -755,7 +767,7 @@ func TestForgetOnly(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	r := e.create()
-	if err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}); err != nil {
+	if _, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, clockAt(t0)); err != nil {
 		t.Fatal(err)
 	}
 	e.clock.Advance(time.Hour)
@@ -1020,7 +1032,7 @@ func TestFinishDeletions(t *testing.T) {
 	e.deletionJob(cancelled, domain.JobCancelled, jobs.JobError{Code: "cancelled"})
 	e.deletionJob(interrupted, domain.JobInterrupted, jobs.JobError{Code: "worker_lost", Message: "the worker did not come back"})
 	e.deletionJob(running, domain.JobRunning, jobs.JobError{})
-	if err := e.store.ReplaceSnapshots(ctx, ok.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}); err != nil {
+	if _, err := e.store.ReplaceSnapshots(ctx, ok.ID, []restic.Snapshot{snap(1, t0)}, false, t0, restic.ChangeMark{}, clockAt(t0)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1304,6 +1316,55 @@ func TestSnapshotsJobEndingDuringTheListing(t *testing.T) {
 	// The next refresh includes it.
 	e.prober.onSnapshots = nil
 	e.refreshed(r)
+}
+
+// TestSnapshotsRefreshKeepsNewer: a refresh whose answer arrives after
+// that of one asked for later is dropped, and Snapshots returns the
+// stored, newer listing, without naming a worker (none refreshed the
+// cache in this call).
+func TestSnapshotsRefreshKeepsNewer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	r := e.create()
+	first, second := snap(1, t0.Add(-time.Hour)), snap(2, t0.Add(5*time.Second))
+	e.prober.snapshots = restic.SnapshotsResult{Snapshots: []restic.Snapshot{first}, WorkerID: e.worker, WorkerName: "nas-01"}
+	newerAt := t0.Add(10 * time.Second)
+	var newerMark restic.ChangeMark
+	e.prober.onSnapshots = func() {
+		// A backup ends, then a refresh asked for after it ends first.
+		e.clock.Advance(time.Minute)
+		e.endedJob(r, restic.KindBackup, domain.JobSucceeded, t0.Add(5*time.Second), true)
+		cur, err := e.store.ListSnapshots(ctx, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newerMark = cur.CurrentMark
+		if replaced, err := e.store.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{second, first}, false, newerAt, newerMark, clockAt(newerAt)); err != nil || !replaced {
+			t.Errorf("ReplaceSnapshots(newer) = %v, %v", replaced, err)
+		}
+	}
+
+	list, err := e.svc.Snapshots(ctx, e.alice, r.ID, restic.SnapshotsOptions{Refresh: true, WorkerID: e.worker})
+	if err != nil {
+		t.Fatalf("Snapshots = %v", err)
+	}
+	if !slices.Equal(snapshotIDs(list.Snapshots), []string{second.ID, first.ID}) || !list.RefreshedAt.Equal(newerAt) ||
+		newerMark.Jobs != 1 || !list.Mark.Equal(newerMark) || list.Stale || list.RefreshError != "" {
+		t.Errorf("Snapshots = %v refreshed %s mark %+v stale %v; want the newer listing (at %s, mark %+v), fresh",
+			snapshotIDs(list.Snapshots), list.RefreshedAt, list.Mark, list.Stale, newerAt, newerMark)
+	}
+	if !list.WorkerID.IsZero() || list.WorkerName != "" {
+		t.Errorf("Snapshots worker = %v %q, want none: the listing is not this call's", list.WorkerID, list.WorkerName)
+	}
+
+	// A refresh asked for later replaces it and names its worker.
+	e.prober.onSnapshots = nil
+	list, err = e.svc.Snapshots(ctx, e.alice, r.ID, restic.SnapshotsOptions{Refresh: true})
+	if err != nil || !slices.Equal(snapshotIDs(list.Snapshots), []string{first.ID}) || !list.RefreshedAt.Equal(t0.Add(time.Minute)) ||
+		list.WorkerID != e.worker || list.WorkerName != "nas-01" {
+		t.Errorf("later Snapshots = %v refreshed %s worker %v %q, %v", snapshotIDs(list.Snapshots), list.RefreshedAt, list.WorkerID, list.WorkerName, err)
+	}
 }
 
 // Any job that may have changed the snapshots makes the cache stale when it
@@ -1766,9 +1827,11 @@ func TestRefreshStatsKeepsNewer(t *testing.T) {
 	newerAt := askedAt.Add(10 * time.Second)
 	newerMark := restic.ChangeMark{Jobs: 1, LastFinishedAt: askedAt}
 	e.prober.onStats = func() {
-		// A refresh asked for while this one runs ends first.
+		// A refresh asked for while this one runs ends first; this one's
+		// answer arrives after it.
+		e.clock.Advance(time.Minute)
 		newer := restic.StatsSnapshot{RawSizeBytes: 2048, UncompressedSizeBytes: 8192, BlobCount: 84}
-		if err := e.store.SetRepoStats(ctx, r.ID, newer, newerAt, newerMark); err != nil {
+		if err := e.store.SetRepoStats(ctx, r.ID, newer, newerAt, newerMark, clockAt(newerAt)); err != nil {
 			t.Errorf("SetRepoStats(newer) = %v", err)
 		}
 	}
@@ -1784,5 +1847,106 @@ func TestRefreshStatsKeepsNewer(t *testing.T) {
 	}
 	if res.WorkerID != e.worker {
 		t.Errorf("RefreshStats worker = %v, want %v", res.WorkerID, e.worker)
+	}
+}
+
+// lateWrites is a restic.Repository whose ReplaceSnapshots and
+// SetRepoStats run before first: a write delayed on its way to the store
+// (a busy connection pool, a lock wait).
+type lateWrites struct {
+	restic.Repository
+	before func()
+}
+
+func (l lateWrites) ReplaceSnapshots(ctx context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark, now func() time.Time) (bool, error) {
+	l.before()
+	return l.Repository.ReplaceSnapshots(ctx, id, snaps, truncated, refreshedAt, mark, now)
+}
+
+func (l lateWrites) SetRepoStats(ctx context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark, now func() time.Time) error {
+	l.before()
+	return l.Repository.SetRepoStats(ctx, id, stats, refreshedAt, mark, now)
+}
+
+// TestRefreshesReadTheClockInTheStore: a refresh whose answer arrived
+// before a later refresh was asked, but that reaches the store only after
+// the later one was stored, is dropped. The time it is compared with is
+// read by the store, not when the answer arrived (which would make the
+// later one look like a clock that moved back).
+func TestRefreshesReadTheClockInTheStore(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	r := e.create()
+	newerAt := t0.Add(10 * time.Second)
+	newerSnaps := []restic.Snapshot{snap(2, t0.Add(5*time.Second)), snap(1, t0)}
+	newerStats := restic.StatsSnapshot{RawSizeBytes: 2048, UncompressedSizeBytes: 8192, BlobCount: 84}
+	repo := lateWrites{Repository: e.store, before: func() {
+		// While this write waits, a refresh is asked for after its answer
+		// arrived, and is stored.
+		e.clock.Set(newerAt)
+		if _, err := e.store.ReplaceSnapshots(ctx, r.ID, newerSnaps, false, newerAt, restic.ChangeMark{}, e.clock.Now); err != nil {
+			t.Error(err)
+		}
+		if err := e.store.SetRepoStats(ctx, r.ID, newerStats, newerAt, restic.ChangeMark{}, e.clock.Now); err != nil {
+			t.Error(err)
+		}
+		e.clock.Advance(time.Second)
+	}}
+	svc, err := restic.New(restic.Deps{
+		Repo: repo, Remotes: storeRemotes{e.store}, Prober: e.prober, Backends: mustRegistry(t), Deletions: e.deletions,
+		Cipher: e.cipher, Clock: e.clock, IDs: e.ids,
+	}, restic.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.prober.snapshots = restic.SnapshotsResult{Snapshots: []restic.Snapshot{snap(1, t0)}, WorkerID: e.worker, WorkerName: "nas-01"}
+	e.prober.stats = restic.StatsResult{Stats: restic.StatsSnapshot{RawSizeBytes: 1024, UncompressedSizeBytes: 4096, BlobCount: 42}, WorkerID: e.worker}
+
+	e.clock.Set(t0)
+	list, err := svc.Snapshots(ctx, e.alice, r.ID, restic.SnapshotsOptions{Refresh: true})
+	if err != nil || !slices.Equal(snapshotIDs(list.Snapshots), snapshotIDs(newerSnaps)) || !list.RefreshedAt.Equal(newerAt) || !list.WorkerID.IsZero() {
+		t.Errorf("Snapshots = %v refreshed %s worker %v, %v; want the later listing (at %s), no worker",
+			snapshotIDs(list.Snapshots), list.RefreshedAt, list.WorkerID, err, newerAt)
+	}
+	e.clock.Set(t0)
+	res, err := svc.RefreshStats(ctx, e.alice, r.ID, e.worker)
+	if st := res.Repo.Stats; err != nil || st.RawSizeBytes == nil || *st.RawSizeBytes != 2048 || !st.StatsRefreshedAt.Equal(newerAt) {
+		t.Errorf("RefreshStats = %+v, %v; want the later measurement (2048 bytes at %s)", st, err, newerAt)
+	}
+}
+
+// TestRefreshesAfterTheClockMovedBack: once the controller's clock has
+// moved back past a stored refresh time, refreshes that overlap nothing are
+// still stored, for the snapshot list and for the repository size.
+func TestRefreshesAfterTheClockMovedBack(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	r := e.create()
+	ahead := t0.Add(10 * time.Minute)
+	e.clock.Set(ahead)
+	e.prober.snapshots = restic.SnapshotsResult{Snapshots: []restic.Snapshot{snap(1, t0)}, WorkerID: e.worker, WorkerName: "nas-01"}
+	e.prober.stats = restic.StatsResult{Stats: restic.StatsSnapshot{RawSizeBytes: 1024, UncompressedSizeBytes: 4096, BlobCount: 42}, WorkerID: e.worker}
+	if list, err := e.svc.Snapshots(ctx, e.alice, r.ID, restic.SnapshotsOptions{Refresh: true}); err != nil || !list.RefreshedAt.Equal(ahead) {
+		t.Fatalf("Snapshots = refreshed %s, %v", list.RefreshedAt, err)
+	}
+	if res, err := e.svc.RefreshStats(ctx, e.alice, r.ID, e.worker); err != nil || !res.Repo.Stats.StatsRefreshedAt.Equal(ahead) {
+		t.Fatalf("RefreshStats = refreshed %s, %v", res.Repo.Stats.StatsRefreshedAt, err)
+	}
+
+	// The clock is corrected: every later time reads before the stored
+	// ones until it passes them.
+	e.clock.Set(t0)
+	e.prober.snapshots.Snapshots = []restic.Snapshot{snap(2, t0), snap(1, t0)}
+	e.prober.stats.Stats = restic.StatsSnapshot{RawSizeBytes: 2048, UncompressedSizeBytes: 8192, BlobCount: 84}
+	list, err := e.svc.Snapshots(ctx, e.alice, r.ID, restic.SnapshotsOptions{Refresh: true})
+	if err != nil || len(list.Snapshots) != 2 || !list.RefreshedAt.Equal(t0) || list.WorkerID != e.worker || list.Stale {
+		t.Errorf("Snapshots after the clock moved back = %v refreshed %s worker %v stale %v, %v; want the new listing at %s",
+			snapshotIDs(list.Snapshots), list.RefreshedAt, list.WorkerID, list.Stale, err, t0)
+	}
+	res, err := e.svc.RefreshStats(ctx, e.alice, r.ID, e.worker)
+	if st := res.Repo.Stats; err != nil || st.RawSizeBytes == nil || *st.RawSizeBytes != 2048 || !st.StatsRefreshedAt.Equal(t0) {
+		t.Errorf("RefreshStats after the clock moved back = %+v, %v; want 2048 bytes at %s", st, err, t0)
 	}
 }

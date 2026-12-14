@@ -112,6 +112,16 @@ SYNCR_TEST_RESTIC=.cache/tools/restic/<version>/<os>-<arch>/restic \
   notification, across a worker outage, and keeps a folder of two workers
   in step through MinIO with two-way syncs. It needs the go toolchain, Docker
   and both tool variables.
+- The test processes of one `go test` share one testcontainers reaper
+  (Ryuk), which removes their containers once it has had no connection for
+  its reconnection timeout. A package that starts its first container while
+  the reaper is being removed fails every test with *unexpected container
+  status "removing"*. `make test-integration` sets that timeout to 5
+  minutes (`TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT`, 10 s by default), so
+  the reaper outlives the gaps between packages and cleans up 5 minutes
+  after the run; set it too when you run the tests by hand. CI turns the
+  reaper off (`TESTCONTAINERS_RYUK_DISABLED=true`): the tests remove their
+  own containers, and the runner is thrown away.
 - CI runs both flavors: `integration-linux` (with Docker) and
   `integration-windows` (local-only).
 
