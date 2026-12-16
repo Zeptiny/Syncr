@@ -75,7 +75,11 @@ func (r *Registry) Types() []Type { return slices.Clone(r.sorted) }
 //   - a wrapped field likewise appears only in wrapper types, at most once,
 //     with no secret flag, default or choices; a wrapper type has exactly
 //     one;
-//   - members and wrapped fields are never Fixed.
+//   - members and wrapped fields are never Fixed;
+//   - a type that signs in with OAuth (OAuther) names a known provider,
+//     three required secret string fields for the client ID, secret and
+//     token, and an enum scope option whose choices are the keys of its
+//     Scopes (checkOAuth).
 //
 // The behavior of Validate and ToRclone is checked by the contract suite
 // (internal/backend/backendtest).
@@ -147,6 +151,11 @@ func CheckDescriptor(t Type) error {
 		errs = append(errs, fail("has a members field but is not a union"))
 	case members == 0 && caps.Union:
 		errs = append(errs, fail("is a union but has no members field"))
+	}
+	if o, ok := OAuthOf(t); ok {
+		if err := checkOAuth(t, o); err != nil {
+			errs = append(errs, fmt.Errorf("type %q: %w", id, err))
+		}
 	}
 	switch {
 	case wrapped > 1:

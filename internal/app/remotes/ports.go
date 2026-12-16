@@ -75,6 +75,34 @@ type Clock interface {
 	Now() time.Time
 }
 
+// OAuthGrants hands over the finished sign-ins of the types whose
+// credentials come from one (backend.OAuther), for Input.OAuthGrant.
+// internal/app/oauth implements it (wired in cmd/).
+type OAuthGrants interface {
+	// OAuthGrant returns grant id of owner for backend type typ, leaving it
+	// in place. An error matching domain.ErrFailedPrecondition or
+	// domain.ErrNotFound means it is unknown, expired, another user's or
+	// for another type.
+	OAuthGrant(owner domain.UserID, id, typ string) (OAuthGrant, error)
+	// TakeOAuthGrant is OAuthGrant for storing a remote with the grant:
+	// it also reserves it, so that saving another remote with it fails
+	// the same way until ReleaseOAuthGrant.
+	TakeOAuthGrant(owner domain.UserID, id, typ string) (OAuthGrant, error)
+	// ReleaseOAuthGrant gives back a taken grant when the remote was not
+	// stored; it does nothing for an unknown one.
+	ReleaseOAuthGrant(id string)
+	// ForgetOAuthGrant drops grant id once a remote stored it.
+	ForgetOAuthGrant(id string)
+}
+
+// OAuthGrant is a finished sign-in.
+type OAuthGrant struct {
+	// Scope is the scope choice it grants (backend.OAuth.ScopeField).
+	Scope string
+	// Secrets are the values of the type's OAuth secret fields.
+	Secrets map[string]string
+}
+
 // IDGenerator mints remote IDs (UUIDv7).
 type IDGenerator interface {
 	NewRemoteID() domain.RemoteID

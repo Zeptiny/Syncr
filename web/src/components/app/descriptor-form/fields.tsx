@@ -244,6 +244,11 @@ export interface SecretFieldProps extends FieldProps {
   hideHelp?: boolean;
   /** describedBy names more elements that describe the input (e.g. that warning). */
   describedBy?: string;
+  /**
+   * clearable offers "Clear" when the secret is stored; by default for
+   * optional secrets.
+   */
+  clearable?: boolean;
 }
 
 /**
@@ -257,6 +262,7 @@ export function SecretField({
   generate,
   hideHelp,
   describedBy: more,
+  clearable = !field.required,
 }: SecretFieldProps) {
   const state = useFieldState(field, idPrefix);
   const { form, path, error, id } = state;
@@ -301,7 +307,7 @@ export function SecretField({
           Saved
         </span>
       )}
-      {!field.required &&
+      {clearable &&
         (cleared ? (
           <Button type="button" variant="ghost" size="xs" onClick={() => setClear(false)}>
             <Undo2 aria-hidden />

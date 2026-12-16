@@ -175,6 +175,24 @@ itself carries no capabilities, so read its `members` and their
 member or an encrypted remote, sent to a worker without it fails with
 `JOB_ERROR_CODE_WORKER_OUTDATED`.
 
+The type `drive` (Google Drive) works the same way with the feature
+`rclone.backend.drive`, and its descriptor has `signIn`: the account
+provider (`google`), the secret fields a sign-in fills (`client_id`,
+`client_secret`, `token`), the field that picks the access (`scope`) and
+whether this controller has an OAuth client configured (`available`). To
+connect one from a script, call `StartRemoteSignIn` with the backend type
+and the scope and open its `authorizationUrl` in a browser. When the
+browser reaches the redirect URL, the controller finishes the sign-in
+itself and the browser ends on `/oauth/done#state=…&grant=…`: the `grant`
+in that fragment is the `oauthGrant`. When it cannot reach it, pass the
+address the browser ends on (the redirect URL with `state` and `code`) to
+`CompleteRemoteSignIn`, which returns the `oauthGrant`. Either way,
+`CreateRemote` or `UpdateRemote` takes it in `RemoteInput.oauthGrant`
+instead of the three secrets. A grant is valid
+for 30 minutes, once, and only for the user who started the sign-in.
+Setting the three secrets directly (a client of your own and a token
+from `rclone authorize drive`) works too.
+
 Copy and move from the browser are ordinary `RunJob` calls with an
 `rcloneTransfer` definition whose `filters` select the items; restoring
 selected items back to their place is a `resticRestore` with both

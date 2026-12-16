@@ -45,6 +45,9 @@ type Config struct {
 	Notify Notify `yaml:"notify"`
 	// Probe bounds the short operations workers run for the UI.
 	Probe Probe `yaml:"probe"`
+	// OAuth configures the OAuth clients for remotes that sign in to an
+	// account (Google Drive).
+	OAuth OAuth `yaml:"oauth"`
 	// Dev holds development-only switches.
 	Dev Dev `yaml:"dev"`
 }
@@ -341,7 +344,7 @@ func Default() Config {
 func (c *Config) Validate() error {
 	return errors.Join(c.HTTP.validate(), c.Log.Validate(), c.Secrets.validate(), c.API.validate(),
 		c.Auth.validate(), c.Workers.validate(), c.Database.validate(), c.Schedules.validate(), c.Jobs.validate(), c.Notify.validate(),
-		c.Probe.validate(), c.Dev.validate())
+		c.Probe.validate(), c.OAuth.validate(c.HTTP.PublicURL), c.Dev.validate())
 }
 
 func (h HTTP) validate() error {

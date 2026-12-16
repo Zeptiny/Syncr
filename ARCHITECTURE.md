@@ -56,9 +56,9 @@ flowchart TD
     CmdCtrl["cmd/syncr-controller/ (Composition Root)"]
     CmdWork["cmd/syncr-worker/ (Composition Root)"]
 
-    Adapters["internal/adapters/{api,postgres,memstore,broker,idgen,secrets,password,notify/*}"]
+    Adapters["internal/adapters/{api,postgres,memstore,broker,idgen,secrets,password,oauthclient,notify/*}"]
     Controller["internal/controller/{config,describe,dispatch,probe,scheduler}"]
-    App["internal/app/{contacts,dashboard,jobs,notifications,remotes,restic,schedules,users,workers}"]
+    App["internal/app/{contacts,dashboard,jobs,notifications,oauth,remotes,restic,schedules,users,workers}"]
     Core["Pure Cores\ninternal/{backend,descriptor,notify,cronexpr,jobkind,link}"]
     Domain["internal/domain/ (stdlib only)"]
     Platform["internal/platform/* (generic leaves)"]

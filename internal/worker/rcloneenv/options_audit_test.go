@@ -16,7 +16,9 @@ import (
 // bearer_token_command and unix_socket; s3 env_auth and
 // shared_credentials_file; azureblob env_auth, use_msi, msi_client_id,
 // use_az, use_emulator, client_certificate_path and
-// service_principal_file; gcs env_auth and service_account_file; smb
+// service_principal_file; gcs env_auth and service_account_file; drive env_auth,
+// service_account_file, service_account_credentials, impersonate, auth_url,
+// token_url and client_credentials; smb
 // use_kerberos and kerberos_ccache; union upstreams), or because the worker
 // sets it itself (crypt remote and strict_names) or it would hide a wrong
 // password (crypt pass_bad_blocks and no_data_encryption).
@@ -47,6 +49,21 @@ import (
 //     Checked against rclone 1.75.2's "config providers" help and
 //     backend/crypt (Options, NewFs), which reads no file and starts no
 //     process: "remote" is opened with fs.NewFs like any other remote.
+//   - drive: rclone 1.75.2 (backend/drive createOAuthClient) signs in
+//     with service_account_credentials or service_account_file if set,
+//     else with env_auth (Google's Application Default Credentials, the
+//     host's), else with OAuth: client_id, client_secret and token, and
+//     auth_url, token_url and client_credentials (oauthutil). env_auth and
+//     *_file are denied for every backend; service_account_credentials and
+//     impersonate are denied for drive (a key's token_uri could name any
+//     address, and Syncr's drive remotes sign in with a token), and so are
+//     auth_url, token_url (the refresh token would go there) and
+//     client_credentials. checkCredentials requires client_id,
+//     client_secret and a token with a refresh token, so rclone never
+//     falls back to its shared client or an interactive sign-in. rclone
+//     saves a refreshed token into the per-job config file, which Isolate
+//     creates empty and the runner removes. The other options only change
+//     what rclone lists, copies or exports in the user's Drive.
 //   - azureblob: rclone 1.75.2 picks the first sign-in that its options
 //     complete (backend/azureblob/auth NewClient): env_auth, use_emulator,
 //     account with key, sas_url, connection_string, a service principal
@@ -112,6 +129,15 @@ func reviewedOptions() map[string][]string {
 			description`),
 		"crypt": strings.Fields(`filename_encryption directory_name_encryption password password2
 			filename_encoding suffix description show_mapping server_side_across_configs`),
+		"drive": strings.Fields(`client_id client_secret token scope root_folder_id team_drive
+			auth_owner_only use_trash copy_shortcut_content skip_gdocs show_all_gdocs skip_checksum_gphotos
+			shared_with_me trashed_only starred_only formats export_formats import_formats
+			allow_import_name_change use_created_date use_shared_date list_chunk alternate_export
+			upload_cutoff chunk_size acknowledge_abuse keep_revision_forever size_as_quota
+			v2_download_min_size pacer_min_sleep pacer_burst server_side_across_configs disable_http2
+			stop_on_upload_limit stop_on_download_limit skip_shortcuts skip_dangling_shortcuts
+			resource_key fast_list_bug_fix metadata_owner metadata_permissions metadata_labels
+			metadata_enforce_expansive_access encoding description`),
 		"ftp": strings.Fields(`host user port pass tls explicit_tls concurrency
 			no_check_certificate disable_epsv disable_mlsd disable_utf8 writing_mdtm
 			force_list_hidden idle_timeout close_timeout tls_cache_size disable_tls13

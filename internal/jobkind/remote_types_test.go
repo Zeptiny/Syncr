@@ -20,8 +20,8 @@ func TestBackendFeatureRemoteTypes(t *testing.T) {
 	t.Parallel()
 	for backendType, want := range map[string]string{
 		"smb": link.FeatureRcloneSMB, "ftp": link.FeatureRcloneFTP, "azureblob": link.FeatureRcloneAzureBlob, "gcs": link.FeatureRcloneGCS,
-		"crypt": link.FeatureRcloneCrypt,
-		"s3":    "", "b2": "", "sftp": "", "webdav": "", "union": "", "": "",
+		"drive": link.FeatureRcloneDrive, "crypt": link.FeatureRcloneCrypt,
+		"s3": "", "b2": "", "sftp": "", "webdav": "", "union": "", "": "",
 	} {
 		if got := jobkind.BackendFeature(backendType); got != want {
 			t.Errorf("BackendFeature(%q) = %q, want %q", backendType, got, want)

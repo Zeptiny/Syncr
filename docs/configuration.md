@@ -57,6 +57,11 @@ probe:
   timeout: 30s               # SYNCR_PROBE_TIMEOUT: a folder listing or a remote test through a worker (1s to 90s)
   restic_timeout: 60s        # SYNCR_PROBE_RESTIC_TIMEOUT: creating or opening a repository, listing and browsing snapshots (1s to 90s)
   scan_timeout: 45s          # SYNCR_PROBE_SCAN_TIMEOUT: folder sizes, snapshot searches and comparisons (which stop early with what they found), repository sizes (1s to 90s)
+oauth:
+  google:
+    client_id: ""            # SYNCR_OAUTH_GOOGLE_CLIENT_ID: the Google OAuth client users sign in to Google Drive remotes with
+    client_secret: ""        # SYNCR_OAUTH_GOOGLE_CLIENT_SECRET
+    redirect_url: ""         # SYNCR_OAUTH_GOOGLE_REDIRECT_URL: default http.public_url + /oauth/callback
 dev:
   memory_store: false        # SYNCR_DEV_MEMORY_STORE: demos/tests only, instead of database.url; data is lost on exit
   seed: false                # SYNCR_DEV_SEED: demo data with public passwords (needs memory_store); never expose it
@@ -131,6 +136,32 @@ with the credentials from `deploy/docker-compose.dev.yml`.
 The secrets key encrypts the credentials of remotes and workers at rest. Back
 it up: without it, stored secrets cannot be read (jobs using such a remote
 fail with an internal error instead of retrying).
+
+## Signing in to remotes
+
+Google Drive remotes are connected by signing in with a Google account,
+through an OAuth client of the administrator's own (Syncr ships none):
+[setting up Google sign-in](remotes.md#setting-up-google-sign-in) shows
+how to create one. Set `oauth.google.client_id` and
+`oauth.google.client_secret` together, and register the redirect URI with
+the client: `http.public_url` followed by `/oauth/callback`, or set
+`oauth.google.redirect_url` to the address browsers reach the controller
+at (it must end with `/oauth/callback`). The controller refuses a client
+without one of the two. Google refuses redirect URIs on a bare IP address
+or a host name without a public top-level domain;
+[without a public address](remotes.md#without-a-public-address) shows the
+`localhost` setup that works anyway. Users sign in best from Syncr opened
+at the redirect URI's address: the sign-in window reports to the form
+only there, and elsewhere they copy the window's address into the form. Without a client the **Sign in with Google**
+button says that signing in is not set up; users can still enter a client
+and token of their own.
+
+The client secret is never logged. It is stored, encrypted, with each
+remote signed in through it (rclone needs it to renew the access token on
+the worker), so after replacing the client (a new secret, or a new
+client), every Drive remote signed in with the old one keeps using it
+until someone signs in again. Deleting the old client in the Google Cloud
+console stops those remotes.
 
 The worker accepts the same `log` section plus `data_dir`, `local_roots`,
 `tools`, job settings and the `link` section `syncr-worker setup` writes; see

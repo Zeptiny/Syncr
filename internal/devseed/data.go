@@ -127,12 +127,13 @@ func demoWorkers() []demoWorker {
 				// scans or restores of items of a subfolder, no backups of
 				// a remote, no encrypted remotes and none of the remote
 				// types of 2.3 (SMB, FTP, Azure Blob, Google Cloud
-				// Storage).
+				// Storage), nor Google Drive.
 				JobKinds: slices.DeleteFunc(link.Kinds(), func(k string) bool { return k == "rclone_bisync" }),
 				Features: slices.DeleteFunc(slices.Clone(features), func(f string) bool {
 					return f == link.FeatureJobTimeLimit || f == link.FeatureJobHooks || f == link.FeatureRcloneBisync ||
 						f == link.FeatureResticRestoreSubfolderPaths || f == link.FeatureResticRemoteSource || f == link.FeatureRcloneCrypt ||
-						f == link.FeatureRcloneSMB || f == link.FeatureRcloneFTP || f == link.FeatureRcloneAzureBlob || f == link.FeatureRcloneGCS
+						f == link.FeatureRcloneSMB || f == link.FeatureRcloneFTP || f == link.FeatureRcloneAzureBlob || f == link.FeatureRcloneGCS ||
+						f == link.FeatureRcloneDrive
 				}),
 				ProbeOps: slices.DeleteFunc(slices.Clone(ops), func(op string) bool { return op == "sftp_host_keys" || link.IsHeavyProbeOp(op) }),
 			},

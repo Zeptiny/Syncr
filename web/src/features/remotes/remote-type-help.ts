@@ -18,6 +18,7 @@ export const remoteTypeHelp: Readonly<Record<string, DocTarget>> = {
   ftp: docTarget("remotes", "ftp--ftps"),
   azureblob: docTarget("remotes", "azure-blob-storage"),
   gcs: docTarget("remotes", "google-cloud-storage"),
+  drive: docTarget("remotes", "google-drive"),
 };
 
 /** remoteHelp is the docs section for a backend type, or the remotes page for any other. */

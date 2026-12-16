@@ -90,6 +90,14 @@ type Input struct {
 	// Wrapped is where a wrapper remote stores its data (required for a
 	// wrapper type, refused for any other); it may change on update.
 	Wrapped Wrapped
+	// OAuthGrant names a finished sign-in (Deps.OAuth) of a type whose
+	// credentials come from one (backend.OAuther): its secrets replace the
+	// type's OAuth secret fields and its scope must be the scope option's.
+	// Required to create such a remote through the UI's sign-in; an API
+	// client may instead type those secrets (its own OAuth client). On
+	// update it reconnects the remote; without it the scope option cannot
+	// change unless a new token is typed. Refused for other types.
+	OAuthGrant string
 }
 
 // Resolved is a remote ready for a job: its rclone remote with decrypted

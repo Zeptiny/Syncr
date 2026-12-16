@@ -13,6 +13,7 @@ describe("remoteHelp", () => {
       "azureblob",
       "b2",
       "crypt",
+      "drive",
       "ftp",
       "gcs",
       "local",

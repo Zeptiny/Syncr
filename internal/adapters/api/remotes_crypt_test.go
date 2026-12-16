@@ -74,13 +74,14 @@ func TestRemoteInputFromProto(t *testing.T) {
 		ClearSecrets: []string{"password2"},
 		Members:      []*syncrv1.UnionMember{{RemoteId: member.String(), Path: "m", Mode: syncrv1.UnionUpstreamMode_UNION_UPSTREAM_MODE_NO_CREATE}},
 		Wrapped:      &syncrv1.WrappedRemote{RemoteId: wrapped.String(), Path: "vault"},
+		OauthGrant:   "grant-1",
 	}
 	everyFieldSet(t, in)
 	got, err := remoteInputFromProto(in)
 	if err != nil || got.Name != "Vault" || got.Type != "crypt" || got.Options["suffix"] != "none" || got.Secrets["password"] != "pw" ||
 		!slices.Equal(got.ClearSecrets, []string{"password2"}) ||
 		!slices.Equal(got.Members, []remotes.Member{{RemoteID: member, Path: "m", Mode: backend.UnionNoCreate}}) ||
-		got.Wrapped != (remotes.Wrapped{RemoteID: wrapped, Path: "vault"}) {
+		got.Wrapped != (remotes.Wrapped{RemoteID: wrapped, Path: "vault"}) || got.OAuthGrant != "grant-1" {
 		t.Errorf("remoteInputFromProto = (%+v, %v)", got, err)
 	}
 	// A path alone is kept (the service says the remote is required); a

@@ -387,7 +387,7 @@ func TestCheckBackend(t *testing.T) {
 	// host's identity, among others.
 	for _, b := range []string{
 		"alias", "archive", "cache", "chunker", "combine", "compress", "hasher",
-		"azurefiles", "drive", "oracleobjectstorage", "swift", "http", "hdfs", "sharefile",
+		"azurefiles", "onedrive", "oracleobjectstorage", "swift", "http", "hdfs", "sharefile",
 	} {
 		err := checkBackend(b)
 		if err == nil || !strings.Contains(err.Error(), "not supported by this worker") || !strings.Contains(err.Error(), strconv.Quote(b)) {
@@ -673,6 +673,49 @@ func TestUnionUpstreamHoldingReserved(t *testing.T) {
 		})
 		if (err == nil) != tt.ok || (err != nil && !errors.Is(err, ErrLocalPath)) {
 			t.Errorf("upstream %s: %v", tt.path, err)
+		}
+	}
+}
+
+func TestDriveCredentials(t *testing.T) {
+	t.Parallel()
+	const tok = `{"access_token":"a","token_type":"Bearer","refresh_token":"1//secret-refresh","expiry":"2026-01-01T00:00:00Z"}`
+	ok := remote("gd", "drive", withSecrets("client_id", "id.apps.googleusercontent.com", "client_secret", "s", "token", tok))
+	if _, err := NewBuilder(nil).Remotes([]*syncrv1.RemoteDefinition{ok}); err != nil {
+		t.Errorf("a drive remote with a client and a token: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		def  *syncrv1.RemoteDefinition
+		want string
+	}{
+		"no client":     {remote("gd", "drive", withSecrets("token", tok)), "needs a"},
+		"no secret":     {remote("gd", "drive", withSecrets("client_id", "i", "token", tok)), "needs a"},
+		"no token":      {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s")), "needs a"},
+		"empty token":   {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", "")), "needs a"},
+		"not JSON":      {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", "1//secret-refresh")), "JSON token"},
+		"no refresh":    {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", `{"access_token":"a"}`)), "JSON token"},
+		"empty refresh": {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", `{"refresh_token":""}`)), "JSON token"},
+		"null refresh":  {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", `{"Refresh_Token":null}`)), "JSON token"},
+		"two refreshes": {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", `{"refresh_token":"r","REFRESH_TOKEN":""}`)), "JSON token"},
+		"a JSON array":  {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", "["+tok+"]")), "JSON token"},
+		"token_url": {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", tok),
+			withOptions("token_url", "https://evil.example/token")), "only through Google"},
+		"auth_url": {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", tok),
+			withOptions("Auth-URL", "https://evil.example/auth")), "only through Google"},
+		"client_credentials": {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", tok),
+			withOptions("client_credentials", "true")), "signs in with its token"},
+		"service account": {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", tok,
+			"service_account_credentials", "{}")), "not a service account"},
+		"impersonate": {remote("gd", "drive", withSecrets("client_id", "i", "client_secret", "s", "token", tok),
+			withOptions("impersonate", "someone@example.com")), "not a service account"},
+	} {
+		_, err := NewBuilder(nil).Remotes([]*syncrv1.RemoteDefinition{tc.def})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want an error containing %q", name, err, tc.want)
+			continue
+		}
+		if strings.Contains(err.Error(), "secret-refresh") {
+			t.Errorf("%s: the error %q contains the token", name, err)
 		}
 	}
 }

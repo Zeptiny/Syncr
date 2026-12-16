@@ -133,6 +133,10 @@ func newPolicy() map[string]access {
 		syncrv1connect.RemoteServiceCreateRemoteProcedure: user,
 		syncrv1connect.RemoteServiceUpdateRemoteProcedure: user,
 		syncrv1connect.RemoteServiceDeleteRemoteProcedure: user,
+		// The grant of a sign-in is redeemable only by the user who
+		// started it (oauth.Service).
+		syncrv1connect.RemoteServiceStartRemoteSignInProcedure:    user,
+		syncrv1connect.RemoteServiceCompleteRemoteSignInProcedure: user,
 
 		// Schedules and contacts are owner-only (admins included); the use
 		// cases scope them. SendTestNotification is rate limited by the

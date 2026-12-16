@@ -22,6 +22,9 @@ const (
 	rOldFTP   = "Old FTP"
 	rAzure    = "Azure archive"
 	rGCS      = "GCS backups"
+	// rDrive is the demo Google Drive remote, signed in as a made-up
+	// account (its token is typed, as the API accepts it; the UI signs in).
+	rDrive = "Drive photos"
 )
 
 // Roots of the remote types' demo remotes (see demoRemoteRoots): the SMB
@@ -31,6 +34,7 @@ const (
 	oldFTPRoot   = "pub/backups"
 	azureRoot    = "cold-archive"
 	gcsRoot      = "syncr-demo-backups"
+	driveRoot    = "Syncr/photos"
 )
 
 // demoGCSKey is the demo service account key: a made-up key in the form
@@ -70,6 +74,14 @@ func demoRemoteTypesRemotes() []demoRemote {
 		{owner: ownerAdmin, input: remotes.Input{Name: rGCS, Type: "gcs",
 			Options: map[string]string{"bucket": gcsRoot, "location": "europe-west3", "storage_class": "NEARLINE"},
 			Secrets: map[string]string{"service_account_credentials": demoGCSKey()}}},
+		{owner: ownerAdmin, input: remotes.Input{Name: rDrive, Type: "drive",
+			Options: map[string]string{"path": driveRoot},
+			Secrets: map[string]string{
+				"client_id":     "000000000000-syncrdemo.apps.googleusercontent.com",
+				"client_secret": "GOCSPX-syncr-demo-client-secret",
+				"token": `{"access_token":"ya29.syncr-demo","token_type":"Bearer",` +
+					`"refresh_token":"1//syncr-demo-refresh-token","expiry":"2026-01-01T00:00:00Z"}`,
+			}}},
 	}
 }
 
@@ -106,6 +118,12 @@ func remoteTypesTree(backend string) ([]demoFile, bool) {
 		}, true
 	case "gcs":
 		return resticLayout("restic/laptop"), true
+	case "drive":
+		return []demoFile{
+			{"2024/summer/beach-001.jpg", 4*mib + 300*kib},
+			{"2024/summer/beach-002.jpg", 3*mib + 900*kib},
+			{"2025/birthday/cake.jpg", 5*mib + 100*kib},
+		}, true
 	}
 	return nil, false
 }

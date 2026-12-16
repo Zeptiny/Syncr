@@ -507,12 +507,15 @@ func (b *Builder) addRemote(env *Env, def *syncrv1.RemoteDefinition) ([]string, 
 // path, a union or another crypt remote). "azureblob" and "gcs" (rclone's
 // "google cloud storage", named by its prefix) are supported because their
 // options that sign in as the host are denied (deniedOptions) and a gcs
-// remote must bring its own service account key (checkCredentials); "ftp"
-// and "smb" because they must name their own user. A type is added here
+// remote must bring its own service account key (checkCredentials);
+// "drive" because it must bring its own OAuth client and a token with a
+// refresh token, and may name no other sign-in endpoint or service account
+// (checkCredentials, checkOption); "ftp" and "smb" because they must name
+// their own user. A type is added here
 // only after every one of its options in the pinned rclone has been
 // reviewed: see deniedOptions and TestSupportedBackendOptionsReviewed.
 func SupportedBackends() []string {
-	return []string{"azureblob", "b2", "crypt", "ftp", "gcs", "memory", "s3", "sftp", "smb", "union", "webdav"}
+	return []string{"azureblob", "b2", "crypt", "drive", "ftp", "gcs", "memory", "s3", "sftp", "smb", "union", "webdav"}
 }
 
 // checkBackend rejects backend types that are malformed or not supported.
@@ -599,6 +602,15 @@ func checkCredentials(alias, backend string, vars map[string]string) error {
 			return errors.New("a Google Cloud Storage remote needs a service account key; the worker's own Google credentials are never used")
 		}
 		return checkGCSKey(vars[EnvName(alias, gcsKeyOption)])
+	case "drive":
+		if !set("client_id") || !set("client_secret") || !set("token") {
+			// Without a client rclone signs in with its own shared one;
+			// without a token it would ask someone to sign in (it cannot:
+			// it runs without a terminal). Neither is a remote of the
+			// user's own account.
+			return errors.New(`a Google Drive remote needs a "client_id", a "client_secret" and a "token"; sign in to the account again`)
+		}
+		return checkDriveToken(vars[EnvName(alias, "token")])
 	case "ftp", "smb":
 		if !set("user") {
 			// rclone then sends the worker process's OS account name.
@@ -659,6 +671,35 @@ func checkGCSKey(key string) error {
 	return nil
 }
 
+// checkDriveToken rejects a drive token that is not one JSON object with a
+// non-empty refresh_token string: rclone could not get an access token
+// with it without asking someone to sign in. rclone decodes the token with
+// encoding/json, which matches refresh_token in any case (strings.EqualFold)
+// and keeps the last such member, so every such member must be a non-empty
+// string. The message names the option, never any part of the token.
+func checkDriveToken(tok string) error {
+	notToken := errors.New(`"token" must be the JSON token of a sign-in, with a refresh token; sign in to the account again`)
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(tok), &m); err != nil || m == nil {
+		return notToken
+	}
+	found := false
+	for name, value := range m {
+		if !strings.EqualFold(name, "refresh_token") {
+			continue
+		}
+		var r *string
+		if err := json.Unmarshal(value, &r); err != nil || r == nil || *r == "" {
+			return notToken
+		}
+		found = true
+	}
+	if !found {
+		return notToken
+	}
+	return nil
+}
+
 // lineOptions are the options whose values rclone writes, as they are,
 // into a line of a text protocol: ftp sends "USER <user>" and "PASS <pass>"
 // on its control connection, and "host:port" in an HTTP proxy's CONNECT
@@ -697,6 +738,16 @@ func checkOption(backend, key string) error {
 	}
 	if backend == "union" && (name == "upstreams" || name == "remotes") {
 		return fmt.Errorf("option %q is not allowed; use union_upstreams", key)
+	}
+	if backend == "drive" {
+		switch name {
+		case "auth_url", "token_url":
+			return fmt.Errorf("option %q is not allowed; a Google Drive remote signs in only through Google", key)
+		case "client_credentials":
+			return fmt.Errorf("option %q is not allowed; a Google Drive remote signs in with its token", key)
+		case "service_account_credentials", "impersonate":
+			return fmt.Errorf("option %q is not allowed; a Google Drive remote signs in with its token, not a service account", key)
+		}
 	}
 	if backend == "crypt" {
 		switch name {
