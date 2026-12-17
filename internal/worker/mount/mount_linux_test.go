@@ -100,7 +100,8 @@ func TestLinuxSweep(t *testing.T) {
 }
 
 // TestLinuxCleanup: after rclone ended, a point still mounted is unmounted
-// lazily; one the helper cannot unmount is an error.
+// lazily; one the helper cannot unmount is an error. When rclone did not
+// end the same happens: only the mount table is read and the helper run.
 func TestLinuxCleanup(t *testing.T) {
 	t.Parallel()
 	f := newFakeLinux(t)
@@ -109,19 +110,23 @@ func TestLinuxCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	point := filepath.Join(dir, "0123")
-	if err := f.l.cleanup(t.Context(), point); err != nil || len(f.runs) != 0 {
+	if err := f.l.cleanup(t.Context(), point, true); err != nil || len(f.runs) != 0 {
 		t.Errorf("cleanup of an unmounted point: %v, %q", err, f.runs)
 	}
 	f.table = []string{tableLine(point)}
-	if err := f.l.cleanup(t.Context(), point); err != nil || len(f.runs) != 1 || len(f.table) != 0 {
+	if err := f.l.cleanup(t.Context(), point, true); err != nil || len(f.runs) != 1 || len(f.table) != 0 {
 		t.Errorf("cleanup: %v, runs %q, table %q", err, f.runs, f.table)
 	}
 	f.table, f.failRun = []string{tableLine(point)}, true
-	if err := f.l.cleanup(t.Context(), point); err == nil || !strings.Contains(err.Error(), "not found in /etc/mtab") {
+	if err := f.l.cleanup(t.Context(), point, true); err == nil || !strings.Contains(err.Error(), "not found in /etc/mtab") {
 		t.Errorf("failed cleanup: %v", err)
 	}
 	if ok, err := f.l.mounted(point); !ok || err != nil {
 		t.Errorf("mounted after a failed cleanup = %v, %v", ok, err)
+	}
+	f.runs, f.failRun = nil, false
+	if err := f.l.cleanup(t.Context(), point, false); err != nil || len(f.runs) != 1 || len(f.table) != 0 {
+		t.Errorf("cleanup after rclone did not end: %v, runs %q, table %q", err, f.runs, f.table)
 	}
 }
 

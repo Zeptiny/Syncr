@@ -51,12 +51,20 @@ func TestWindowsMountPoint(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(point, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.cleanup(t.Context(), point); err == nil || !strings.Contains(err.Error(), "not empty") {
+	if err := w.cleanup(t.Context(), point, true); err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Errorf("cleanup of a full leftover: %v", err)
 	}
 	empty := filepath.Join(dir, "trial")
 	if err := os.Mkdir(empty, 0o700); err != nil {
 		t.Fatal(err)
+	}
+	// When rclone did not end the point is left alone, even when empty:
+	// it may still be mounted.
+	if err := w.cleanup(t.Context(), empty, false); !errors.Is(err, errNotEnded) {
+		t.Errorf("cleanup after rclone did not end = %v", err)
+	}
+	if _, err := os.Stat(empty); err != nil {
+		t.Errorf("the point was touched: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "0123.lock"), nil, 0o600); err != nil {
 		t.Fatal(err)

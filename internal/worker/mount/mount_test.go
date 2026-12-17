@@ -43,6 +43,16 @@ func untilStopped(ctx context.Context, spec proc.Spec) (proc.Result, error) {
 	return proc.Result{ExitCode: 0}, &proc.CanceledError{Path: spec.Path, Cause: context.Cause(ctx)}
 }
 
+// neverEnds is an rclone mount that serves until it is stopped and then
+// does not end once killed, so the supervisor gives up on it, as Windows
+// held rclone over WinFsp in termination.
+func neverEnds(ctx context.Context, spec proc.Spec) (proc.Result, error) {
+	<-ctx.Done()
+	return proc.Result{ExitCode: -1}, &proc.CanceledError{
+		Path: spec.Path, ExitCode: -1, Cause: context.Cause(ctx), Abandoned: true, Waited: 20 * time.Second,
+	}
+}
+
 // exits is an rclone mount that prints lines on standard error and exits
 // with code.
 func exits(code int, lines ...string) func(context.Context, proc.Spec) (proc.Result, error) {
@@ -79,14 +89,16 @@ func (c *fakeClock) After(time.Duration) (<-chan time.Time, func()) {
 
 // fakePlatform records what the Mounter asked of the operating system;
 // mounted answers from readyAfter (the poll from which the folder is
-// mounted; 0: never).
+// mounted; 0: never). cleanup answers notEndedErr when rclone did not
+// end.
 type fakePlatform struct {
-	mu         sync.Mutex
-	calls      []string
-	polls      int
-	readyAfter int
-	sweepErr   error
-	static     string
+	mu          sync.Mutex
+	calls       []string
+	polls       int
+	readyAfter  int
+	sweepErr    error
+	notEndedErr error
+	static      string
 }
 
 func (p *fakePlatform) record(call string) {
@@ -115,7 +127,11 @@ func (p *fakePlatform) platform() platform {
 			p.polls++
 			return p.readyAfter > 0 && p.polls >= p.readyAfter, nil
 		},
-		cleanup: func(_ context.Context, point string) error {
+		cleanup: func(_ context.Context, point string, ended bool) error {
+			if !ended {
+				p.record("cleanup " + filepath.Base(point) + " (rclone did not end)")
+				return p.notEndedErr
+			}
 			p.record("cleanup " + filepath.Base(point))
 			return nil
 		},
@@ -189,6 +205,45 @@ func TestMountLifecycle(t *testing.T) {
 	}
 	if got := plat.recorded(); !slices.Equal(got, []string{"sweep 0123", "prepare 0123", "cleanup 0123"}) {
 		t.Errorf("calls = %q", got)
+	}
+}
+
+// TestMountUnmountRcloneDoesNotEnd: when the supervisor gives up on an
+// rclone that does not end once killed, Unmount returns instead of
+// waiting for it, runs the cleanup that knows rclone did not end, and
+// reports that the folder may still be mounted unless that cleanup proved
+// otherwise. Ended counts the stop as asked for.
+func TestMountUnmountRcloneDoesNotEnd(t *testing.T) {
+	t.Parallel()
+	errMounted := errors.New("WinFsp keeps it mounted until rclone's process ends")
+	plat := &fakePlatform{readyAfter: 1, notEndedErr: errMounted}
+	m, _ := newTestMounter(t, neverEnds, plat, newFakeClock(1, false))
+	mt, err := m.Mount(t.Context(), testRequest(filepath.Join(t.TempDir(), "0123")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = mt.Unmount()
+	if !errors.Is(err, errMounted) || err.Error() != "rclone mount did not end within 20s after it was stopped, so the folder may still be mounted: "+errMounted.Error() {
+		t.Errorf("Unmount = %v", err)
+	}
+	if again := mt.Unmount(); !errors.Is(again, err) {
+		t.Errorf("second Unmount = %v, want the first result", again)
+	}
+	if err := mt.Ended(); err != nil {
+		t.Errorf("Ended = %v", err)
+	}
+	if got := plat.recorded(); !slices.Equal(got, []string{"sweep 0123", "prepare 0123", "cleanup 0123 (rclone did not end)"}) {
+		t.Errorf("calls = %q", got)
+	}
+
+	// The cleanup unmounted the folder all the same (Linux's lazy unmount).
+	m, _ = newTestMounter(t, neverEnds, &fakePlatform{readyAfter: 1}, newFakeClock(1, false))
+	mt, err = m.Mount(t.Context(), testRequest(filepath.Join(t.TempDir(), "0123")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mt.Unmount(); err != nil {
+		t.Errorf("Unmount after a cleanup that worked = %v", err)
 	}
 }
 
@@ -400,6 +455,28 @@ func TestDetect(t *testing.T) {
 		want := "a trial mount failed: rclone mount failed (exit code 1): mount helper error: fusermount3: mount failed: Permission denied; " +
 			"Fatal error: failed to mount FUSE fs: fusermount: exit status 1"
 		if ok || reason != want {
+			t.Errorf("Detect = %v, %q", ok, reason)
+		}
+	})
+	t.Run("trial's rclone does not end", func(t *testing.T) {
+		t.Parallel()
+		plat := &fakePlatform{readyAfter: 1, notEndedErr: errors.New("WinFsp keeps it mounted until rclone's process ends")}
+		m, _ := newTestMounter(t, neverEnds, plat, newFakeClock(1, false))
+		ok, reason := m.Detect(t.Context(), opts(t))
+		want := "a trial mount failed: the trial mount worked but could not be unmounted: rclone mount did not end within 20s after it was stopped, " +
+			"so the folder may still be mounted: WinFsp keeps it mounted until rclone's process ends"
+		if ok || reason != want {
+			t.Errorf("Detect = %v, %q\nwant %q", ok, reason, want)
+		}
+		if got := plat.recorded(); !slices.Equal(got, []string{"static", "sweep trial", "prepare trial", "cleanup trial (rclone did not end)"}) {
+			t.Errorf("calls = %q", got)
+		}
+	})
+	t.Run("trial's rclone does not end, unmounted anyway", func(t *testing.T) {
+		t.Parallel()
+		// Linux: the lazy unmount detached the mount the stuck rclone held.
+		m, _ := newTestMounter(t, neverEnds, &fakePlatform{readyAfter: 1}, newFakeClock(1, false))
+		if ok, reason := m.Detect(t.Context(), opts(t)); !ok || reason != "" {
 			t.Errorf("Detect = %v, %q", ok, reason)
 		}
 	})

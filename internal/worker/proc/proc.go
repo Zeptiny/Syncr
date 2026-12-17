@@ -14,8 +14,15 @@
 //   - Cancellation. When ctx is done the child is asked to stop (SIGINT to
 //     the child on Unix; on Windows it is killed immediately) and killed
 //     after the grace period if it is still running. Pipes left open by
-//     orphaned grandchildren are closed after the same grace period, so Run
-//     never hangs.
+//     orphaned grandchildren are closed after the same grace period. A
+//     killed process can still take any time to end: one held in the kernel
+//     (a file system server such as rclone mount, whose driver still has
+//     requests of it) ends only when the kernel lets it, and waiting for its
+//     exit cannot be bounded (exec.Cmd.WaitDelay bounds the pipes, not
+//     Process.Wait). So Run gives up on a child that has not ended
+//     Options.KillWait after it was killed, and returns a *CanceledError
+//     with Abandoned set: Run returns at most GracePeriod plus KillWait
+//     after ctx is done.
 //   - Whole process trees. A run is over only when every process the child
 //     started is gone too: once the child has exited (on its own, after the
 //     stop request or killed after the grace period), what is left of its
@@ -54,6 +61,7 @@ import (
 // Defaults for Options.
 const (
 	DefaultGracePeriod  = 10 * time.Second
+	DefaultKillWait     = 10 * time.Second
 	DefaultMaxLineBytes = 1 << 20 // 1 MiB
 )
 
@@ -72,6 +80,11 @@ type Options struct {
 	// grandchildren. Zero means DefaultGracePeriod.
 	GracePeriod time.Duration
 
+	// KillWait is how long Run waits for a child to end once it was killed
+	// (GracePeriod after ctx was done) before it gives up on it and returns
+	// (CanceledError.Abandoned). Zero means DefaultKillWait.
+	KillWait time.Duration
+
 	// MaxLineBytes caps the length of a delivered line; longer lines are
 	// truncated (Line.Truncated) and the rest of the line is discarded.
 	// Zero means DefaultMaxLineBytes.
@@ -88,9 +101,14 @@ type Options struct {
 type Supervisor struct {
 	environ      func() []string
 	gracePeriod  time.Duration
+	killWait     time.Duration
 	maxLineBytes int
 	log          *slog.Logger
 	life         lifetime
+	// startChild starts the child and returns the channel that receives
+	// the result of waiting for it: life.startChild, which tests wrap to
+	// play a child that does not end.
+	startChild func(cmd *exec.Cmd, t *tree, log *slog.Logger) (<-chan error, error)
 }
 
 // New returns a Supervisor configured by opts.
@@ -98,9 +116,11 @@ func New(opts Options) *Supervisor {
 	s := &Supervisor{
 		environ:      opts.Environ,
 		gracePeriod:  opts.GracePeriod,
+		killWait:     opts.KillWait,
 		maxLineBytes: opts.MaxLineBytes,
 		log:          opts.Logger,
 	}
+	s.startChild = s.life.startChild
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
@@ -109,6 +129,9 @@ func New(opts Options) *Supervisor {
 	}
 	if s.gracePeriod <= 0 {
 		s.gracePeriod = DefaultGracePeriod
+	}
+	if s.killWait <= 0 {
+		s.killWait = DefaultKillWait
 	}
 	if s.maxLineBytes <= 0 {
 		s.maxLineBytes = DefaultMaxLineBytes
@@ -177,13 +200,15 @@ type Result struct {
 }
 
 // Run starts the child described by spec and blocks until it has exited and
-// all its output has been delivered.
+// all its output has been delivered, or, once ctx is done, until it gave up
+// on a child that did not end when killed (CanceledError.Abandoned).
 //
 // Errors:
 //   - *StartError: the process could not be started (missing binary,
 //     permissions, invalid Spec). No callbacks were called.
 //   - *CanceledError: ctx was done before the child exited on its own; it
-//     unwraps to context.Cause(ctx).
+//     unwraps to context.Cause(ctx). With Abandoned set, the child had not
+//     ended when Run returned.
 //   - *ExitError: the child exited unsuccessfully on its own.
 //   - any other error: the child exited successfully but output could not be
 //     fully collected (e.g. a grandchild kept the pipes open past the grace
@@ -227,24 +252,39 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 	}
 
 	start := time.Now()
-	waitDone, err := s.life.startChild(cmd, t, s.log)
+	waitDone, err := s.startChild(cmd, t, s.log)
 	if err != nil {
 		if ctx.Err() != nil {
 			return res, &CanceledError{Path: spec.Path, ExitCode: -1, Cause: context.Cause(ctx)}
 		}
 		return res, &StartError{Path: spec.Path, Err: err}
 	}
+	pid := cmd.Process.Pid
 
-	// If a callback panics before Wait returned, kill the child and keep
-	// draining in the background so the copy goroutines and Wait can finish.
-	waited := false
+	// If a callback panics, or Run gives up on a child that does not end,
+	// before Wait returned, kill the child and keep draining in the
+	// background so the copy goroutines and Wait can finish whenever the
+	// child does. No callback is called from then on.
+	waited, abandoned := false, false
 	defer func() {
-		if !waited {
-			_ = cmd.Process.Kill()
-			go drain(lines, waitDone)
+		if waited {
+			return
 		}
+		_ = cmd.Process.Kill()
+		go func() {
+			err := drain(lines, waitDone)
+			if abandoned {
+				s.log.Info("a tool process that did not end when it was killed has ended",
+					"tool", name, "pid", pid, "error", errString(err))
+			}
+		}()
 	}()
 
+	// Once ctx is done, exec stops the child (configureCmd's Cancel) and
+	// kills it after grace (WaitDelay); Run gives up on it killWait later.
+	stopWait := grace + s.killWait
+	done := ctx.Done()
+	var giveUp <-chan time.Time
 	var waitErr error
 	for !waited {
 		select {
@@ -252,6 +292,15 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 			l.deliver()
 		case waitErr = <-waitDone:
 			waited = true
+		case <-done:
+			done = nil
+			giveUp = time.After(stopWait)
+		case <-giveUp:
+			abandoned = true
+			s.log.Warn("a tool process did not end after it was stopped and killed; it may still be running",
+				"tool", name, "pid", pid, "waited", stopWait.String())
+			res.Duration = time.Since(start)
+			return res, &CanceledError{Path: spec.Path, ExitCode: -1, Cause: context.Cause(ctx), Abandoned: true, Waited: stopWait}
 		}
 	}
 	// Wait has returned, so the copy goroutines have finished every Write:
@@ -284,15 +333,23 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 	return res, fmt.Errorf("proc: %s: %w", name, waitErr)
 }
 
-// drain discards lines until Wait has returned. It runs only after a
-// callback panicked.
-func drain(lines <-chan streamLine, waitDone <-chan error) {
+// drain discards lines until Wait has returned, and returns Wait's result.
+// It runs only after a callback panicked or Run gave up on the child, when
+// there is no caller to report to.
+func drain(lines <-chan streamLine, waitDone <-chan error) error {
 	for {
 		select {
 		case <-lines:
 		case err := <-waitDone:
-			_ = err // Run already panicked; there is no caller to report to
-			return
+			return err
 		}
 	}
+}
+
+// errString is err's message, or "" for nil.
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

@@ -97,8 +97,10 @@ func (l *linuxMount) prepare(point string) error {
 
 // cleanup unmounts point lazily if it is still mounted after rclone ended
 // (rclone was killed before it could unmount), and fails if it stays
-// mounted.
-func (l *linuxMount) cleanup(ctx context.Context, point string) error {
+// mounted. It reads only the mount table and runs the helper, never
+// touching point, so it runs the same when rclone did not end: the lazy
+// unmount detaches a mount that a stuck rclone still holds.
+func (l *linuxMount) cleanup(ctx context.Context, point string, _ bool) error {
 	ok, err := l.mounted(point)
 	if err != nil || !ok {
 		return err
