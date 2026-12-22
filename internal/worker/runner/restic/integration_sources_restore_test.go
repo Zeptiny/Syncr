@@ -64,10 +64,11 @@ func TestIntegrationRestoreKeepsOutOfSources(t *testing.T) {
 	}
 	before := dirState(t, sources)
 
+	var excludes []string
 	restore := func(sub string, paths ...string) error {
 		_, _, err := h.run(t.Context(), func(s *syncrv1.JobSpec) {
 			s.Operation = &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
-				Repository: h.repo(itPassword), SnapshotId: id, Target: h.root, Subfolder: sub, Paths: paths,
+				Repository: h.repo(itPassword), SnapshotId: id, Target: h.root, Subfolder: sub, Paths: paths, Excludes: excludes,
 				Overwrite: syncrv1.ResticRestoreOverwrite_RESTIC_RESTORE_OVERWRITE_ALWAYS,
 			}}
 		})
@@ -99,6 +100,14 @@ func TestIntegrationRestoreKeepsOutOfSources(t *testing.T) {
 	if data, err := os.ReadFile(h.local("var", "lib", "other", "x.txt")); err != nil || string(data) != "x" {
 		t.Errorf("whole snapshot: x.txt = %q, %v", data, err)
 	}
+
+	// The user's patterns cannot take Syncr's back.
+	excludes = []string{"*.log", "!*", "!/var/lib/syncr/sources", "!/var/lib/syncr/sources/**"}
+	if err := restore(""); err != nil {
+		t.Fatal(err)
+	}
+	unchanged("whole snapshot with negated excludes")
+	excludes = nil
 
 	// 2. A subfolder and a selected item beside the folder.
 	if err := restore("/srv/x", "/srv/x/var/lib/other"); err != nil {

@@ -24,7 +24,7 @@ func TestRestoreKeepsOutOfSources(t *testing.T) {
 	for _, tt := range []struct {
 		name, goos, target, sub string
 		paths, includes         []string
-		excludes                []string // Syncr's, then the user's
+		excludes                []string // Syncr's, after the user's
 		refused                 string
 	}{
 		{name: "whole snapshot into the root", target: ".", excludes: []string{"/var/lib/syncr/sources", "/disk/syncr/sources"}},
@@ -74,7 +74,7 @@ func TestRestoreKeepsOutOfSources(t *testing.T) {
 			}
 			te.sup.exited(0)
 			op := &syncrv1.ResticRestore{SnapshotId: "latest", Target: te.local(filepath.FromSlash(tt.target)), Subfolder: tt.sub,
-				Paths: tt.paths, Includes: tt.includes, Excludes: []string{"*.log"}}
+				Paths: tt.paths, Includes: tt.includes, Excludes: []string{"*.log", "!/var/**"}}
 			if len(tt.paths) > 0 || len(tt.includes) > 0 {
 				op.Excludes = nil // restic refuses both
 			}
@@ -97,7 +97,7 @@ func TestRestoreKeepsOutOfSources(t *testing.T) {
 			}
 			want := slices.Clone(tt.excludes)
 			if len(tt.paths) == 0 && len(tt.includes) == 0 {
-				want = append(want, "*.log")
+				want = append([]string{"*.log", "!/var/**"}, tt.excludes...)
 			}
 			if !slices.Equal(excludes, want) {
 				t.Errorf("excludes = %q, want %q (args %q)", excludes, want, te.sup.spec.Args)

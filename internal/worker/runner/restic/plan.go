@@ -173,6 +173,9 @@ func planBackup(e *engine, spec *syncrv1.JobSpec) (command, error) {
 			paths = append(paths, read.use)
 		}
 	}
+	// After the user's patterns, which they must win over: restic's last
+	// match decides, and a pattern that starts with "!" takes back what an
+	// earlier one left out. No pattern takes back --exclude-if-present.
 	if e.holdsSources(paths) {
 		args = append(args, "--exclude-if-present="+sourcestate.MarkerName)
 	}
@@ -418,17 +421,19 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		trees = append(trees, tree)
 		args = append(args, "--include="+includePattern(tree, e.goos))
 	}
-	keepOut, err := e.restoreKeepsOutOfReserved(target, op, trees)
-	if err != nil {
-		return command{}, err
-	}
-	args = append(args, keepOut...)
 	for _, pat := range op.GetExcludes() {
 		if err := checkText("exclude pattern", pat); err != nil {
 			return command{}, err
 		}
 		args = append(args, "--exclude="+pat)
 	}
+	// After the user's patterns: a pattern that starts with "!" takes back
+	// what an earlier one left out, and the last match decides.
+	keepOut, err := e.restoreKeepsOutOfReserved(target, op, trees)
+	if err != nil {
+		return command{}, err
+	}
+	args = append(args, keepOut...)
 	if op.GetVerify() {
 		args = append(args, "--verify")
 	}
@@ -453,7 +458,9 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 // target>" (localfs.Inside: as written and resolved):
 //
 //   - a restore of everything gets an --exclude of each such path, escaped
-//     as a literal (restic leaves out an excluded folder's contents too);
+//     as a literal (restic leaves out an excluded folder's contents too).
+//     It must follow the user's own patterns, so that one that starts with
+//     "!" cannot take it back;
 //   - restic refuses --exclude with --include, so a restore of selected
 //     items (trees, relative as restic matches them) is checked instead:
 //     it may go on when no item is, holds or lies inside such a path

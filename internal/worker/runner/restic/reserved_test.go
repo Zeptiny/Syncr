@@ -79,10 +79,12 @@ func TestBackupLeavesReservedOut(t *testing.T) {
 	} {
 		re.sup.exited(0)
 		re.sup.stdout = fixture(t, "backup_summary.out")
-		if _, _, err := re.run(backupSpec(remoteRepo(), &syncrv1.ResticBackup{Paths: []string{tt.path}})); err != nil {
+		// The user's own patterns come first: "!" would take back an
+		// exclude before it.
+		if _, _, err := re.run(backupSpec(remoteRepo(), &syncrv1.ResticBackup{Paths: []string{tt.path}, Excludes: []string{"!*"}})); err != nil {
 			t.Fatal(err)
 		}
-		if got := keepOutFlags(re.testEnv); !slices.Equal(got, tt.want) {
+		if got := keepOutFlags(re.testEnv); !slices.Equal(got, append([]string{"--exclude=!*"}, tt.want...)) {
 			t.Errorf("backup of %s: flags %q, want %q", tt.path, got, tt.want)
 		}
 	}
