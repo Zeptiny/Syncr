@@ -915,7 +915,8 @@ func insideTree(p, sub string) bool {
 // to 64 hex digits), the absolute local target, at most 1000 selected
 // tree paths, one subfolder, or selected paths inside one subfolder (they
 // then land in the target as they were in the subfolder), the exclude
-// patterns and the overwrite behavior.
+// patterns, which cannot be combined with selected paths (restic refuses
+// --exclude with --include), and the overwrite behavior.
 func (ResticRestore) Check(def *syncrv1.JobDefinition) (Refs, error) {
 	op := def.GetResticRestore()
 	var v domain.Validation
@@ -947,7 +948,11 @@ func (ResticRestore) Check(def *syncrv1.JobDefinition) (Refs, error) {
 			v.Add(restoreField+".subfolder", msg)
 		}
 	}
-	checkExcludes(&v, restoreField+".excludes", op.GetExcludes())
+	if len(op.GetPaths()) > 0 && len(op.GetExcludes()) > 0 {
+		v.Add(restoreField+".excludes", "cannot be used when restoring selected items: restic restores either the chosen items or everything but the excluded ones")
+	} else {
+		checkExcludes(&v, restoreField+".excludes", op.GetExcludes())
+	}
 	if _, ok := syncrv1.ResticRestoreOverwrite_name[int32(op.GetOverwrite())]; !ok {
 		v.Add(restoreField+".overwrite", "is not a known overwrite behavior")
 	}

@@ -413,6 +413,10 @@ From the snapshot browser:
   selected items back where they were. It is not offered for a
   [snapshot of a remote](#restoring).
 
+**Exclude** patterns leave files out of a restore of a whole snapshot or
+of a folder. They cannot be used with selected items (restic takes either
+the items or the excludes): restore the folder that holds them instead.
+
 The target is a folder of the worker, inside its `local_roots`. The sheet
 proposes the worker and target you used last for this repository (kept in
 your browser), as long as that worker is online.

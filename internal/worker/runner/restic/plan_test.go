@@ -108,10 +108,18 @@ func TestArgs(t *testing.T) {
 			return remoteSpec(func(s *syncrv1.JobSpec) {
 					s.Operation = &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
 						Repository: remoteRepo(), SnapshotId: "948693b6", Target: target,
-						Includes: []string{"/srv/docs"}, Excludes: []string{"*.log"}, Verify: true,
+						Includes: []string{"/srv/docs"}, Verify: true,
 					}}
 				}), append(remoteGlobals(true), "restore", "--target="+target,
-					"--include=/srv/docs", "--exclude=*.log", "--verify", "--", "948693b6")
+					"--include=/srv/docs", "--verify", "--", "948693b6")
+		}},
+		{"restore but for some files", func(te *testEnv) (*syncrv1.JobSpec, []string) {
+			target := te.local("restore")
+			return remoteSpec(func(s *syncrv1.JobSpec) {
+				s.Operation = &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
+					Repository: remoteRepo(), SnapshotId: "948693b6", Target: target, Subfolder: "/srv", Excludes: []string{"*.log"},
+				}}
+			}), append(remoteGlobals(true), "restore", "--target="+target, "--exclude=*.log", "--", "948693b6:/srv")
 		}},
 		{"snapshots", func(*testEnv) (*syncrv1.JobSpec, []string) {
 			return remoteSpec(func(s *syncrv1.JobSpec) {
@@ -266,6 +274,20 @@ func TestInvalidSpecs(t *testing.T) {
 			return remoteSpec(func(s *syncrv1.JobSpec) {
 				s.Operation = &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
 					Repository: remoteRepo(), SnapshotId: "latest:/etc", Target: te.local("r"),
+				}}
+			})
+		}, invalid},
+		{"restore of selected items with excludes", func(te *testEnv) *syncrv1.JobSpec {
+			return remoteSpec(func(s *syncrv1.JobSpec) {
+				s.Operation = &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
+					Repository: remoteRepo(), SnapshotId: "latest", Target: te.local("r"), Paths: []string{"/srv/a"}, Excludes: []string{"*.tmp"},
+				}}
+			})
+		}, invalid},
+		{"restore with includes and excludes", func(te *testEnv) *syncrv1.JobSpec {
+			return remoteSpec(func(s *syncrv1.JobSpec) {
+				s.Operation = &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
+					Repository: remoteRepo(), SnapshotId: "latest", Target: te.local("r"), Includes: []string{"*.txt"}, Excludes: []string{"*.tmp"},
 				}}
 			})
 		}, invalid},

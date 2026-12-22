@@ -344,6 +344,10 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 	if op.GetTarget() == "" {
 		return command{}, invalid("restore needs a target directory")
 	}
+	if len(op.GetPaths())+len(op.GetIncludes()) > 0 && len(op.GetExcludes()) > 0 {
+		// restic refuses --exclude with --include.
+		return command{}, invalid("a restore of selected items or include patterns cannot have exclude patterns")
+	}
 	target, err := e.resolve("restore target", op.GetTarget())
 	if err != nil {
 		return command{}, err

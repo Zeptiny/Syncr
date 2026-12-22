@@ -41,8 +41,8 @@ func TestRestoreArgs(t *testing.T) {
 		{"windows subfolder keeps the tree form", "windows", &syncrv1.ResticRestore{SnapshotId: "1a2b3c4d", Subfolder: "/C/Users/ada"},
 			[]string{"--", "1a2b3c4d:/C/Users/ada"}},
 		{"selected paths", "linux", &syncrv1.ResticRestore{
-			SnapshotId: "1a2b3c4d", Paths: []string{"/srv/docs", "/srv/[x]*?.txt", `/srv/back\slash`}, Excludes: []string{"*.log"}, Verify: true,
-		}, []string{"--include=/srv/docs", "--include=/srv/[[]x][*][?].txt", `--include=/srv/back[\\]slash`, "--exclude=*.log", "--verify", "--", "1a2b3c4d"}},
+			SnapshotId: "1a2b3c4d", Paths: []string{"/srv/docs", "/srv/[x]*?.txt", `/srv/back\slash`}, Verify: true,
+		}, []string{"--include=/srv/docs", "--include=/srv/[[]x][*][?].txt", `--include=/srv/back[\\]slash`, "--verify", "--", "1a2b3c4d"}},
 		{"selected paths on windows", "windows", &syncrv1.ResticRestore{SnapshotId: "1a2b3c4d", Paths: []string{"/C/Users/ada/a*b"}},
 			[]string{"--include=/C/Users/ada/a[*]b", "--", "1a2b3c4d"}},
 		{"selected paths of a subfolder", "linux", &syncrv1.ResticRestore{
