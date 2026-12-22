@@ -1212,6 +1212,20 @@ func (q *Queries) SetScheduleEnabled(ctx context.Context, arg SetScheduleEnabled
 	return i, err
 }
 
+const shareContacts = `-- name: ShareContacts :exec
+SELECT id FROM contacts WHERE id = ANY ($1::uuid[]) ORDER BY id FOR KEY SHARE
+`
+
+// Locks the contacts a schedule is to be linked to before its links are
+// replaced (UpdateSchedule): DeleteContact locks the contact first and then
+// deletes its links, so changing a link first and locking the contact with
+// the new link's foreign key check would deadlock with it. FOR KEY SHARE is
+// what that check takes. A contact that is gone is left to the check.
+func (q *Queries) ShareContacts(ctx context.Context, ids []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, shareContacts, ids)
+	return err
+}
+
 const supersedePendingRun = `-- name: SupersedePendingRun :exec
 UPDATE schedule_runs SET
     status = 'missed', reason = $1::text, message = $2::text,

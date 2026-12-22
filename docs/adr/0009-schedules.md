@@ -180,7 +180,10 @@ the status plus the optional auto-pause; `UpdateSchedule` locks the row
 cancelled. Every transaction that writes a schedule's runs locks the
 schedule row first, then the runs (`UpdateRun` and `AddRun` lock the
 schedule before touching a run), so an auto-pause racing a user's pause
-cannot deadlock. A deadlock or serialization failure that still happens
+cannot deadlock. The notification outbox follows the same order when it
+commits a job's or run's outcome (ADR 0010), and `UpdateSchedule` locks the
+contacts it links to before it replaces the links, as deleting a contact
+does. A deadlock or serialization failure that still happens
 (e.g. with other tables) maps to `ErrConflict`, a lost race the caller
 retries. The races (fires, open runs, launch claims, the lock order) are
 covered by integration tests across two connection pools.

@@ -4,11 +4,14 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/Zeptiny/Syncr/internal/app/contacts"
 	"github.com/Zeptiny/Syncr/internal/app/jobs"
@@ -348,6 +351,78 @@ func TestOutboxCommitRacesContactDelete(t *testing.T) {
 		if os, _ := f.s.PendingJobOutcomes(ctx, -1); len(os) != 0 {
 			t.Errorf("round %d: the job was not marked: %+v", i, os)
 		}
+	}
+}
+
+// TestOutboxCommitLocksScheduleFirst checks the lock order of the outbox
+// and DeleteSchedule: the schedule before its jobs and runs. While the
+// schedule's delete holds the schedule, the commit of an outcome waits
+// without holding the job or run, so the delete goes on instead of
+// deadlocking.
+func TestOutboxCommitLocksScheduleFirst(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"job", "run"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			f := newOutboxFixture(t)
+			ctx := t.Context()
+			c := f.contact("ops", true)
+			sc := f.schedule("nightly")
+			var (
+				commit func() (int, error)
+				lock   string
+				id     pgtype.UUID
+			)
+			if source == "job" {
+				j := f.job(domain.JobFailed, sc, testTime())
+				d := f.delivery(c, j, notifications.JobDedupeKey(j, domain.EventFailed))
+				d.ScheduleID = sc
+				commit = func() (int, error) { return f.s.CommitJobOutcome(ctx, j, []notifications.Delivery{d}, testTime()) }
+				lock, id = `SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE NOWAIT`, pgID(j)
+			} else {
+				r := f.run(sc, "missed", "worker_offline", testTime())
+				d := f.delivery(c, domain.JobID{}, notifications.RunDedupeKey(r, domain.EventMissed))
+				d.ScheduleID, d.Event = sc, domain.EventMissed
+				commit = func() (int, error) { return f.s.CommitRunOutcome(ctx, r, []notifications.Delivery{d}, testTime()) }
+				lock, id = `SELECT 1 FROM schedule_runs WHERE id = $1 FOR UPDATE NOWAIT`, pgID(r)
+			}
+
+			// DeleteSchedule, stopped after it locked the schedule and
+			// before it changes the schedule's jobs and runs.
+			del, err := f.s.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = del.Rollback(context.WithoutCancel(ctx)) }()
+			if _, err := del.Exec(ctx, `SELECT 1 FROM schedules WHERE id = $1 FOR UPDATE`, pgID(sc)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := commit()
+				done <- err
+			}()
+			waitUntilBlocked(t, f.s, done, "the commit")
+			if _, err := del.Exec(ctx, lock, id); err != nil {
+				t.Fatalf("the %s is locked while its outcome's commit waits for the schedule: %v", source, err)
+			}
+			if _, err := del.Exec(ctx, `DELETE FROM schedules WHERE id = $1`, pgID(sc)); err != nil {
+				t.Fatal(err)
+			}
+			if err := del.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			// The delivery names a schedule that is gone: nothing is
+			// committed, and the planner reads the outcome again.
+			if err := <-done; !errors.Is(err, domain.ErrNotFound) {
+				t.Errorf("commit after the schedule's delete = %v, want ErrNotFound", err)
+			}
+			if source == "job" {
+				if os, err := f.s.PendingJobOutcomes(ctx, -1); err != nil || len(os) != 1 || !os[0].ScheduleID.IsZero() {
+					t.Errorf("pending outcomes = %+v, %v; want the job, without its schedule", os, err)
+				}
+			}
+		})
 	}
 }
 

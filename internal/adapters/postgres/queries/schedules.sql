@@ -88,6 +88,14 @@ SELECT s.id FROM schedules s
 WHERE s.id = (SELECT r.schedule_id FROM schedule_runs r WHERE r.id = sqlc.arg(run_id)::uuid)
 FOR NO KEY UPDATE OF s;
 
+-- name: ShareContacts :exec
+-- Locks the contacts a schedule is to be linked to before its links are
+-- replaced (UpdateSchedule): DeleteContact locks the contact first and then
+-- deletes its links, so changing a link first and locking the contact with
+-- the new link's foreign key check would deadlock with it. FOR KEY SHARE is
+-- what that check takes. A contact that is gone is left to the check.
+SELECT id FROM contacts WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR KEY SHARE;
+
 -- name: UpdateSchedule :one
 -- The configuration of a schedule locked by LockSchedule. next_run_at is
 -- only written when reschedule is set, so an edit racing a fire cannot

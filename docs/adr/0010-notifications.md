@@ -70,7 +70,9 @@ migration marks all earlier history as notified).
 1. **Planning.** The planner reads the outcomes with `notified_at IS NULL`,
    with their subscribers, and builds one delivery per subscriber whose
    events contain the outcome's event. `CommitJobOutcome` and
-   `CommitRunOutcome` are one transaction each. They lock the source row,
+   `CommitRunOutcome` are one transaction each. They lock the deliveries'
+   schedule (`FOR KEY SHARE`) and then the source row, the order in which
+   deleting a schedule locks them, so the two cannot deadlock. Then they
    insert the deliveries with `ON CONFLICT (contact_id, dedupe_key) DO
    NOTHING`, and set `notified_at`. The dedupe key is `job:<id>:<event>` or
    `run:<id>:<event>`. A crash anywhere just re-plans, concurrent planners

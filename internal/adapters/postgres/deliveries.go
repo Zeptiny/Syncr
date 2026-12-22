@@ -22,11 +22,14 @@ var _ notifications.Repository = (*Store)(nil)
 // The outbox is the deliveries table plus the notified_at marks of jobs and
 // schedule_runs.
 //
-//   - Commit*Outcome is one transaction: it locks the source row (FOR NO
-//     KEY UPDATE, so concurrent commits of one outcome run one after the
-//     other), inserts the deliveries (ON CONFLICT on the (contact_id,
-//     dedupe_key) index DO NOTHING; skipped if the contact is gone, which
-//     the insert checks under FOR KEY SHARE) and sets notified_at.
+//   - Commit*Outcome is one transaction: it locks the deliveries' schedule
+//     (FOR KEY SHARE, before anything else: DeleteSchedule locks the
+//     schedule first and then its jobs and runs, so the other order would
+//     deadlock with it) and the source row (FOR NO KEY UPDATE, so
+//     concurrent commits of one outcome run one after the other), inserts
+//     the deliveries (ON CONFLICT on the (contact_id, dedupe_key) index DO
+//     NOTHING; skipped if the contact is gone, which the insert checks
+//     under FOR KEY SHARE) and sets notified_at.
 //   - ClaimDeliveries is one statement: the due rows are locked FOR UPDATE
 //     SKIP LOCKED in a materialized CTE and updated to sending, so
 //     concurrent claims (goroutines, pools, controllers) are disjoint.
@@ -179,20 +182,30 @@ func (s *Store) CommitRunOutcome(ctx context.Context, id domain.ScheduleRunID, d
 	})
 }
 
-// commitOutcome locks a source row (no row: ErrNotFound), inserts ds and
-// marks the source notified, in one transaction. It returns how many
-// deliveries it inserted.
+// commitOutcome locks the schedules of ds and then a source row (no row:
+// ErrNotFound), inserts ds and marks the source notified, in one
+// transaction. It returns how many deliveries it inserted.
 func (s *Store) commitOutcome(ctx context.Context, op string, ds []notifications.Delivery, lock, mark func(*db.Queries) error) (int, error) {
 	params := make([]db.InsertDeliveryParams, len(ds))
+	var scheduleIDs []domain.ScheduleID
 	for i, d := range ds {
 		p, err := insertDeliveryParams(d)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", op, err)
 		}
 		params[i] = p
+		if !d.ScheduleID.IsZero() {
+			scheduleIDs = append(scheduleIDs, d.ScheduleID)
+		}
 	}
+	scheduleIDs = sortedUniqueIDs(scheduleIDs) // normally one
 	inserted := 0
 	err := s.inTx(ctx, op, func(q *db.Queries) error {
+		if len(scheduleIDs) > 0 {
+			if err := q.ShareOutcomeSchedules(ctx, pgIDs(scheduleIDs)); err != nil {
+				return mapErr(op, err)
+			}
+		}
 		if err := lock(q); err != nil {
 			return mapErr(op, err)
 		}
