@@ -3,8 +3,9 @@
 A **remote** is a place jobs read from and write to: a bucket, a server, a
 share, or a folder on a worker. Add one under **Remotes, Add remote** and
 pick its type. The form comes from the type: required fields first, the
-rest under **Advanced options**. **Test remote** lists the remote's root on
-a worker before you save.
+rest under **Advanced options**. A list of choices that may stay empty
+offers **Not set**: the storage's own default then applies. **Test remote**
+lists the remote's root on a worker before you save.
 
 Remotes are private: only their owner sees and uses them, admins included.
 Passwords, keys and other secrets are write-only: Syncr stores them

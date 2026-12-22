@@ -190,24 +190,26 @@ export function BoolField({ field, idPrefix }: FieldProps) {
   );
 }
 
-/** EnumField edits ENUM fields with a select. */
+/** NOT_SET is the select's value for no choice: its items cannot have an empty one. */
+const NOT_SET = "__not_set__";
+
+/**
+ * EnumField edits ENUM fields with a select. A field that may stay empty
+ * and has no default also offers "Not set", so a choice can be taken back;
+ * the form's value is then empty, and the option is left out when saving.
+ */
 export function EnumField({ field, idPrefix }: FieldProps) {
   const { form, path, error, id } = useFieldState(field, idPrefix);
+  const optional = isOptional(field);
   return (
-    <FieldShell
-      id={id}
-      label={field.label}
-      optional={isOptional(field)}
-      help={field.help}
-      error={error}
-    >
+    <FieldShell id={id} label={field.label} optional={optional} help={field.help} error={error}>
       <Controller
         control={form.control}
         name={path}
         render={({ field: f }) => (
           <Select
-            value={typeof f.value === "string" && f.value ? f.value : undefined}
-            onValueChange={f.onChange}
+            value={typeof f.value === "string" && f.value ? f.value : optional ? NOT_SET : ""}
+            onValueChange={(v) => f.onChange(v === NOT_SET ? "" : v)}
           >
             <SelectTrigger
               id={id}
@@ -218,6 +220,7 @@ export function EnumField({ field, idPrefix }: FieldProps) {
               <SelectValue placeholder={field.placeholder || "Choose…"} />
             </SelectTrigger>
             <SelectContent>
+              {optional && <SelectItem value={NOT_SET}>Not set</SelectItem>}
               {field.choices.map((c) => (
                 <SelectItem key={c.value} value={c.value}>
                   {c.label || c.value}
