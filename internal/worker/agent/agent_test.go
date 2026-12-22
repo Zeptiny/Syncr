@@ -993,3 +993,24 @@ func TestResultTextIsValidUTF8(t *testing.T) {
 		}
 	})
 }
+
+// TestTruncatedForgetOutputKeepsItsCount: the count of kept snapshots says
+// what a retention left, however long the list of removed ones is.
+func TestTruncatedForgetOutputKeepsItsCount(t *testing.T) {
+	t.Parallel()
+	ids := make([]string, 100)
+	for i := range ids {
+		ids[i] = strings.Repeat("a", 64)
+	}
+	const limit = outputSlack + 1000
+	out, warning := limitOutput(&syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticForget{
+		ResticForget: &syncrv1.ResticForgetOutput{RemovedSnapshotIds: ids, KeptCount: 42},
+	}}, limit)
+	got := out.GetResticForget()
+	if n := len(got.GetRemovedSnapshotIds()); n == 0 || n == len(ids) || !strings.Contains(warning, "of 100 removed snapshots") {
+		t.Errorf("%d IDs, warning %q", n, warning)
+	}
+	if got.GetKeptCount() != 42 || proto.Size(out) > limit {
+		t.Errorf("KeptCount = %d, size %d", got.GetKeptCount(), proto.Size(out))
+	}
+}
