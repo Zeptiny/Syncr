@@ -277,6 +277,50 @@ func TestHeartbeatAndAuth(t *testing.T) {
 	})
 }
 
+// TestDefaultClientSpeaksHTTP1: over HTTP/2 every call would share one
+// connection, and stay on it after the network silently dropped it (ADR
+// 0002), even though the controller offers it.
+func TestDefaultClientSpeaksHTTP1(t *testing.T) {
+	t.Parallel()
+	ctrl := newFakeController()
+	h := ctrl.handler()
+	protos := make(chan string, 64)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case protos <- r.Proto:
+		default:
+		}
+		h.ServeHTTP(w, r)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	a, core, tr := setup(t, ctrl, stepRunner{}, func(o *Options) {
+		o.ControllerURL, o.HTTPClient, o.RootCAs = srv.URL, nil, roots
+	})
+	defer shutdownAgent(t, a)
+	stop := run(t, tr)
+	for range 2 { // a Report and a Poll
+		select {
+		case p := <-protos:
+			if p != "HTTP/1.1" {
+				t.Errorf("a call used %s", p)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the worker did not call the controller")
+		}
+	}
+	for deadline := time.Now().Add(10 * time.Second); !core.Drained() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	if !core.Drained() {
+		t.Error("the Hello was not delivered")
+	}
+}
+
 // TestCommandsEventsAndRateLimit: a command is delivered by the long poll
 // and acked by the next poll; the job's events are reported at most about
 // once per ReportInterval.
