@@ -133,7 +133,8 @@ changed, so the second run is the same command, not a resumption. A backup
 of a remote runs restic again on its mirror or mount; it does not sync the
 mirror again. Unlock jobs do not do this, and neither does
 `restic_delete_data`, which deletes nothing while another client holds a
-lock (ADR 0011).
+lock (ADR 0011): it always runs a plain unlock before it deletes, after
+the check of every lock below, and stops while a lock is left.
 
 Plain unlock leaves the locks of live restic processes on other hosts
 (they are refreshed, so never 30 minutes old) and those of the worker's

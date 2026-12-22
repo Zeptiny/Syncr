@@ -650,7 +650,8 @@ minutes, or made on the same machine by a restic process that is no longer
 running. If it removed one, the worker runs restic again, once, and the job
 gets a warning: *removed 1 stale lock left by an earlier restic run, then
 ran restic again*. A backup of a remote runs restic again on the same
-mirror or mount. Data deletion and unlock jobs do not do this.
+mirror or mount. Data deletion and unlock jobs do not do this: a deletion
+removes stale locks before it starts, with the same care (below).
 
 On its own machine, restic checks whether the process that made a lock
 still runs, and it cannot check another user's process: it takes such a
@@ -1046,7 +1047,10 @@ repository's name. Then:
    already queued or running on the repository.
 3. The job opens the repository with its password and checks that it is
    the repository Syncr knows (restic's repository ID) and that no other
-   restic client holds a lock. If any of that fails, nothing is deleted.
+   restic client holds a lock. Stale locks do not count, but a lock the
+   worker cannot judge does ([locks](#locks)): remove it on the machine
+   that made it, or with **Remove stale locks…**, then delete again. If any
+   of that fails, nothing is deleted.
 4. It deletes only restic's own files: the files named like restic's in
    `locks`, `snapshots`, `index`, `data` and `keys`, and `config` last,
    and removes those folders once they are empty. Other files in the same

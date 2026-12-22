@@ -188,6 +188,26 @@ func TestIntegrationStaleLockRetry(t *testing.T) {
 		if got := h.locks(t); !slices.Equal(got, held) {
 			t.Errorf("locks = %q, want the one left in place %q", got, held)
 		}
+
+		// Nor does a deletion of the data remove that lock and go on: every
+		// file stays.
+		cfg, err := h.prober().Config(t.Context(), itProbeID, h.remotes(), &syncrv1.ProbeResticConfig{Repository: h.repo(itPassword)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = h.deleteData(h.repo(itPassword), cfg.GetId(), false)
+		mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
+		if !strings.Contains(err.Error(), fmt.Sprintf("lock %s was made on this worker's machine by user %s", held[0][:8], user)) {
+			t.Errorf("deletion: %v", err)
+		}
+		if got := h.locks(t); !slices.Equal(got, held) {
+			t.Errorf("locks after the deletion = %q, want %q", got, held)
+		}
+		for _, name := range resticLayout() {
+			if _, err := os.Stat(filepath.Join(h.repoDir, name)); err != nil {
+				t.Errorf("after the refused deletion: %v", err)
+			}
+		}
 	})
 }
 
