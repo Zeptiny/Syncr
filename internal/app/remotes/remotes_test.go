@@ -558,6 +558,57 @@ func TestResolveUnreadableCredentials(t *testing.T) {
 
 // TestNeverLogsSecrets runs every use case with secret values and checks the
 // log.
+// TestUpdateReplacesUnreadableCredentials: after the secrets key was lost, an
+// update that enters every stored secret again repairs the remote. Any other
+// says what is missing, instead of an internal error.
+func TestUpdateReplacesUnreadableCredentials(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newEnv(t)
+	in := remotes.Input{Name: "box", Type: "sftp", Options: map[string]string{"host": "h", "user": "u"},
+		Secrets: map[string]string{"pass": "old-pass-sentinel", "key_pem": "-----BEGIN OPENSSH PRIVATE KEY-----\nold-key-sentinel\n-----END OPENSSH PRIVATE KEY-----\n"}}
+	box := e.mustCreate(t, e.alice, in)
+	bucket := e.mustCreate(t, e.alice, s3Input("bucket"))
+	vault := e.mustCreate(t, e.alice, remotes.Input{Name: "vault", Type: "crypt", Options: map[string]string{},
+		Secrets: map[string]string{"password": "crypt-pass-sentinel"}, Wrapped: remotes.Wrapped{RemoteID: bucket.ID, Path: "vault"}})
+	e.cipher.failDecrypt = true
+
+	for _, tt := range []struct {
+		name string
+		in   remotes.Input
+		want string
+	}{
+		{"nothing entered", remotes.Input{Name: "box", Options: in.Options}, "enter these again: Private key, Password"},
+		{"one entered", remotes.Input{Name: "box", Options: in.Options, Secrets: map[string]string{"pass": "new-pass"}}, "enter these again: Private key"},
+	} {
+		_, err := e.svc.Update(ctx, e.alice, box.ID, box.Version, tt.in)
+		wantErr(t, tt.name, err, domain.ErrFailedPrecondition)
+		if err != nil && (!strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "sentinel") || strings.Contains(err.Error(), "new-pass")) {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+	}
+	// A fixed secret cannot be entered again (no password oracle).
+	_, err := e.svc.Update(ctx, e.alice, vault.ID, vault.Version, remotes.Input{Name: "vault", Options: vault.Options, Wrapped: vault.Wrapped})
+	wantErr(t, "a crypt remote", err, domain.ErrFailedPrecondition)
+	if err != nil && !strings.Contains(err.Error(), "create it again") {
+		t.Errorf("a crypt remote: %v", err)
+	}
+
+	got, err := e.svc.Update(ctx, e.alice, box.ID, box.Version, remotes.Input{Name: "box", Options: in.Options,
+		Secrets: map[string]string{"pass": "new-pass"}, ClearSecrets: []string{"key_pem"}})
+	if err != nil {
+		t.Fatalf("entering every secret again: %v", err)
+	}
+	if !slices.Equal(got.SecretKeys, []string{"pass"}) {
+		t.Errorf("SecretKeys = %v", got.SecretKeys)
+	}
+	e.cipher.failDecrypt = false
+	res, err := e.svc.Resolve(ctx, e.alice.UserID, []domain.RemoteID{box.ID})
+	if err != nil || res[box.ID].Rclone.Secrets["pass"] != "new-pass" {
+		t.Errorf("Resolve = (%+v, %v), want the new password", res, err)
+	}
+}
+
 func TestNeverLogsSecrets(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

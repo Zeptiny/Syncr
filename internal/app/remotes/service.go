@@ -438,14 +438,23 @@ func (s *Service) Storage(ctx context.Context, owner domain.UserID, id domain.Re
 // in.ClearSecrets removes optional ones (problems are added to v). A fixed
 // secret field (backend.Field.Fixed) takes neither a new value nor a clear
 // (FixedMessage).
+//
+// Stored secrets that cannot be read (see open) do not matter when in
+// replaces or clears each of them, which repairs the remote. Otherwise it is
+// ErrFailedPrecondition, naming the ones to enter again.
 func (s *Service) mergeSecrets(v *domain.Validation, typ backend.Type, cur Remote, in Input) (map[string]string, error) {
-	secrets, err := s.open(cur)
-	if err != nil {
-		return nil, err
-	}
 	fields := map[string]backend.Field{}
 	for _, f := range typ.Fields() {
 		fields[f.Name] = f
+	}
+	secrets, err := s.open(cur)
+	if err != nil {
+		// The cause names no secret (see open).
+		if lost := lostSecrets(fields, cur, in); lost != "" {
+			return nil, fmt.Errorf("%w: its credentials cannot be read (%w); %s", domain.ErrFailedPrecondition, err, lost)
+		}
+		s.log.Warn("replacing stored credentials that cannot be read", "remote_id", cur.ID.String(), "error", err.Error())
+		secrets = map[string]string{}
 	}
 	for i, key := range in.ClearSecrets {
 		path := fmt.Sprintf("clear_secrets[%d]", i)
@@ -469,6 +478,25 @@ func (s *Service) mergeSecrets(v *domain.Validation, typ backend.Type, cur Remot
 	}
 	maps.Copy(secrets, nonEmpty(in.Secrets))
 	return secrets, nil
+}
+
+// lostSecrets says what to do about the secrets of cur, which cannot be
+// read, that in neither replaces nor clears; "" when there are none.
+func lostSecrets(fields map[string]backend.Field, cur Remote, in Input) string {
+	var again []string
+	for _, key := range cur.SecretKeys {
+		f := fields[key]
+		switch {
+		case f.Fixed:
+			return "delete the remote and create it again with the same passwords"
+		case in.Secrets[key] == "" && !slices.Contains(in.ClearSecrets, key):
+			again = append(again, cmp.Or(f.Label, key))
+		}
+	}
+	if len(again) == 0 {
+		return ""
+	}
+	return "enter these again: " + strings.Join(again, ", ")
 }
 
 // checkFixedOptions adds FixedMessage on "options.<name>" to v for every
@@ -549,7 +577,7 @@ func (s *Service) Draft(ctx context.Context, actor domain.Actor, id domain.Remot
 			return nil, domain.RemoteID{}, fmt.Errorf("%s %s: %w", op, id, err)
 		}
 		if secrets, err = s.mergeSecrets(&v, typ, cur, in); err != nil {
-			return nil, domain.RemoteID{}, fmt.Errorf("%s %s: %w: its credentials cannot be read: %w", op, id, domain.ErrFailedPrecondition, err)
+			return nil, domain.RemoteID{}, fmt.Errorf("%s %s: %w", op, id, err)
 		}
 		stored = cur.Options
 	}
