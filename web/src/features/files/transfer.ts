@@ -8,7 +8,7 @@ import { isInside } from "@/components/app/file-browser/selection";
 import type { JobDefinitionSchema, RunJobRequestSchema, Worker } from "@/gen/syncr/v1/api_pb";
 import { FilterAction, ProbeEntryType, RcloneTransferMode } from "@/gen/syncr/v1/link_pb";
 import type { Remote } from "@/gen/syncr/v1/remotes_pb";
-import { joinPath, normalizePath, pathCrumbs, type PathKind } from "@/lib/paths";
+import { joinPath, normalizePath, pathCrumbs, samePath, type PathKind } from "@/lib/paths";
 import { parseFilterLine, selectionFilters } from "@/lib/rclone-filters";
 import { isWithinRoots } from "@/lib/restic-paths";
 import { isOnline, sortWorkers } from "@/lib/workers";
@@ -205,14 +205,6 @@ export type TransferErrors = Partial<Record<"what" | "destination" | "worker" | 
 
 const nameOf = (path: string, kind: PathKind) => pathCrumbs(path, kind).at(-1)?.label ?? path;
 
-function sameFolder(a: string, b: string, kind: PathKind): boolean {
-  const x = normalizePath(a, kind);
-  const y = normalizePath(b, kind);
-  if (kind === "worker" && (/^[A-Za-z]:/.test(x) || x.startsWith("\\\\")))
-    return x.replaceAll("/", "\\").toLowerCase() === y.replaceAll("/", "\\").toLowerCase();
-  return x === y;
-}
-
 /**
  * transferSource works out what rclone reads: the common parent and
  * filters for the items, or, for one of a worker's allowed folders (whose
@@ -288,11 +280,11 @@ export function planTransfer(
         const into = src.items.find(
           (i) =>
             i.entry.type === ProbeEntryType.DIR &&
-            (sameFolder(there(i.path), to, k) || isInside(to, there(i.path), k)),
+            (samePath(there(i.path), to, k) || isInside(to, there(i.path), k)),
         );
         if (into)
           errors.destination = `A folder can't be copied into itself: ${nameOf(into.path, placeKind(src.place))} is selected.`;
-        else if (src.parent !== undefined && sameFolder(there(src.parent), to, k))
+        else if (src.parent !== undefined && samePath(there(src.parent), to, k))
           errors.destination = "The items are already in this folder. Choose another one.";
       }
     }

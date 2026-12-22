@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { joinPath, normalizePath, parentPath, pathCrumbs } from "./paths";
 import { isWindowsTree, isWithinRoots, treeToLocal } from "./restic-paths";
 
 describe("treeToLocal", () => {
@@ -46,6 +45,10 @@ describe("isWithinRoots", () => {
     ["D:/Restore/x", ["D:\\Restore"], "windows", true],
     ["D:\\RestoreOther", ["D:\\Restore"], "windows", false],
     ["C:\\Users\\ada", ["C:\\"], "windows", true],
+    ["\\\\nas\\media", ["\\\\nas\\media"], "windows", true],
+    ["\\\\NAS\\media\\films", ["\\\\nas\\media\\"], "windows", true],
+    ["\\\\nas\\media2", ["\\\\nas\\media"], "windows", false],
+    ["\\\\nas", ["\\\\nas\\media"], "windows", false],
     ["D:\\Restore\\..\\Windows", ["D:\\Restore"], "windows", false],
   ])("%s in %j on %s", (path, roots, os, want) => {
     expect(isWithinRoots(path, roots, os)).toBe(want);
@@ -58,46 +61,5 @@ describe("isWindowsTree", () => {
     expect(isWindowsTree(["\\\\nas\\share"])).toBe(true);
     expect(isWindowsTree(["/srv/photos"])).toBe(false);
     expect(isWindowsTree([])).toBe(false);
-  });
-});
-
-describe("browser paths", () => {
-  it("joins and splits remote, snapshot and worker paths", () => {
-    expect(joinPath("", "restic", "remote")).toBe("restic");
-    expect(joinPath("restic", "photos", "remote")).toBe("restic/photos");
-    expect(joinPath("/", "srv", "snapshot")).toBe("/srv");
-    expect(joinPath("/srv", "photos", "worker")).toBe("/srv/photos");
-    expect(joinPath("C:\\", "Users", "worker")).toBe("C:\\Users");
-    expect(joinPath("C:\\Users", "ada", "worker")).toBe("C:\\Users\\ada");
-    expect(pathCrumbs("/C/Users", "snapshot")).toEqual([
-      { label: "C", path: "/C" },
-      { label: "Users", path: "/C/Users" },
-    ]);
-    expect(pathCrumbs("a/b", "remote").map((c) => c.path)).toEqual(["a", "a/b"]);
-    expect(pathCrumbs("C:\\Users\\ada", "worker").map((c) => c.path)).toEqual([
-      "C:\\",
-      "C:\\Users",
-      "C:\\Users\\ada",
-    ]);
-  });
-
-  it("goes up one folder, and from an allowed folder back to their list", () => {
-    expect(parentPath("restic/photos", "remote")).toBe("restic");
-    expect(parentPath("restic", "remote")).toBe("");
-    expect(parentPath("/srv/photos", "snapshot")).toBe("/srv");
-    expect(parentPath("/srv", "snapshot")).toBe("/");
-    expect(parentPath("/", "snapshot")).toBe("/");
-    expect(parentPath("/srv/photos/2026", "worker", ["/srv/photos"])).toBe("/srv/photos");
-    expect(parentPath("/srv/photos", "worker", ["/srv/photos"])).toBe("");
-    expect(parentPath("D:\\Shared\\x", "worker", ["D:\\Shared"])).toBe("D:\\Shared");
-    expect(parentPath("D:\\Shared", "worker", ["D:\\Shared"])).toBe("");
-  });
-
-  it("normalizes typed paths", () => {
-    expect(normalizePath(" /restic/photos/ ", "remote")).toBe("restic/photos");
-    expect(normalizePath("srv//photos/", "snapshot")).toBe("/srv/photos");
-    expect(normalizePath("/srv/photos/", "worker")).toBe("/srv/photos");
-    expect(normalizePath("C:", "worker")).toBe("C:\\");
-    expect(normalizePath("C:\\Users\\", "worker")).toBe("C:\\Users");
   });
 });
