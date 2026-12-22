@@ -297,7 +297,8 @@ message Event {
 
   // The event payload. New event types are added as new fields here.
   oneof payload {
-    // First event of every epoch: who the worker is and what it can run.
+    // First event of every epoch, and again after a SendHello command: who
+    // the worker is and what it can run.
     Hello hello = 10;
     // A job's process was started; the job is now running.
     JobStarted job_started = 11;
@@ -815,8 +816,18 @@ message Command {
     // Active mode: stop a probe of an earlier run_probe (its caller went
     // away). Cancelling an unknown or finished probe is acked and ignored.
     CancelProbe cancel_probe = 13;
+    // Append the Hello of this epoch to the outbox again: the controller
+    // does not have it, although the worker's outbox no longer holds it
+    // (the controller's record of the worker is newer or older than this
+    // process: registered again, or a restored database).
+    SendHello send_hello = 14;
   }
 }
+
+// SendHello asks the worker to report its Hello once more, with a new seq.
+// Workers that do not know it ack and ignore it, as any unknown command;
+// they must be restarted to report their Hello.
+message SendHello {}
 
 // CommandAck acknowledges that a worker accepted a command for processing.
 // Acceptance is not success: job outcomes are reported as events (an invalid

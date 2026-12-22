@@ -819,7 +819,10 @@ type ScheduleHealth struct {
 	// did.
 	LastSuccessAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_success_at,json=lastSuccessAt,proto3" json:"last_success_at,omitempty"`
 	// When it runs next; unset while paused.
-	NextRunAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next_run_at,json=nextRunAt,proto3" json:"next_run_at,omitempty"`
+	NextRunAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=next_run_at,json=nextRunAt,proto3" json:"next_run_at,omitempty"`
+	// Why Syncr paused it (Schedule.paused_reason); empty while it is on, and
+	// when its owner paused it.
+	PausedReason  string `protobuf:"bytes,8,opt,name=paused_reason,json=pausedReason,proto3" json:"paused_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -901,6 +904,13 @@ func (x *ScheduleHealth) GetNextRunAt() *timestamppb.Timestamp {
 		return x.NextRunAt
 	}
 	return nil
+}
+
+func (x *ScheduleHealth) GetPausedReason() string {
+	if x != nil {
+		return x.PausedReason
+	}
+	return ""
 }
 
 // RepositoryGrowth is one of the caller's restic repositories and what its
@@ -1275,7 +1285,7 @@ const file_syncr_v1_dashboard_proto_rawDesc = "" +
 	"\x04code\x18\x01 \x01(\x0e2\x16.syncr.v1.JobErrorCodeR\x04code\x12\x16\n" +
 	"\x06failed\x18\x02 \x01(\x03R\x06failed\x12 \n" +
 	"\vinterrupted\x18\x03 \x01(\x03R\vinterrupted\x12\x14\n" +
-	"\x05kinds\x18\x04 \x03(\tR\x05kinds\"\xba\x02\n" +
+	"\x05kinds\x18\x04 \x03(\tR\x05kinds\"\xdf\x02\n" +
 	"\x0eScheduleHealth\x12\x1f\n" +
 	"\vschedule_id\x18\x01 \x01(\tR\n" +
 	"scheduleId\x12#\n" +
@@ -1285,7 +1295,8 @@ const file_syncr_v1_dashboard_proto_rawDesc = "" +
 	"\n" +
 	"latest_run\x18\x05 \x01(\v2\x15.syncr.v1.ScheduleRunR\tlatestRun\x12B\n" +
 	"\x0flast_success_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\rlastSuccessAt\x12:\n" +
-	"\vnext_run_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tnextRunAt\"\x85\x03\n" +
+	"\vnext_run_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tnextRunAt\x12#\n" +
+	"\rpaused_reason\x18\b \x01(\tR\fpausedReason\"\x85\x03\n" +
 	"\x10RepositoryGrowth\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12%\n" +
