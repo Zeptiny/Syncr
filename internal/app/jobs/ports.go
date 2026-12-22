@@ -41,7 +41,7 @@ type Repository interface {
 	// UpdateJob is an optimistic, version-checked update: if the stored
 	// job's Version equals j.Version, it writes every mutable field of j
 	// (Status, Epoch, CancelRequestedAt, QueuedAt, DispatchedAt, StartedAt,
-	// FinishedAt, Requeues, TimeLimit, Stats, Error, Warnings, ExitCode,
+	// FinishedAt, EndedAt, Requeues, TimeLimit, Stats, Error, Warnings, ExitCode,
 	// Output), sets
 	// Version = j.Version + 1 and returns the stored job. The immutable
 	// fields (ID, WorkerID, OwnerID, Kind, Definition, CreatedAt,
@@ -71,9 +71,9 @@ type Repository interface {
 	// ascending: the candidates of the dispatch timeout. It is key-aware: a
 	// job with ConcurrencyKeys is a candidate only if no older job (by
 	// CreatedAt, then ID) sharing one of its keys is unfinished (queued,
-	// dispatched or running) or finished at or after before. So a job
-	// waiting behind an older sharer never times out, and its timeout
-	// counts from when it became the head of its keys.
+	// dispatched or running) or freed the keys (Job.KeysFreedAt) at or after
+	// before. So a job waiting behind an older sharer never times out, and
+	// its timeout counts from when it became the head of its keys.
 	ListQueuedJobs(ctx context.Context, before time.Time, limit int) ([]Job, error)
 
 	// ListJobBlockers returns, for each job of ids that has concurrency

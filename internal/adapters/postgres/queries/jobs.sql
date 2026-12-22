@@ -24,7 +24,7 @@ FROM (SELECT DISTINCT hashtext(k) AS hash FROM unnest(sqlc.arg(keys)::text[]) AS
 -- index's). GREATEST ignores the NULL of no sharer.
 INSERT INTO jobs (
     id, worker_id, owner_id, kind, status, definition, search_text, epoch, cancel_requested_at,
-    created_at, queued_at, dispatched_at, started_at, finished_at, requeues,
+    created_at, queued_at, dispatched_at, started_at, finished_at, ended_at, requeues,
     stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks,
     stat_deletes, stat_renames, stat_errors, stat_elapsed_ns,
     error_code, error_message, warnings, exit_code, output, version, schedule_id,
@@ -41,7 +41,7 @@ SELECT
     )),
     sqlc.arg(queued_at)::timestamptz,
     sqlc.narg(dispatched_at)::timestamptz, sqlc.narg(started_at)::timestamptz,
-    sqlc.narg(finished_at)::timestamptz, sqlc.arg(requeues)::integer,
+    sqlc.narg(finished_at)::timestamptz, sqlc.narg(ended_at)::timestamptz, sqlc.arg(requeues)::integer,
     sqlc.arg(stat_bytes)::bigint, sqlc.arg(stat_total_bytes)::bigint, sqlc.arg(stat_files)::bigint,
     sqlc.arg(stat_total_files)::bigint, sqlc.arg(stat_checks)::bigint, sqlc.arg(stat_deletes)::bigint,
     sqlc.arg(stat_renames)::bigint, sqlc.arg(stat_errors)::bigint, sqlc.arg(stat_elapsed_ns)::bigint,
@@ -84,6 +84,7 @@ UPDATE jobs SET
     dispatched_at = sqlc.arg(dispatched_at),
     started_at = sqlc.arg(started_at),
     finished_at = sqlc.arg(finished_at),
+    ended_at = sqlc.arg(ended_at),
     requeues = sqlc.arg(requeues),
     stat_bytes = sqlc.arg(stat_bytes),
     stat_total_bytes = sqlc.arg(stat_total_bytes),
@@ -141,12 +142,15 @@ ORDER BY id;
 -- name: ListQueuedJobs :many
 -- The dispatch timeout's candidates. Key-aware: a job with concurrency keys
 -- is a candidate only if no older sharer (by created_at, then id) is
--- unfinished or finished at or after before, so a job waiting for its keys
+-- unfinished or ended at or after before, so a job waiting for its keys
 -- never times out and its timeout counts from when it became their head.
--- The two kinds of sharer are separate EXISTS so neither reads the job
--- history: unfinished ones by jobs_live_concurrency_keys_idx (the
--- predicate repeats the index's), recently finished ones by
--- jobs_finished_idx. A NULL row_limit means no limit.
+-- When a sharer finished is the controller's time (ended_at), like before
+-- and queued_at; jobs that ended before that column existed only have
+-- their worker's (finished_at). The two kinds of sharer are separate
+-- EXISTS so neither reads the job history: unfinished ones by
+-- jobs_live_concurrency_keys_idx, recently finished ones by
+-- jobs_keyed_ended_idx (each repeats its index's predicate). A NULL
+-- row_limit means no limit.
 SELECT * FROM jobs j
 WHERE j.status = 'queued' AND j.queued_at < sqlc.arg(before)::timestamptz
   AND (cardinality(j.concurrency_keys) = 0 OR (
@@ -158,7 +162,8 @@ WHERE j.status = 'queued' AND j.queued_at < sqlc.arg(before)::timestamptz
       )
       AND NOT EXISTS (
           SELECT 1 FROM jobs o
-          WHERE o.finished_at >= sqlc.arg(before)::timestamptz
+          WHERE coalesce(o.ended_at, o.finished_at) >= sqlc.arg(before)::timestamptz
+            AND cardinality(o.concurrency_keys) > 0
             AND o.concurrency_keys && j.concurrency_keys AND o.id <> j.id
             AND (o.created_at, o.id) < (j.created_at, j.id)
       )

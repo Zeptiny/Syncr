@@ -615,7 +615,8 @@ func sortedIDs(ids []domain.RemoteID) []domain.RemoteID {
 // change applies fn to the current job and stores the result with an
 // optimistic update, retrying when another change won the race. fn reports
 // whether it changed the job; if not, nothing is stored and the current job
-// is returned with changed == false. If workerID is not zero the job must
+// is returned with changed == false. A change to a terminal status gets the
+// controller's time (EndedAt). If workerID is not zero the job must
 // belong to that worker (ErrNotFound otherwise).
 func (s *Service) change(ctx context.Context, id domain.JobID, workerID domain.WorkerID, fn func(*Job) (bool, error)) (Job, bool, error) {
 	for range maxAttempts {
@@ -630,6 +631,9 @@ func (s *Service) change(ctx context.Context, id domain.JobID, workerID domain.W
 		changed, err := fn(&next)
 		if err != nil || !changed {
 			return cur, false, err
+		}
+		if next.Status.Terminal() && !cur.Status.Terminal() {
+			next.EndedAt = s.clock.Now()
 		}
 		stored, err := s.repo.UpdateJob(ctx, next)
 		if errors.Is(err, domain.ErrConflict) {

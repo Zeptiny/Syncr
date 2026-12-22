@@ -64,6 +64,13 @@ type Job struct {
 	DispatchedAt time.Time // when the worker accepted it; zero while queued
 	StartedAt    time.Time
 	FinishedAt   time.Time
+	// EndedAt is when the job's terminal status was stored, by the
+	// controller's clock (the service sets it on every path that ends a
+	// job); zero while the job is unfinished and for jobs that ended before
+	// it was recorded. Only the dispatch timeout of the jobs waiting for
+	// this one's concurrency keys counts from it (Repository.ListQueuedJobs,
+	// KeysFreedAt); everything shown to people uses FinishedAt.
+	EndedAt time.Time
 
 	// Requeues counts returns to the queue after a worker restart.
 	Requeues int
@@ -93,6 +100,16 @@ type Job struct {
 	// Version increases with every stored change; it is the optimistic
 	// concurrency token of Repository.UpdateJob. A created job has version 1.
 	Version int64
+}
+
+// KeysFreedAt is when an ended job gave up its concurrency keys, by the
+// controller's clock: EndedAt, or FinishedAt (the worker's clock, the only
+// time there is) for a job that ended before EndedAt was recorded.
+func (j Job) KeysFreedAt() time.Time {
+	if j.EndedAt.IsZero() {
+		return j.FinishedAt
+	}
+	return j.EndedAt
 }
 
 // CancelRequested reports whether a cancel was requested.

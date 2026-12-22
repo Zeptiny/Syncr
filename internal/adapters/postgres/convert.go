@@ -374,6 +374,7 @@ func jobFrom(r db.Job) (jobs.Job, error) {
 		DispatchedAt:      timeFrom(r.DispatchedAt),
 		StartedAt:         timeFrom(r.StartedAt),
 		FinishedAt:        timeFrom(r.FinishedAt),
+		EndedAt:           timeFrom(r.EndedAt),
 		Requeues:          int(r.Requeues),
 		TimeLimit:         time.Duration(r.TimeLimitNs),
 		Stats: statsFrom(r.StatBytes, r.StatTotalBytes, r.StatFiles, r.StatTotalFiles,

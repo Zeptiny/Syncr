@@ -69,7 +69,7 @@ var milestone4Tables = []string{"contacts", "schedules", "schedule_remotes", "sc
 var milestone5Tables = []string{"restic_repositories", "restic_snapshots"}
 
 // allVersions are the versions of the embedded migrations.
-var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}
 
 func columnExists(t *testing.T, s *Store, table, column string) bool {
 	t.Helper()
@@ -981,6 +981,64 @@ func TestMigrateResticCopy(t *testing.T) {
 	}
 	if _, err := p.Up(ctx); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+}
+
+// TestMigrateJobEndedAt checks migration 00017: it adds jobs.ended_at and
+// its index, down removes both and up restores them. A job that ended
+// before it has no EndedAt, and the dispatch timeout of a job waiting for
+// its key falls back to its FinishedAt.
+func TestMigrateJobEndedAt(t *testing.T) {
+	s := openStore(t, createDB(t, true))
+	ctx := t.Context()
+	w := newTestWorker()
+	if err := s.CreateWorker(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedUser(t, s)
+	head, waiter := newTestJob(w.ID, owner), newTestJob(w.ID, owner)
+	head.ConcurrencyKeys, waiter.ConcurrencyKeys = []string{"k"}, []string{"k"}
+	for _, j := range []*jobs.Job{&head, &waiter} {
+		var err error
+		if *j, err = s.CreateJob(ctx, *j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finished := waiter.CreatedAt.Add(time.Hour)
+	head.Status, head.FinishedAt, head.EndedAt = domain.JobSucceeded, finished, finished.Add(24*time.Hour)
+	if _, err := s.UpdateJob(ctx, head); err != nil {
+		t.Fatal(err)
+	}
+
+	p, closeDB, err := s.migrationProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.DownTo(ctx, 16); err != nil {
+		t.Fatalf("down to 16: %v", err)
+	}
+	if columnExists(t, s, "jobs", "ended_at") {
+		t.Error("down left jobs.ended_at")
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	if got := appliedVersions(t, s); !slices.Equal(got, allVersions) {
+		t.Errorf("applied versions = %v, want %v", got, allVersions)
+	}
+
+	got, err := s.GetJob(ctx, head.ID)
+	if err != nil || !got.EndedAt.IsZero() || !got.FinishedAt.Equal(finished) {
+		t.Errorf("a job from before the migration: finished %v, ended %v, %v", got.FinishedAt, got.EndedAt, err)
+	}
+	for _, tt := range []struct {
+		before time.Time
+		want   int
+	}{{finished, 0}, {finished.Add(time.Second), 1}} {
+		if js, err := s.ListQueuedJobs(ctx, tt.before, -1); err != nil || len(js) != tt.want {
+			t.Errorf("ListQueuedJobs(%v) = %d jobs, %v; want %d", tt.before, len(js), err, tt.want)
+		}
 	}
 }
 

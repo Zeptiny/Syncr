@@ -154,7 +154,7 @@ func (s *Store) ListUnfinishedJobs(_ context.Context, workerID domain.WorkerID) 
 
 // ListQueuedJobs implements jobs.Repository, key-aware like the query: a
 // job with keys is no candidate while an older sharer is unfinished or
-// finished at or after before.
+// freed them at or after before.
 func (s *Store) ListQueuedJobs(_ context.Context, before time.Time, limit int) ([]jobs.Job, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -164,7 +164,8 @@ func (s *Store) ListQueuedJobs(_ context.Context, before time.Time, limit int) (
 			continue
 		}
 		waiting := slices.ContainsFunc(s.olderSharersLocked(j), func(o jobs.Job) bool {
-			return !o.Status.Terminal() || !o.FinishedAt.IsZero() && !o.FinishedAt.Before(before)
+			freed := o.KeysFreedAt()
+			return !o.Status.Terminal() || !freed.IsZero() && !freed.Before(before)
 		})
 		if !waiting {
 			out = append(out, j)

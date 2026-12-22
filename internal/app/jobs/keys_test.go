@@ -146,6 +146,77 @@ func TestCreateKeepsKeyOrderWhenTheClockMovesBack(t *testing.T) {
 	}
 }
 
+// TestEndedAtIsTheControllersTime: every path that ends a job records when,
+// by the controller's clock, also when the worker reports other times; an
+// unfinished job has none.
+func TestEndedAtIsTheControllersTime(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	lost := jobs.JobError{Code: jobs.CodeWorkerLost}
+	for name, tt := range map[string]struct {
+		from domain.JobStatus
+		end  func(e *env, id domain.JobID) error
+	}{
+		"cancelled in the queue": {domain.JobQueued, func(e *env, id domain.JobID) error {
+			_, err := e.svc.Cancel(ctx, e.owner, id)
+			return err
+		}},
+		"dispatch timeout": {domain.JobQueued, func(e *env, id domain.JobID) error {
+			_, _, err := e.svc.FailQueued(ctx, id, time.Time{}, jobs.JobError{Code: jobs.CodeDispatchTimeout})
+			return err
+		}},
+		"worker removed": {domain.JobRunning, func(e *env, _ domain.JobID) error {
+			return e.svc.ReleaseWorkerJobs(ctx, e.worker)
+		}},
+		"reported by the worker": {domain.JobRunning, func(e *env, id domain.JobID) error {
+			wrong := e.clock.Now().Add(-48 * time.Hour)
+			_, _, err := e.svc.Finish(ctx, e.worker, id, epoch, jobs.Outcome{
+				Status: domain.JobSucceeded, StartedAt: wrong, FinishedAt: wrong.Add(time.Hour),
+			})
+			return err
+		}},
+		"cancelled before it was started": {domain.JobDispatched, func(e *env, id domain.JobID) error {
+			if _, err := e.svc.Cancel(ctx, e.owner, id); err != nil {
+				return err
+			}
+			_, _, err := e.svc.Requeue(ctx, e.worker, id, epoch)
+			return err
+		}},
+		"interrupted": {domain.JobRunning, func(e *env, id domain.JobID) error {
+			_, _, err := e.svc.Interrupt(ctx, e.worker, id, epoch, lost)
+			return err
+		}},
+		"cancel unconfirmed": {domain.JobRunning, func(e *env, id domain.JobID) error {
+			if _, err := e.svc.Cancel(ctx, e.owner, id); err != nil {
+				return err
+			}
+			_, _, err := e.svc.CancelUnconfirmed(ctx, e.worker, id, epoch)
+			return err
+		}},
+		"abandoned": {domain.JobRunning, func(e *env, id domain.JobID) error {
+			_, _, err := e.svc.Abandon(ctx, e.worker, id, epoch, lost)
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			j := e.at(t, tt.from)
+			if !j.EndedAt.IsZero() {
+				t.Fatalf("a %s job has ended at %v", j.Status, j.EndedAt)
+			}
+			e.clock.Advance(time.Minute)
+			if err := tt.end(e, j.ID); err != nil {
+				t.Fatal(err)
+			}
+			got, err := e.svc.Get(ctx, e.owner, j.ID)
+			if err != nil || !got.Status.Terminal() || !got.EndedAt.Equal(e.clock.Now()) || !got.KeysFreedAt().Equal(got.EndedAt) {
+				t.Errorf("job = %s, ended %v, %v; want ended %v", got.Status, got.EndedAt, err, e.clock.Now())
+			}
+		})
+	}
+}
+
 func mapsEqual(a, b map[domain.JobID]domain.JobID) bool {
 	if len(a) != len(b) {
 		return false

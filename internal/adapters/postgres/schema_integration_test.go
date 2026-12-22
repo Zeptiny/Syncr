@@ -70,6 +70,8 @@ func TestIndexes(t *testing.T) {
 	for name, want := range map[string]string{
 		"jobs_worker_unfinished_idx": "status = ANY",
 		"jobs_queued_idx":            "status = 'queued'",
+		// The sharers of a key that ended recently (migration 00017).
+		"jobs_keyed_ended_idx": "(COALESCE(ended_at, finished_at)) WHERE (cardinality(concurrency_keys) > 0)",
 		// One pending run per schedule (migration 00005).
 		"schedule_runs_one_pending_key": "status = 'pending'",
 		// The dashboard's problem lookups (migration 00006).

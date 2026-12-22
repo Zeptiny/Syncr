@@ -96,6 +96,7 @@ func createJobParams(j jobs.Job) (db.CreateJobParams, error) {
 		DispatchedAt:       pgOptTime(j.DispatchedAt),
 		StartedAt:          pgOptTime(j.StartedAt),
 		FinishedAt:         pgOptTime(j.FinishedAt),
+		EndedAt:            pgOptTime(j.EndedAt),
 		Requeues:           int32(j.Requeues), //nolint:gosec // G115: a requeue count, bounded by the retry policy
 		StatBytes:          j.Stats.Bytes,
 		StatTotalBytes:     j.Stats.TotalBytes,
@@ -186,6 +187,7 @@ func (s *Store) UpdateJob(ctx context.Context, j jobs.Job) (jobs.Job, error) {
 		DispatchedAt:      pgOptTime(j.DispatchedAt),
 		StartedAt:         pgOptTime(j.StartedAt),
 		FinishedAt:        pgOptTime(j.FinishedAt),
+		EndedAt:           pgOptTime(j.EndedAt),
 		Requeues:          int32(j.Requeues), //nolint:gosec // G115: a requeue count, bounded by the retry policy
 		StatBytes:         j.Stats.Bytes,
 		StatTotalBytes:    j.Stats.TotalBytes,

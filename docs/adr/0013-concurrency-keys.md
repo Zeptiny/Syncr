@@ -107,9 +107,17 @@ only logged: active workers poll again within 25 s and passive loops within
 ### The dispatch timeout counts from becoming the head
 
 A keyed job is a dispatch-timeout candidate only if no older sharer is
-unfinished **and** none finished at or after the timeout's cutoff. A job
+unfinished **and** none ended at or after the timeout's cutoff. A job
 that waits behind others therefore never times out for waiting, and once it
 is the head its worker gets the full 15 minutes.
+
+When a job ended is the controller's own time (`jobs.ended_at`, set with
+every terminal status), not `finished_at`, which is the worker's. A worker
+that was offline reports a result hours late, and a worker's clock may be
+wrong; either way the waiting job must get its full time from the moment
+the controller let it through. Jobs that ended before that column existed
+only have `finished_at`, which is used for them. `ended_at` is not shown
+anywhere.
 
 ### What users see
 

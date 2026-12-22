@@ -246,8 +246,8 @@ func testJobKeysConcurrentCreate(t *testing.T, s Store) {
 }
 
 // testJobQueuedIsKeyAware: the dispatch-timeout candidates leave out a
-// keyed job behind an older sharer that is unfinished or finished at or
-// after the cutoff.
+// keyed job behind an older sharer that is unfinished or ended at or after
+// the cutoff, by the controller's clock (EndedAt).
 func testJobQueuedIsKeyAware(t *testing.T, s Store) {
 	ctx := context.Background()
 	w := newWorker(t, 1)
@@ -280,31 +280,41 @@ func testJobQueuedIsKeyAware(t *testing.T, s Store) {
 	setJobStatus(t, s, head.ID, domain.JobRunning, time.Time{})
 	check("head running", otherKey.ID, plain.ID)
 
-	// The head finished after the cutoff: the waiter became the head too
-	// recently.
-	setJobStatus(t, s, head.ID, domain.JobSucceeded, cutoff.Add(time.Second))
-	check("head finished after the cutoff", otherKey.ID, plain.ID)
+	// The head ended after the cutoff: the waiter became the head too
+	// recently. The worker's clock (FinishedAt) decides nothing, whether it
+	// is slow, fast, or right and the result came late.
+	setJobStatus(t, s, head.ID, domain.JobSucceeded, cutoff.Add(-time.Second))
+	setJobEnd(t, s, head.ID, cutoff.Add(-time.Hour), cutoff.Add(time.Second))
+	check("head ended after the cutoff", otherKey.ID, plain.ID)
 	// Exactly at the cutoff still counts as too recent.
-	setJobStatusFinishedAt(t, s, head.ID, cutoff)
-	check("head finished at the cutoff", otherKey.ID, plain.ID)
+	setJobEnd(t, s, head.ID, cutoff.Add(-time.Hour), cutoff)
+	check("head ended at the cutoff", otherKey.ID, plain.ID)
 	// Before the cutoff: the waiter has been the head for the full time.
-	setJobStatusFinishedAt(t, s, head.ID, cutoff.Add(-time.Second))
-	check("head finished before the cutoff", waiter.ID, otherKey.ID, plain.ID)
+	setJobEnd(t, s, head.ID, cutoff.Add(time.Hour), cutoff.Add(-time.Second))
+	check("head ended before the cutoff", waiter.ID, otherKey.ID, plain.ID)
+
+	// A job that ended before EndedAt was recorded only has FinishedAt.
+	setJobEnd(t, s, head.ID, cutoff.Add(time.Second), time.Time{})
+	check("old head finished after the cutoff", otherKey.ID, plain.ID)
+	setJobEnd(t, s, head.ID, cutoff, time.Time{})
+	check("old head finished at the cutoff", otherKey.ID, plain.ID)
+	setJobEnd(t, s, head.ID, cutoff.Add(-time.Second), time.Time{})
+	check("old head finished before the cutoff", waiter.ID, otherKey.ID, plain.ID)
 
 	if got, err := s.ListQueuedJobs(ctx, cutoff, 2); err != nil || !slices.Equal(jobIDs(got), []domain.JobID{waiter.ID, otherKey.ID}) {
 		t.Fatalf("limit 2: %v, %v", jobIDs(got), err)
 	}
 }
 
-// setJobStatusFinishedAt rewrites a finished job's FinishedAt.
-func setJobStatusFinishedAt(t *testing.T, s Store, id domain.JobID, at time.Time) {
+// setJobEnd rewrites a finished job's FinishedAt and EndedAt.
+func setJobEnd(t *testing.T, s Store, id domain.JobID, finished, ended time.Time) {
 	t.Helper()
 	ctx := context.Background()
 	j, err := s.GetJob(ctx, id)
 	if err != nil {
 		t.Fatalf("GetJob: %v", err)
 	}
-	j.FinishedAt = at
+	j.FinishedAt, j.EndedAt = finished, ended
 	if _, err := s.UpdateJob(ctx, j); err != nil {
 		t.Fatalf("UpdateJob: %v", err)
 	}

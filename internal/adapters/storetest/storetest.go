@@ -698,6 +698,7 @@ func testJobUpdateVersioned(t *testing.T, s Store) {
 	next.Error = jobs.JobError{Code: "c", Message: "m"}
 	next.Warnings, next.Output, next.ExitCode, next.Requeues = []string{"w"}, []byte{1}, 3, 2
 	next.CancelRequestedAt = t0().Add(2 * time.Second)
+	next.FinishedAt, next.EndedAt = t0().Add(3*time.Second), t0().Add(4*time.Second)
 	next.TimeLimit = 6*time.Hour + time.Nanosecond
 	next.HookRuns = testHookRuns()
 	// Immutable fields are never written.
@@ -709,11 +710,12 @@ func testJobUpdateVersioned(t *testing.T, s Store) {
 	}
 	if stored.Version != 2 || stored.Status != domain.JobDispatched || stored.Epoch != "e" || stored.Stats.Bytes != 1<<40 ||
 		stored.Error.Code != "c" || stored.Requeues != 2 || stored.ExitCode != 3 || !stored.CancelRequestedAt.Equal(t0().Add(2*time.Second)) ||
+		!stored.FinishedAt.Equal(next.FinishedAt) || !stored.EndedAt.Equal(next.EndedAt) ||
 		stored.TimeLimit != 6*time.Hour+time.Nanosecond {
 		t.Errorf("UpdateJob returned %+v", stored)
 	}
-	if got, err := s.GetJob(ctx, j.ID); err != nil || got.TimeLimit != 6*time.Hour+time.Nanosecond {
-		t.Errorf("GetJob after UpdateJob: time limit %v, %v", got.TimeLimit, err)
+	if got, err := s.GetJob(ctx, j.ID); err != nil || got.TimeLimit != 6*time.Hour+time.Nanosecond || !got.EndedAt.Equal(next.EndedAt) {
+		t.Errorf("GetJob after UpdateJob: time limit %v, ended %v, %v", got.TimeLimit, got.EndedAt, err)
 	}
 	// The hook runs are stored as given, in their order: every field, with
 	// text that is not ASCII and the worker's time to the nanosecond.
