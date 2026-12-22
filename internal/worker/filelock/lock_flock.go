@@ -22,6 +22,13 @@ func tryLock(path string) (func() error, bool, error) {
 		}
 		return nil, false, err
 	}
-	// Closing the file releases the lock.
-	return f.Close, true, nil
+	return func() error {
+		// Unlock first: closing the file releases the lock only once no
+		// other descriptor of the open file is left, and a child that
+		// another goroutine is starting right now holds a copy of it until
+		// it executes its program (close-on-exec). The lock would look held
+		// for that moment.
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return errors.Join(err, f.Close())
+	}, true, nil
 }
