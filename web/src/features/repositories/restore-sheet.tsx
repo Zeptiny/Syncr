@@ -24,6 +24,7 @@ import { JobService, type Worker } from "@/gen/syncr/v1/api_pb";
 import type { ResticRestoreOverwrite, ResticSnapshot } from "@/gen/syncr/v1/link_pb";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
 import { HelpLink } from "@/features/docs/doc-link";
+import { useBusy } from "@/hooks/use-busy";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { formatDateTime, tsDate } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
@@ -106,6 +107,7 @@ function Body({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const run = useMutation(JobService.method.runJob);
+  const { busy, run: once } = useBusy();
   // The worker and the target start as proposals; once the user chooses,
   // their choice stays. The proposals are made once (the target once per
   // worker), so a background refetch of the workers cannot move the
@@ -167,8 +169,7 @@ function Body({
   // only by a worker that can.
   const blocked = toOriginal && (fromRemote || outside || tooOld);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     const local = validateRestore(what, state);
     if (toOriginal && fromRemote) local.form = `${REMOTE_RESTORE_HINT}.`;
     else if (tooOld && !local.worker) local.worker = TOO_OLD;
@@ -179,10 +180,8 @@ function Body({
     try {
       const res = await run.mutateAsync(toRestoreRequest(repo.id, snapshot, what, state));
       if (!toOriginal) saveRestoreTarget(repo.id, { workerId, target: target.trim() });
-      await Promise.all([
-        invalidateService(queryClient, JobService),
-        invalidateService(queryClient, ResticService),
-      ]);
+      void invalidateService(queryClient, JobService);
+      void invalidateService(queryClient, ResticService);
       toast.success("Restore queued");
       onOpenChange(false);
       if (res.job) await navigate({ to: "/jobs/$jobId", params: { jobId: res.job.id } });
@@ -203,7 +202,14 @@ function Body({
   };
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-full flex-col">
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void once(submit);
+      }}
+      noValidate
+      className="flex min-h-full flex-col"
+    >
       <SheetHeader className="border-b">
         <SheetTitle>Restore from snapshot {shortId(snapshot.id)}</SheetTitle>
         <SheetDescription>
@@ -377,8 +383,8 @@ function Body({
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" disabled={run.isPending || repo.deleting || blocked}>
-            {run.isPending ? "Queuing…" : "Start restore"}
+          <Button type="submit" disabled={busy || repo.deleting || blocked}>
+            {busy ? "Queuing…" : "Start restore"}
           </Button>
         </div>
       </SheetFooter>

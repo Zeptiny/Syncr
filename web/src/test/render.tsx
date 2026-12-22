@@ -25,6 +25,28 @@ export function mockTransport(routes: (router: ConnectRouter) => void): Transpor
   return createRouterTransport(routes, { transport: { interceptors: [csrfHeader] } });
 }
 
+/**
+ * beforeUnary calls before ahead of every unary request of transport, with
+ * the method's name and how many requests of it there were (1 for the
+ * first): a test holds an answer back by returning a promise, or fails the
+ * request by throwing.
+ */
+export function beforeUnary(
+  transport: Transport,
+  before: (method: string, n: number) => Promise<void> | void,
+): Transport {
+  const counts = new Map<string, number>();
+  return {
+    unary: async (method, ...rest) => {
+      const n = (counts.get(method.name) ?? 0) + 1;
+      counts.set(method.name, n);
+      await before(method.name, n);
+      return transport.unary(method, ...rest);
+    },
+    stream: (method, ...rest) => transport.stream(method, ...rest),
+  };
+}
+
 /** testQueryClient never retries, so failures surface at once. */
 export function testQueryClient(): QueryClient {
   return new QueryClient({

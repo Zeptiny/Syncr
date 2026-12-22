@@ -94,12 +94,10 @@ function Body({
       const res = await del.mutateAsync(
         toDeleteRequest(repo, { deleteData, typedName: typed, workerId }),
       );
-      await Promise.all([
-        invalidateService(queryClient, ResticService),
-        invalidateService(queryClient, ScheduleService),
-        invalidateService(queryClient, JobService),
-      ]);
       onDone?.(res, deleteData);
+      void invalidateService(queryClient, ResticService);
+      void invalidateService(queryClient, ScheduleService);
+      void invalidateService(queryClient, JobService);
     } catch (err) {
       const violations = fieldViolations(err);
       const name = violations.find((v) => v.field === "confirm_name");

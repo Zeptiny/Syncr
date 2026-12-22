@@ -11,6 +11,7 @@ import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { RepositoryCreateMode, ResticService } from "@/gen/syncr/v1/restic_pb";
 import { useBackendMap } from "@/hooks/use-backends";
+import { useBusy } from "@/hooks/use-busy";
 import { invalidateService } from "@/lib/invalidate";
 
 import {
@@ -36,6 +37,7 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
   const workers = useQuery(WorkerAdminService.method.listWorkers, {});
   const repositories = useQuery(ResticService.method.listRepositories, {});
   const create = useMutation(ResticService.method.createRepository);
+  const { busy, run: once } = useBusy();
   const [s, setS] = useState<RepositoryFormState>(() => emptyRepositoryForm(remote, path));
   const [errors, setErrors] = useState<RepositoryFormErrors>({});
   const [formError, setFormError] = useState<string | undefined>();
@@ -45,8 +47,7 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
   const init = s.mode === RepositoryCreateMode.INIT;
   const workerName = workerList.find((w) => w.id === s.workerId)?.name;
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     setFormError(undefined);
     const local = validateRepositoryForm(
       s,
@@ -65,7 +66,7 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
     }
     try {
       const res = await create.mutateAsync({ input: toRepositoryInput(s) });
-      await invalidateService(queryClient, ResticService);
+      void invalidateService(queryClient, ResticService);
       const by = res.worker?.name ? ` on ${res.worker.name}` : "";
       toast.success(init ? `Created ${s.name.trim()}${by}` : `Connected ${s.name.trim()}${by}`);
       if (res.repository)
@@ -82,7 +83,7 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
     }
   };
 
-  const busy = init ? "Initializing" : "Connecting";
+  const verb = init ? "Initializing" : "Connecting";
   return (
     <>
       <PageHeader
@@ -91,7 +92,14 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
         description="A restic repository keeps encrypted, deduplicated snapshots of your folders inside a remote."
         actions={<HelpLink page="restic" anchor="repositories" />}
       />
-      <form onSubmit={(e) => void submit(e)} noValidate className="flex max-w-5xl flex-col gap-6">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void once(submit);
+        }}
+        noValidate
+        className="flex max-w-5xl flex-col gap-6"
+      >
         <RepositoryForm
           value={s}
           onChange={setS}
@@ -100,7 +108,7 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
           backends={backends}
           workers={workerList}
           repositories={repositoryList}
-          disabled={create.isPending}
+          disabled={busy}
         />
         {formError && (
           <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-[13px] text-danger">
@@ -115,9 +123,9 @@ export function NewRepositoryPage({ remote, path }: { remote?: string; path?: st
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={create.isPending}>
-            {create.isPending
-              ? `${busy}${workerName ? ` on ${workerName}` : ""}…`
+          <Button type="submit" disabled={busy}>
+            {busy
+              ? `${verb}${workerName ? ` on ${workerName}` : ""}…`
               : init
                 ? "Create repository"
                 : "Connect repository"}
