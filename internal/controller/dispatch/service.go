@@ -97,6 +97,9 @@ type Service struct {
 
 	mu       sync.Mutex
 	sessions map[domain.WorkerID]*session
+	// released holds the removed workers found without unfinished jobs.
+	// They get no new ones, so ExpireLost does not look at them again.
+	released map[domain.WorkerID]bool
 }
 
 // New returns a Service.
@@ -123,6 +126,7 @@ func New(d Deps, cfg Config) (*Service, error) {
 		jobs: d.Jobs, workers: d.Workers, specs: d.Specs, probes: d.Probes, clock: d.Clock, hub: d.Hub, log: log, cfg: cfg,
 		started:  d.Clock.Now(),
 		sessions: make(map[domain.WorkerID]*session),
+		released: make(map[domain.WorkerID]bool),
 	}, nil
 }
 

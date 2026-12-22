@@ -271,6 +271,9 @@
 //	Config.LostAfter (1h)        dispatched/running, cancel requested  cancelled
 //	Config.LostAfter (1h)        dispatched/running, no cancel request interrupted, worker_lost (notifier called)
 //
+// The jobs of a removed worker end with its removal (worker_removed). Those
+// that a crash or an error left behind end at the next ExpireLost.
+//
 // If the worker comes back with the same epoch, nothing special happens:
 // its late JobStarted, Progress and JobResult events find a finished job
 // and are acknowledged without effect, and its snapshot lists jobs the
