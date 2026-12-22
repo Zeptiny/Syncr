@@ -163,8 +163,8 @@ func TestNewProcessWaitsForItsHello(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmds, err := e.disp.Commands(ctx, wid, "ep")
-		if err != nil || len(cmds) != 1 || cmds[0].GetCancelJob().GetJobId() != unknown {
-			t.Fatalf("Commands = (%v, %v), want the orphan's CancelJob only", cmds, err)
+		if err != nil || len(cmds) != 2 || cmds[0].GetCancelJob().GetJobId() != unknown || cmds[1].GetSendHello() == nil {
+			t.Fatalf("Commands = (%v, %v), want the orphan's CancelJob and the request for the Hello only", cmds, err)
 		}
 	})
 }
@@ -195,8 +195,8 @@ func TestHelloWakesTheHeldPoll(t *testing.T) {
 }
 
 // TestPassiveRoundWaitsForTheHello: a passive round derives commands with
-// the same rule. A Pull of a new process that does not carry its Hello sends
-// nothing; the next one, with the Hello, sends the job.
+// the same rule. A Pull of a new process that does not carry its Hello asks
+// for it and sends nothing else; the next one, with the Hello, sends the job.
 func TestPassiveRoundWaitsForTheHello(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -216,9 +216,11 @@ func TestPassiveRoundWaitsForTheHello(t *testing.T) {
 	if _, _, err := loop.Round(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if calls, _ := c.history(); slices.Contains(calls, "command") {
-		t.Fatalf("calls = %v, want no command before the Hello", calls)
-	}
+	c.do(func(w *fakeWorker) {
+		if len(w.held) != 0 {
+			t.Fatalf("the worker got the jobs %v before its Hello", w.held)
+		}
+	})
 	if got := e.job(j.ID); got.Status != domain.JobQueued {
 		t.Fatalf("job = %s %+v, want queued", got.Status, got.Error)
 	}
@@ -255,4 +257,90 @@ func TestHelloThatNeverComes(t *testing.T) {
 		!strings.HasSuffix(got.Error.Message, `worker "nas" is online but its process has not reported what it can run`) {
 		t.Errorf("job = %s %+v", got.Status, got.Error)
 	}
+}
+
+// TestRecordThatLacksTheHello: the worker's outbox drops the Hello once it
+// is acked, and a record of the worker that never saw it (the worker was
+// registered again, or the database restored from before this process) would
+// wait for it forever. The dispatcher asks for it, and the job starts.
+func TestRecordThatLacksTheHello(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("passive worker registered again", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		old := registerPassive(t, e)
+		c := &fakePassive{w: e.newFakeWorker(old), start: time.Now()}
+		loop := e.disp.NewPassiveLoop(old, c)
+		for range 2 { // stores the Hello, then acks it
+			if _, _, err := loop.Round(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := e.workers.Remove(ctx, old); err != nil {
+			t.Fatal(err)
+		}
+		wid := registerPassive(t, e)
+		c.do(func(w *fakeWorker) {
+			if len(w.outbox) != 0 {
+				t.Fatalf("the Hello is still in the outbox: %v", w.outbox)
+			}
+			w.id = wid
+		})
+		j := e.run(wid)
+		loop = e.disp.NewPassiveLoop(wid, c)
+		for range 2 { // asks for the Hello, then stores it and sends the job
+			if _, _, err := loop.Round(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := e.job(j.ID); got.Status != domain.JobDispatched {
+			t.Errorf("job = %s %+v, want dispatched", got.Status, got.Error)
+		}
+		if w, err := e.workers.Get(ctx, wid); err != nil || !w.InfoCurrent() || w.Info.Version == "" {
+			t.Errorf("worker = %+v (%v), want the info of its process", w, err)
+		}
+	})
+
+	// lost returns an active worker whose Hello went to another record.
+	lost := func(t *testing.T) (*env, *fakeWorker, jobs.Job) {
+		e := newEnv(t)
+		w := e.newFakeWorker(e.enroll("before"))
+		w.report()
+		w.id = e.enroll("after")
+		return e, w, e.run(w.id)
+	}
+
+	t.Run("active worker", func(t *testing.T) {
+		t.Parallel()
+		_, w, j := lost(t)
+		if cmds := w.poll(); len(cmds) != 0 {
+			t.Fatalf("before a report: %v, want nothing: the Hello may be on its way", cmds)
+		}
+		w.report()
+		if cmds := w.poll(); len(cmds) != 1 || cmds[0].GetSendHello() == nil {
+			t.Fatalf("Commands = %v, want the request for the Hello", cmds)
+		}
+		w.report()
+		if cmds := w.poll(); len(cmds) != 1 || cmds[0].GetStartJob().GetJobId() != j.ID.String() {
+			t.Fatalf("Commands = %v, want the job", cmds)
+		}
+	})
+
+	t.Run("active worker that does not know the command", func(t *testing.T) {
+		t.Parallel()
+		_, w, _ := lost(t)
+		w.noSendHello = true
+		w.report()
+		if cmds := w.poll(); len(cmds) != 1 || cmds[0].GetSendHello() == nil {
+			t.Fatalf("Commands = %v, want the request for the Hello", cmds)
+		}
+		for range 3 { // its ack ends it: no busy loop
+			w.report()
+			if cmds := w.poll(); len(cmds) != 0 {
+				t.Fatalf("Commands = %v, want nothing after the ack", cmds)
+			}
+		}
+	})
 }

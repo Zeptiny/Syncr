@@ -466,6 +466,9 @@ type fakeWorker struct {
 	// arrival; probeCancels the probe IDs it was told to stop.
 	probes       []*syncrv1.RunProbe
 	probeCancels []string
+	// noSendHello makes it a worker from before the send_hello command: it
+	// acks it, as any unknown command, and does nothing.
+	noSendHello bool
 }
 
 // newProbeWorker is newFakeWorker for a Milestone 5 worker: it reports
@@ -493,6 +496,10 @@ func (w *fakeWorker) restart() {
 	w.seq, w.outbox, w.held, w.acks = 0, nil, nil, nil
 	w.probes, w.probeCancels = nil, nil
 	w.running, w.finished, w.specs = map[string]bool{}, map[string]bool{}, map[string]*syncrv1.JobSpec{}
+	w.emitHello()
+}
+
+func (w *fakeWorker) emitHello() {
 	w.emit(&syncrv1.Event{Payload: &syncrv1.Event_Hello{Hello: &syncrv1.Hello{
 		WorkerVersion: "v2.0.0-test", Os: "linux", Arch: "amd64", JobKinds: []string{"rclone_transfer"}, MaxConcurrentJobs: 2,
 		LocalRoots: []string{"/data"}, Tools: []*syncrv1.ToolVersion{{Name: "rclone", Version: "v1.75.2"}},
@@ -520,6 +527,10 @@ func (w *fakeWorker) handle(cmds []*syncrv1.Command) {
 		case *syncrv1.Command_RunProbe:
 			if !slices.ContainsFunc(w.probes, func(p *syncrv1.RunProbe) bool { return p.GetProbeId() == x.RunProbe.GetProbeId() }) {
 				w.probes = append(w.probes, x.RunProbe)
+			}
+		case *syncrv1.Command_SendHello:
+			if !w.noSendHello {
+				w.emitHello()
 			}
 		case *syncrv1.Command_CancelProbe:
 			w.probeCancels = append(w.probeCancels, x.CancelProbe.GetProbeId())

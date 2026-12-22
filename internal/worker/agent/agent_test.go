@@ -73,6 +73,18 @@ func TestHelloIsFirstEvent(t *testing.T) {
 	if rs := h.GetRemoteSources(); !rs.GetMirror() || rs.GetMount() || rs.GetMountReason() != "/dev/fuse is missing" || rs.GetMirrorReason() != "" {
 		t.Errorf("hello remote sources = %v", rs)
 	}
+
+	// Once acked it is gone, until the controller asks for it again.
+	if err := a.AckEvents(1); err != nil {
+		t.Fatal(err)
+	}
+	acks := a.HandleCommands(context.Background(), []*syncrv1.Command{{Id: "hello", Command: &syncrv1.Command_SendHello{SendHello: &syncrv1.SendHello{}}}})
+	if len(acks) != 1 || acks[0].GetCommandId() != "hello" {
+		t.Errorf("acks = %v", acks)
+	}
+	if evs, _ = a.Outbox().Pending(0, 0); len(evs) != 1 || evs[0].GetSeq() != 2 || !proto.Equal(evs[0].GetHello(), h) {
+		t.Errorf("events after send_hello = %v, want the Hello again", evs)
+	}
 	if a.Epoch() != "epoch-1" {
 		t.Errorf("Epoch() = %q", a.Epoch())
 	}

@@ -23,7 +23,10 @@ docker compose exec -T postgres pg_dump -U syncr -d syncr -Fc > syncr-$(date +%F
 Keep `SYNCR_SECRETS_KEY` with the backup: without it the stored secrets of
 remotes, repositories and workers cannot be read. To restore, start an
 empty Postgres and use `pg_restore -U syncr -d syncr --clean --if-exists`
-before starting the controller of that backup's version.
+before starting the controller of that backup's version. Workers reconnect
+by themselves and report again what they can run. A worker older than the
+controller may not know how: if it stays online but takes no jobs, restart
+its service.
 
 **Containers** (the compose file pulls `ghcr.io/zeptiny/syncr-controller`):
 

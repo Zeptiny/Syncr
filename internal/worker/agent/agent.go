@@ -430,6 +430,10 @@ func (a *Agent) HandleCommands(ctx context.Context, cmds []*syncrv1.Command) []*
 			}
 		case *syncrv1.Command_CancelJob:
 			a.cancelJob(ctx, c.CancelJob.GetJobId())
+		case *syncrv1.Command_SendHello:
+			if a.out.ResendHello() {
+				a.log.InfoContext(ctx, "reporting this process again: the controller's record lacks it")
+			}
 		default:
 			a.log.WarnContext(ctx, "ignoring unknown command", "command_id", cmd.GetId())
 		}

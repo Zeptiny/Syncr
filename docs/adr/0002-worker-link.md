@@ -23,7 +23,11 @@ per worker:
   whose fingerprint is pinned at enrollment): `WorkerLinkService.Command(cmds)
   → acks`; `WorkerLinkService.Pull(epoch, after_seq) → (epoch, events, state)`.
 
-All calls are unary Connect RPCs over HTTP/1.1. Identity is never taken from
+All calls are unary Connect RPCs over HTTP/1.1, which both clients insist
+on: an HTTP/2 client puts every call on one connection, and when a NAT or a
+firewall drops that without a word, it goes on using it until the operating
+system gives up, many minutes later. Over HTTP/1.1 a call that times out
+closes its connection, and the next one dials again. Identity is never taken from
 message bodies; secrets are compared in constant time:
 
 - Active: `Authorization: Bearer <worker_id>.<secret>` on every
@@ -59,6 +63,15 @@ deduplicate by job UUID. An ack only means "accepted"; outcomes (including
 rejection of an invalid spec) arrive as events. A request carrying an epoch
 the controller has already replaced is rejected, so a delayed request of a
 dead worker process cannot undo a reconcile.
+
+**Hello.** The first event of an epoch says who the worker is and what it
+can run, and the controller sends no job before it has stored the Hello of
+the worker's current process. Once acked, the Hello leaves the outbox like
+any event. A record of the worker that is newer than the process (it was
+registered again) or older (a restored database) never saw it, so when a
+worker reports without it, the controller asks for it with a `SendHello`
+command and the worker appends it to its outbox again. Workers from before
+that command ack and ignore it; they need a restart.
 
 **Reconcile** runs when the epoch changes and on every `WorkerState`
 snapshot (carried by every Report/Pull and consistent with its events; its
