@@ -1,4 +1,5 @@
-import { useMutation, useQuery } from "@connectrpc/connect-query";
+import { Code } from "@connectrpc/connect";
+import { createQueryOptions, useMutation, useQuery, useTransport } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { MoreHorizontal, Plus, UserRound } from "lucide-react";
@@ -39,7 +40,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { UserRole, UserService, type User } from "@/gen/syncr/v1/users_pb";
 import { useSession } from "@/hooks/use-session";
-import { errorMessage, fieldViolations } from "@/lib/errors";
+import { errorMessage, fieldViolations, hasCode } from "@/lib/errors";
 import { tsDate } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
 
@@ -167,30 +168,117 @@ function CreateUserDialog({
   );
 }
 
+/** Edits are the fields of a user that EditUserDialog changes. */
+type Edits = Pick<User, "displayName" | "role" | "disabled">;
+
+const editsOf = (u: User): Edits => ({
+  displayName: u.displayName,
+  role: u.role,
+  disabled: u.disabled,
+});
+
+/** changeTexts says what each field became when someone else changed it. */
+const changeTexts: { [K in keyof Edits]: (v: Edits[K]) => string } = {
+  displayName: (v) => (v ? `the display name is now “${v}”` : "the display name is now empty"),
+  role: (v) => `the role is now ${v === UserRole.ADMIN ? "Administrator" : "User"}`,
+  disabled: (v) => (v ? "sign-in is now disabled" : "sign-in is now allowed"),
+};
+
+/**
+ * mergeEdits brings edits of the user base onto fresh, the user as someone
+ * else left it: a field that was not edited takes the fresh value, an
+ * edited one keeps what was entered. notice says what changed, and which
+ * change saving the edits would replace.
+ */
+function mergeEdits(base: User, edits: Edits, fresh: User): { edits: Edits; notice: string } {
+  const merged = { ...edits };
+  const changed: string[] = [];
+  let replaced = 0;
+  const merge = <K extends keyof Edits>(k: K) => {
+    if (fresh[k] === base[k]) return;
+    changed.push(changeTexts[k](fresh[k]));
+    if (edits[k] === base[k]) merged[k] = fresh[k];
+    else if (edits[k] !== fresh[k]) replaced++;
+  };
+  merge("displayName");
+  merge("role");
+  merge("disabled");
+  if (!changed.length)
+    return {
+      edits: merged,
+      notice:
+        "The account changed since you opened it, for example because the user signed in. Your changes are kept: save again.",
+    };
+  const next = !replaced
+    ? "Your own changes are kept: check them and save again."
+    : changed.length === 1
+      ? "Saving again replaces it with what you entered here."
+      : "Saving again replaces it where you entered something else here.";
+  return {
+    edits: merged,
+    notice: `Someone else changed this account since you opened it: ${changed.join(", ")}. ${next}`,
+  };
+}
+
 function EditUserDialog({ user, onClose }: { user: User; onClose: () => void }) {
   const update = useMutation(UserService.method.updateUser);
   const queryClient = useQueryClient();
-  const [displayName, setDisplayName] = useState(user.displayName);
-  const [role, setRole] = useState(user.role);
-  const [disabled, setDisabled] = useState(user.disabled);
+  const transport = useTransport();
+  // base is the stored user the edits are made to. When it has changed
+  // meanwhile, the stored one takes its place and the edits stay.
+  const [base, setBase] = useState(user);
+  const [edits, setEdits] = useState(() => editsOf(user));
+  const [notice, setNotice] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const [saving, setSaving] = useState(false);
+
+  const refresh = async () => {
+    const res = await queryClient.fetchQuery({
+      ...createQueryOptions(UserService.method.getUser, { userId: user.id }, { transport }),
+      staleTime: 0,
+    });
+    const fresh = res.user;
+    if (!fresh) return;
+    setNotice(mergeEdits(base, edits, fresh).notice);
+    // From the current edits: the fields can be edited while saving.
+    setEdits((current) => mergeEdits(base, current, fresh).edits);
+    setBase(fresh);
+    await invalidateService(queryClient, UserService);
+  };
+
+  const save = async () => {
     try {
       await update.mutateAsync({
-        userId: user.id,
-        version: user.version,
-        displayName: displayName === user.displayName ? undefined : displayName,
-        role: role === user.role ? UserRole.UNSPECIFIED : role,
-        disabled: disabled === user.disabled ? undefined : disabled,
+        userId: base.id,
+        version: base.version,
+        displayName: edits.displayName === base.displayName ? undefined : edits.displayName,
+        role: edits.role === base.role ? UserRole.UNSPECIFIED : edits.role,
+        disabled: edits.disabled === base.disabled ? undefined : edits.disabled,
       });
-      await invalidateService(queryClient, UserService);
-      toast.success(`Saved ${user.username}`);
-      onClose();
+    } catch (err) {
+      if (!hasCode(err, Code.Aborted)) throw err;
+      await refresh();
+      return;
+    }
+    await invalidateService(queryClient, UserService);
+    toast.success(`Saved ${user.username}`);
+    onClose();
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(undefined);
+    setNotice(undefined);
+    setSaving(true);
+    try {
+      await save();
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      setSaving(false);
     }
   };
+
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
@@ -204,12 +292,16 @@ function EditUserDialog({ user, onClose }: { user: User; onClose: () => void }) 
           <FieldShell id="eu-display" label="Display name" optional>
             <Input
               id="eu-display"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
+              value={edits.displayName}
+              onChange={(e) => setEdits({ ...edits, displayName: e.target.value })}
             />
           </FieldShell>
           <FieldShell id="eu-role" label="Role">
-            <RoleSelect id="eu-role" value={role} onChange={setRole} />
+            <RoleSelect
+              id="eu-role"
+              value={edits.role}
+              onChange={(role) => setEdits({ ...edits, role })}
+            />
           </FieldShell>
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -220,14 +312,30 @@ function EditUserDialog({ user, onClose }: { user: User; onClose: () => void }) 
                 Their remotes and job history are kept.
               </p>
             </div>
-            <Switch id="eu-disabled" checked={disabled} onCheckedChange={setDisabled} />
+            <Switch
+              id="eu-disabled"
+              checked={edits.disabled}
+              onCheckedChange={(disabled) => setEdits({ ...edits, disabled })}
+            />
           </div>
-          {error && <p className="text-[13px] text-danger">{error}</p>}
+          {notice && (
+            <p
+              role="alert"
+              className="rounded-md bg-warning-soft px-3 py-2 text-[13px] leading-5 text-warning"
+            >
+              {notice}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="text-[13px] text-danger">
+              {error}
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={update.isPending}>
+            <Button type="submit" disabled={saving}>
               Save changes
             </Button>
           </DialogFooter>
