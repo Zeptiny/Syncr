@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os/exec"
 	"strings"
@@ -156,4 +157,50 @@ func TestRunCancelledChildThatEndsIsNotAbandoned(t *testing.T) {
 	if canceled, ok := errors.AsType[*CanceledError](err); !ok || canceled.Abandoned {
 		t.Fatalf("Run() error = %#v, want a *CanceledError that is not abandoned", err)
 	}
+}
+
+// TestRunChildEndWinsOverGivingUp: when the child's end and the end of the
+// wait for it are both there to see, Run reports the child as ended. Run is
+// kept busy in a callback until both are, and select picks at random, so
+// several runs check it.
+func TestRunChildEndWinsOverGivingUp(t *testing.T) {
+	t.Parallel()
+	const runs = 8
+	const grace, killWait = 2 * time.Second, time.Second
+	var wg sync.WaitGroup
+	for range runs {
+		s := New(Options{GracePeriod: grace, KillWait: killWait})
+		busy := make(chan struct{})
+		start := s.startChild
+		s.startChild = func(cmd *exec.Cmd, tr *tree, log *slog.Logger) (<-chan error, error) {
+			waitDone, err := start(cmd, tr, log)
+			if err != nil {
+				return nil, err
+			}
+			held := make(chan error, 1)
+			go func() {
+				err := <-waitDone // nothing else writes to cmd.Stdout from here on
+				_, _ = io.WriteString(cmd.Stdout, "late\n")
+				<-busy
+				held <- err
+			}()
+			return held, nil
+		}
+		ctx, spec, _ := cancelOnReady(t, "block", context.Canceled)
+		stdout := spec.Stdout
+		spec.Stdout = func(l Line) {
+			if string(l.Data) == "late" {
+				close(busy)
+				time.Sleep(grace + killWait + 200*time.Millisecond)
+			}
+			stdout(l)
+		}
+		wg.Go(func() {
+			_, err := s.Run(ctx, spec)
+			if canceled, ok := errors.AsType[*CanceledError](err); !ok || canceled.Abandoned {
+				t.Errorf("Run() error = %#v, want a *CanceledError that is not abandoned", err)
+			}
+		})
+	}
+	wg.Wait()
 }

@@ -20,17 +20,19 @@
 //     requests of it) ends only when the kernel lets it, and waiting for its
 //     exit cannot be bounded (exec.Cmd.WaitDelay bounds the pipes, not
 //     Process.Wait). So Run gives up on a child that has not ended
-//     Options.KillWait after it was killed, and returns a *CanceledError
-//     with Abandoned set: Run returns at most GracePeriod plus KillWait
-//     after ctx is done.
+//     Options.KillWait after it was killed, kills the rest of its tree and
+//     returns a *CanceledError with Abandoned set: Run returns at most
+//     GracePeriod plus KillWait after ctx is done.
 //   - Whole process trees. A run is over only when every process the child
 //     started is gone too: once the child has exited (on its own, after the
 //     stop request or killed after the grace period), what is left of its
 //     tree is killed. On Linux that is the child's process group, signaled
 //     while the exited child is not yet reaped, so the group ID cannot have
 //     been reused (see tree_linux.go); on Windows, a Job Object of the run's
-//     own, terminated on cancel and again once the child has exited. Other
-//     Unix systems stop only the child. A process that left the group
+//     own, terminated on cancel and again once the child has exited. When
+//     Run gives up on a child that does not end, it kills the rest of the
+//     tree the same way before it returns (tree.abandon). Other Unix
+//     systems stop only the child. A process that left the group
 //     (setsid, setpgid) is not stopped.
 //   - Typed errors. Run returns *StartError, *ExitError or *CanceledError,
 //     and always reports the exit code in Result.
@@ -296,7 +298,19 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 			done = nil
 			giveUp = time.After(stopWait)
 		case <-giveUp:
+			// The child may have ended just now: select picks at random
+			// when both are ready, and its end wins.
+			select {
+			case waitErr = <-waitDone:
+				waited = true
+				continue
+			default:
+			}
 			abandoned = true
+			// The rest of the tree is killed only once the child has exited
+			// (tree.wait), which may never happen: kill it now, so nothing
+			// the child started runs on beside the jobs that follow.
+			t.abandon(s.log)
 			s.log.Warn("a tool process did not end after it was stopped and killed; it may still be running",
 				"tool", name, "pid", pid, "waited", stopWait.String())
 			res.Duration = time.Since(start)

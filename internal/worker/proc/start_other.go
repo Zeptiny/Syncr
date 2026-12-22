@@ -32,3 +32,6 @@ func newTree() *tree { return &tree{} }
 
 // wait waits for the child (cmd.Wait).
 func (*tree) wait(cmd *exec.Cmd, _ *slog.Logger) error { return cmd.Wait() }
+
+// abandon does nothing: only the child is stopped here, and it already was.
+func (*tree) abandon(*slog.Logger) {}

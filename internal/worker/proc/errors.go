@@ -67,8 +67,9 @@ type CanceledError struct {
 	// after it was asked to stop. Such a process is held in the kernel (a
 	// file system server whose driver still has requests of it ends only
 	// when the driver lets it), so it runs no more code of its own, but it
-	// may still hold what it opened: files, locks, a mount. Its last output
-	// may be missing.
+	// may still hold what it opened: files, locks, a mount. The processes it
+	// started were killed (on Linux and Windows). Its last output may be
+	// missing.
 	Abandoned bool
 	// Waited is how long Run waited for an abandoned child after ctx was
 	// done: the grace period plus Options.KillWait.

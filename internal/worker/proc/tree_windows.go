@@ -109,6 +109,25 @@ func (t *tree) wait(cmd *exec.Cmd, log *slog.Logger) error {
 	return cmd.Wait()
 }
 
+// abandon terminates the run's job again when Run gives up on a child that
+// does not end although it was killed: cancel already did, but where that
+// failed it stopped only the child, and release tries again only once the
+// child has exited. The handles stay open for wait.
+func (t *tree) abandon(log *slog.Logger) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job != 0 {
+		t.terminate(log)
+	}
+}
+
+// terminate ends every process in the run's job. The caller holds mu.
+func (t *tree) terminate(log *slog.Logger) {
+	if err := windows.TerminateJobObject(t.job, 1); err != nil {
+		log.Warn("cannot stop the processes a tool left running", "error", err.Error())
+	}
+}
+
 // release terminates the run's job and closes its handles.
 func (t *tree) release(log *slog.Logger) {
 	t.mu.Lock()
@@ -116,9 +135,7 @@ func (t *tree) release(log *slog.Logger) {
 	if t.job == 0 {
 		return
 	}
-	if err := windows.TerminateJobObject(t.job, 1); err != nil {
-		log.Warn("cannot stop the processes a tool left running", "error", err.Error())
-	}
+	t.terminate(log)
 	_ = windows.CloseHandle(t.job)
 	_ = windows.CloseHandle(t.proc)
 	t.job, t.proc = 0, 0

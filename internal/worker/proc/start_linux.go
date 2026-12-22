@@ -42,6 +42,7 @@ func (*lifetime) startChild(cmd *exec.Cmd, t *tree, log *slog.Logger) (<-chan er
 			started <- err
 			return
 		}
+		t.started(cmd.Process.Pid)
 		started <- nil
 		err := t.wait(cmd, log)
 		// The child has exited and been reaped: the thread may be reused.
