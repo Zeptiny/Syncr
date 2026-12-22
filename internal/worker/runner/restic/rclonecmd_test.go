@@ -12,7 +12,7 @@ import (
 
 // resticSplit is restic's backend.SplitShellStrings and its shellSplitter,
 // copied verbatim (apart from names and the error package) from restic
-// v0.19.1, internal/backend/shell_split.go. Copyright (c) 2014, Alexander
+// v0.20.0, internal/backend/shell_split.go. Copyright (c) 2014, Alexander
 // Neumann <alexander@bumpern.de>; BSD 2-Clause License.
 func resticSplit(data string) (strs []string, err error) {
 	s := &resticShellSplitter{}
@@ -80,7 +80,7 @@ func (s *resticShellSplitter) isSplitChar(c rune) bool {
 	return c == '\\' || unicode.IsSpace(c)
 }
 
-// pflagReadAsCSV is how pflag v1.0.10 (restic 0.19.1's) reads the value of
+// pflagReadAsCSV is how pflag v1.0.10 (restic 0.20.0's) reads the value of
 // a StringSlice flag such as --option (readAsCSV in string_slice.go).
 func pflagReadAsCSV(val string) ([]string, error) {
 	if val == "" {
@@ -89,7 +89,7 @@ func pflagReadAsCSV(val string) ([]string, error) {
 	return csv.NewReader(strings.NewReader(val)).Read()
 }
 
-// resticRcloneCommand does what restic 0.19.1 does with the flags of
+// resticRcloneCommand does what restic 0.20.0 does with the flags of
 // rcloneOptions: pflag reads each --option value as CSV,
 // options.splitKeyValue cuts each option at its first '=' and trims spaces,
 // options.Parse rejects conflicting keys, and rclone.newBackend splits

@@ -355,9 +355,9 @@ func TestProberStats(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.GetTotalSizeBytes() != 2774 || out.GetTotalUncompressedBytes() != 4190 ||
-			out.GetTotalBlobCount() != 10 || out.GetSnapshotsCount() != 2 ||
-			out.GetCompressionRatio() < 1.5 || out.GetCompressionSpaceSaving() < 33.7 {
+		if out.GetTotalSizeBytes() != 8080 || out.GetTotalUncompressedBytes() != 8866 ||
+			out.GetTotalBlobCount() != 8 || out.GetSnapshotsCount() != 2 ||
+			out.GetCompressionRatio() < 1.09 || out.GetCompressionSpaceSaving() < 8.8 {
 			t.Errorf("stats = %v", out)
 		}
 		want := append(remoteGlobals(true), "--no-lock", "stats", "--mode=raw-data")

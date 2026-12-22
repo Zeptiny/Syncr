@@ -212,7 +212,7 @@ func cryptForeignFile(ctx context.Context, t *testing.T, it *itest, store *syncr
 
 // TestIntegrationCryptPasswordCheck: a crypt remote over MinIO read or
 // written with the wrong password, in each file-name mode, through the
-// runner and the pinned rclone (1.75.2). The data has folders only at its
+// runner and the pinned rclone (1.76.1). The data has folders only at its
 // root: the layout in which, with obfuscated names, a sync from the root
 // emptied its destination (review finding B1). Every transfer (sync,
 // sync as a dry run, with fast_list or an include filter, copy, move),

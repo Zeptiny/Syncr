@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,9 +36,21 @@ type fakeSupervisor struct {
 	err    error
 	// onRun runs inside Run, before output is replayed.
 	onRun func(spec proc.Spec)
+	// gone are the snapshots a job's look-up of those it names (gone.go)
+	// does not find; it finds testSnapID1 and testSnapID2 otherwise. The
+	// look-up is not recorded.
+	gone []string
 }
 
 func (f *fakeSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, error) {
+	if isLookup(spec.Args) {
+		for _, id := range []string{testSnapID1, testSnapID2} {
+			if !slices.Contains(f.gone, id) {
+				spec.Stdout(proc.Line{Data: []byte(id)})
+			}
+		}
+		return proc.Result{}, nil
+	}
 	f.mu.Lock()
 	f.spec = spec
 	f.called++
@@ -52,6 +65,11 @@ func (f *fakeSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, er
 		spec.Stderr(proc.Line{Data: []byte(l)})
 	}
 	return f.result, f.err
+}
+
+// isLookup reports whether args are "restic list snapshots".
+func isLookup(args []string) bool {
+	return len(args) > 1 && slices.Equal(args[len(args)-2:], []string{"list", "snapshots"})
 }
 
 // exited scripts a restic exit with code.

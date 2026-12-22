@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
+	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
 const itSourcePassword = "integration-source-password"
@@ -259,10 +260,11 @@ func TestIntegrationCopyCounts(t *testing.T) {
 	}
 }
 
-// TestIntegrationCopyUnreadableSnapshot: restic snapshots exits 0 when it
-// cannot read a snapshot file, and leaves the snapshot out; the copy is
-// then not counted, and says why.
-func TestIntegrationCopyUnreadableSnapshot(t *testing.T) {
+// TestIntegrationUnreadableSnapshot: restic fails at a snapshot file it
+// cannot read, and so do a copy of the whole repository and jobs that name
+// that snapshot; a job that names only others does not meet it. A tag that
+// changed snapshots before it met the unreadable one keeps their new IDs.
+func TestIntegrationUnreadableSnapshot(t *testing.T) {
 	h := newHarness(t)
 	srcDir := h.local("nas")
 	src := &syncrv1.ResticRepository{Location: &syncrv1.Location{Path: srcDir}, Password: itSourcePassword}
@@ -293,17 +295,36 @@ func TestIntegrationCopyUnreadableSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, _, err := h.run(t.Context(), func(s *syncrv1.JobSpec) {
-		s.Operation = &syncrv1.JobSpec_ResticCopy{ResticCopy: &syncrv1.ResticCopy{Repository: h.repo(itPassword), FromRepository: src}}
-	})
-	if err != nil {
-		t.Fatalf("copy: %v", err)
+	unreadable := func(op func(*syncrv1.JobSpec)) runner.Result {
+		t.Helper()
+		res, _, err := h.run(t.Context(), op)
+		mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED)
+		if want := "failed to load snapshot " + files[0].Name()[:8]; !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to say %q", err, want)
+		}
+		return res
 	}
-	// restic copy, which exits 0 too, says that it ignored the snapshot.
-	want := "restic snapshots could not load the snapshot " + files[0].Name()[:8]
-	if res.Output != nil || len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], want) ||
-		res.Warnings[1] != "snapshot "+files[0].Name()+" was not found and was ignored" {
-		t.Errorf("output %v, warnings %q; want no counts and a warning with %q", res.Output, res.Warnings, want)
+	copyOf := func(ids ...string) func(*syncrv1.JobSpec) {
+		return func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticCopy{ResticCopy: &syncrv1.ResticCopy{Repository: h.repo(itPassword), FromRepository: src, SnapshotIds: ids}}
+		}
+	}
+	bad, good := files[0].Name(), files[1].Name()
+	unreadable(copyOf())
+	unreadable(copyOf(bad))
+	if res, _ := h.mustRun(copyOf(good)); res.Output.GetResticCopy().GetCopiedCount()+res.Output.GetResticCopy().GetSkippedCount() != 1 || len(res.Warnings) != 0 {
+		t.Errorf("copy of the readable snapshot = %v, warnings %q", res.Output, res.Warnings)
+	}
+
+	res := unreadable(func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticTag{ResticTag: &syncrv1.ResticTag{Repository: src, SnapshotIds: []string{good, bad}, AddTags: []string{"keep"}}}
+	})
+	changes := res.Output.GetResticTag().GetChanges()
+	if !res.Kept || len(changes) != 1 || changes[0].GetOldSnapshotId() != good {
+		t.Fatalf("kept %v, output %v; want the change of %s", res.Kept, res.Output, good)
+	}
+	if _, err := os.Stat(filepath.Join(srcDir, "snapshots", changes[0].GetNewSnapshotId())); err != nil {
+		t.Errorf("the tagged snapshot: %v", err)
 	}
 }
 

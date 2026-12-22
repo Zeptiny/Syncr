@@ -3,7 +3,7 @@
 Syncr runs [restic](https://restic.net/) on your workers: you keep
 **repositories** in Syncr, back folders up into them by hand or on a
 schedule, apply retention, check them, browse their snapshots, restore
-from them and copy them into a second repository. The worker runs the pinned restic (0.19.1) and reaches the
+from them and copy them into a second repository. The worker runs the pinned restic (0.20.0) and reaches the
 storage through rclone, with the remotes you already store in Syncr.
 
 Design records: [repositories](adr/0011-restic-repositories.md),
@@ -539,7 +539,9 @@ or gave it a new ID, [below](#snapshot-tags)) is skipped with a warning.
 When none of them is left, the job fails with `not_found`. A tag job does
 the same, and a snapshot whose tags restic could not change (it could not
 write the new snapshot or remove the old one) is a warning too; when it
-could change none, the job fails.
+could change none, the job fails. A chosen snapshot that is there but
+[cannot be read](#a-snapshot-that-cannot-be-read) fails the job; a tag job
+then still lists the snapshots it changed before.
 
 When the prune after a forget stops before it changed anything (for
 example with [Index repair needed](#repair-the-index)), the job fails, but
@@ -746,6 +748,27 @@ files the index does not know or lists with another size.
 A **Check** whose result says that restic suggests repairing the index
 offers **Repair index…** too.
 
+### A snapshot that cannot be read
+
+When the file of one snapshot is damaged, restic stops at it: listing the
+snapshots, backups, retention, prunes, copies and searches of the
+repository all fail, with a message like `failed to load snapshot
+616cc5ca: … invalid data returned`. (Before restic 0.20, listings,
+retention, copies and searches left the snapshot out and went on, while
+backups and prunes failed as well.)
+
+The other snapshots are intact. The snapshot list keeps showing what it
+read last, with the error, and you can browse and restore them from
+there. To repair the repository, remove the damaged file with restic
+itself, outside Syncr, then refresh the list:
+
+```sh
+restic repair snapshots --forget <full snapshot ID>
+```
+
+restic's message names the first 8 digits; `restic list snapshots` prints
+the full IDs.
+
 ### Repository size
 
 The repository's page shows **Data in snapshots**: what all its snapshots
@@ -880,9 +903,9 @@ it finds them.
 To copy chosen snapshots once, select them in the source's snapshot list
 and choose **Copy to…** (also in a row's menu): the form copies exactly
 those, at most 100, without filters. A schedule cannot name snapshots. A
-chosen snapshot that is gone when the job runs (or that restic cannot
-read) is skipped with a warning, and counts neither as copied nor as
-skipped; when restic finds none of them, the job fails with `not_found`.
+chosen snapshot that is gone when the job runs is skipped with a warning,
+and counts neither as copied nor as skipped; when none of them is left,
+the job fails with `not_found`.
 
 **restic skips a snapshot that the destination holds a copy of:** a
 snapshot copied from it (a copy records the original's ID) with the same

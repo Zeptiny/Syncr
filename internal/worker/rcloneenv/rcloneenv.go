@@ -545,8 +545,13 @@ func checkBackend(backend string) error {
 // use_emulator points the remote at a storage emulator on the worker's own
 // loopback (127.0.0.1:10000) with the emulator's published key, and
 // msi_client_id with client_id and tenant (without use_msi) makes rclone
-// 1.75.2 sign in with "workload identity": it asks the worker host's
+// 1.76.1 sign in with "workload identity": it asks the worker host's
 // managed identity endpoint (169.254.169.254) for a token.
+//
+// So is ftp's trust_pasv_ip: with it the server's PASV replies pick the
+// address of each data connection, so a malicious server could point the
+// worker at any host of its network. rclone ignores that address since
+// 1.76.0 (GHSA-gg5p-4pp8-7j5x).
 func deniedOptions() map[string]string {
 	return map[string]string{ //nolint:gosec // G101 false positive: option names, not credentials
 		"ssh":                     "runs a local command",
@@ -556,6 +561,7 @@ func deniedOptions() map[string]string {
 		"use_emulator":            "connects to a storage emulator on the worker host",
 		"env_auth":                "uses the worker host's credentials",
 		"key_use_agent":           "uses the worker host's ssh-agent",
+		"trust_pasv_ip":           "lets the server point the worker at other hosts",
 		"use_msi":                 "uses the worker host's managed identity",
 		"msi_client_id":           "uses the worker host's managed identity",
 		"use_kerberos":            "uses the worker host's Kerberos tickets",

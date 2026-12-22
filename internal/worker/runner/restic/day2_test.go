@@ -328,14 +328,14 @@ func TestDay2Outputs(t *testing.T) {
 		}
 		got := res.Output.GetResticTag()
 		want := []*syncrv1.ResticTagChange{{
-			OldSnapshotId: "c2a38b549bc2f894584555fdf2cfb5403d2f93af0673982a2bdd5200cfa78a81",
-			NewSnapshotId: "6ef101a7329b92e1ae88c1c9fbfd460a62c4353c4fc9ac528ff49027d018da38",
+			OldSnapshotId: "342bfd82a348f9ed4807dc0ed846f2db4eb20de43b2e8549c49d38918e0d1a68",
+			NewSnapshotId: "ec5f9eb3689a4f8e93c4c3d1a3a3c0942ec5632dbdb1cceaebf379b5451cfda5",
 		}}
 		if got.GetChangedSnapshots() != 1 || !slices.EqualFunc(got.GetChanges(), want, func(a, b *syncrv1.ResticTagChange) bool { return proto.Equal(a, b) }) || len(res.Warnings) != 0 {
 			t.Errorf("tag output = %v, warnings = %q", got, res.Warnings)
 		}
 
-		// No-op (already tagged, no ignored).
+		// No-op (already tagged).
 		te = newTestEnv(t)
 		te.sup.exited(0).stdout = []string{`{"message_type":"summary","changed_snapshots":0}`}
 		res, _, err = te.run(tagSpec())
@@ -343,31 +343,7 @@ func TestDay2Outputs(t *testing.T) {
 			t.Errorf("noop tag = %v, %v, warnings=%q", res.Output, err, res.Warnings)
 		}
 
-		// Partial ignore: 1 changed + 1 ignored -> succeeds with warning.
-		te = newTestEnv(t)
-		te.sup.exited(0)
-		te.sup.stdout = fixture(t, "tag.out")
-		te.sup.stderr = []string{`Ignoring "` + testSnapID2 + `": failed to load snapshot [null]: open /repo/snapshots/` + testSnapID2 + `: no such file or directory`}
-		res, _, err = te.run(tagSpec())
-		if err != nil {
-			t.Fatalf("partial ignore failed: %v", err)
-		}
-		if res.Output.GetResticTag().GetChangedSnapshots() != 1 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], testSnapID2) {
-			t.Errorf("partial ignore = %v, warnings=%q", res.Output, res.Warnings)
-		}
-
-		// All ignored: changed=0 + Ignoring stderr -> NOT_FOUND.
-		te = newTestEnv(t)
-		te.sup.exited(0)
-		te.sup.stdout = []string{`{"message_type":"summary","changed_snapshots":0}`}
-		te.sup.stderr = []string{`Ignoring "` + testSnapID1 + `": failed to load snapshot [null]: no such file`}
-		res, _, err = te.run(tagSpec())
-		mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND)
-		if res.Output != nil {
-			t.Errorf("output must be nil on failure: %v", res.Output)
-		}
-
-		// Missing summary without ignored -> INTERNAL.
+		// Missing summary -> INTERNAL.
 		te = newTestEnv(t)
 		te.sup.exited(0)
 		_, _, err = te.run(tagSpec())
@@ -384,7 +360,7 @@ func TestDay2Outputs(t *testing.T) {
 			})
 		}
 
-		// restic 0.19.1 prints empty stdout for explicit IDs without --keep-*.
+		// restic 0.20.0 prints empty stdout for explicit IDs without --keep-*.
 		te := newTestEnv(t)
 		te.sup.exited(0)
 		res, _, err := te.run(forgetSnapSpec(testSnapID1, testSnapID2))
@@ -395,29 +371,15 @@ func TestDay2Outputs(t *testing.T) {
 			t.Errorf("removed = %v, warnings = %q", got, res.Warnings)
 		}
 
-		// Partial ignore (including short prefix in Ignoring): derives removed and emits warning.
+		// One is gone: the other is removed, with a warning.
 		te = newTestEnv(t)
-		te.sup.exited(0)
-		te.sup.stderr = []string{`Ignoring "` + testSnapID2[:8] + `": failed to load snapshot`}
+		te.sup.exited(0).gone = []string{testSnapID2}
 		res, _, err = te.run(forgetSnapSpec(testSnapID1, testSnapID2))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := res.Output.GetResticForgetSnapshots().GetRemovedSnapshotIds(); !slices.Equal(got, []string{testSnapID1}) || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], testSnapID2[:8]) {
-			t.Errorf("partial ignore removed = %v, warnings = %q", got, res.Warnings)
-		}
-
-		// All ignored -> NOT_FOUND.
-		te = newTestEnv(t)
-		te.sup.exited(0)
-		te.sup.stderr = []string{
-			`Ignoring "` + testSnapID1 + `": failed to load snapshot`,
-			`Ignoring "` + testSnapID2 + `": failed to load snapshot`,
-		}
-		res, _, err = te.run(forgetSnapSpec(testSnapID1, testSnapID2))
-		mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND)
-		if res.Output != nil {
-			t.Errorf("output must be nil on failure: %v", res.Output)
+		if got := res.Output.GetResticForgetSnapshots().GetRemovedSnapshotIds(); !slices.Equal(got, []string{testSnapID1}) || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], testSnapID2) {
+			t.Errorf("one gone: removed = %v, warnings = %q", got, res.Warnings)
 		}
 
 		// JSON array stdout parses remove groups normally.
@@ -519,33 +481,33 @@ func TestForgetKeptWhenPruneStops(t *testing.T) {
 		return `{"message_type":"exit_error","code":1,"message":"` + msg + `"}`
 	}
 	mismatch := fixture(t, "forget_prune_size_mismatch.err")
-	ignored := `Ignoring "` + testSnapID2 + `": no matching ID found for prefix "` + testSnapID2 + `"`
 	tests := []struct {
 		name           string
 		spec           *syncrv1.JobSpec
+		gone           []string
 		stdout, stderr []string
 		code           syncrv1.JobErrorCode
 		removed        []string // nil: no output kept
 		warnings       int
 	}{
-		{"retention, size mismatch", policy, fixture(t, "forget.out"), mismatch,
+		{"retention, size mismatch", policy, nil, fixture(t, "forget.out"), mismatch,
 			syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED, []string{testSnapID1}, 0},
-		{"retention, index not complete", policy, fixture(t, "forget.out"), []string{exitLine("Fatal: index is not complete")},
+		{"retention, index not complete", policy, nil, fixture(t, "forget.out"), []string{exitLine("Fatal: index is not complete")},
 			syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED, []string{testSnapID1}, 0},
-		{"chosen snapshots, packs missing, one not found", chosen, nil, []string{ignored, exitLine("Fatal: packs from index missing in repo")},
+		{"chosen snapshots, packs missing, one gone", chosen, []string{testSnapID2}, nil, []string{exitLine("Fatal: packs from index missing in repo")},
 			syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED, []string{testSnapID1}, 1},
-		{"chosen snapshots, size mismatch", chosen, nil, mismatch,
+		{"chosen snapshots, size mismatch", chosen, nil, nil, mismatch,
 			syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED, []string{testSnapID1, testSnapID2}, 0},
-		{"a removal that failed", policy, fixture(t, "forget.out"), []string{exitLine("failed to remove one or more snapshots")},
+		{"a removal that failed", policy, nil, fixture(t, "forget.out"), []string{exitLine("failed to remove one or more snapshots")},
 			syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED, nil, 0},
-		{"another failure of the prune", chosen, nil, []string{exitLine("Fatal: unable to save index")},
+		{"another failure of the prune", chosen, nil, nil, []string{exitLine("Fatal: unable to save index")},
 			syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED, nil, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			te := newTestEnv(t)
-			te.sup.exited(exitFatal)
+			te.sup.exited(exitFatal).gone = tc.gone
 			te.sup.stdout, te.sup.stderr = tc.stdout, tc.stderr
 			res, _, err := te.run(tc.spec)
 			mustFail(t, err, tc.code)
@@ -566,10 +528,12 @@ func TestForgetKeptWhenPruneStops(t *testing.T) {
 	}
 }
 
-// TestTagPartlyDone: restic tag goes on past a snapshot it does not find or
-// cannot change, and exits with 0. A job that changed or found some of its
-// snapshots succeeds with a warning for each of the others; one that found
-// none fails NOT_FOUND, one that could change none fails EXECUTION_FAILED.
+// TestTagPartlyDone: restic tag goes on past a snapshot it cannot change,
+// and exits with 0, and the job does not name those that are gone. A job
+// that changed or found some of its snapshots succeeds with a warning for
+// each of the others; one that could change none fails EXECUTION_FAILED.
+// restic ends at a snapshot it cannot load: the job fails, and keeps the
+// new IDs of those changed before.
 func TestTagPartlyDone(t *testing.T) {
 	t.Parallel()
 	spec := remoteSpec(func(s *syncrv1.JobSpec) {
@@ -578,26 +542,27 @@ func TestTagPartlyDone(t *testing.T) {
 		}}
 	})
 	none := `{"message_type":"summary","changed_snapshots":0}`
-	ignored := func(id string) string { return `Ignoring "` + id + `": no matching ID found for prefix "` + id + `"` }
 	failed := `unable to modify the tags for snapshot ID "` + testSnapID2 + `", ignoring: save snapshot: ` + testSecret + ` refused`
 	tests := []struct {
 		name           string
+		gone           []string
 		stdout, stderr []string
 		code           syncrv1.JobErrorCode // 0: succeeds
 		warnings       []string
 	}{
-		{"one already tagged, one missing", []string{none}, []string{ignored(testSnapID2)}, 0,
+		{"one already tagged, one gone", []string{testSnapID2}, []string{none}, nil, 0,
 			[]string{"snapshot " + testSnapID2 + " was not found and was ignored"}},
-		{"both missing", []string{none}, []string{ignored(testSnapID1), ignored(testSnapID2)}, syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND, nil},
-		{"one changed, one not changed", fixture(t, "tag.out"), []string{failed}, 0,
+		{"one changed, one gone", []string{testSnapID2}, fixture(t, "tag.out"), nil, 0,
+			[]string{"snapshot " + testSnapID2 + " was not found and was ignored"}},
+		{"one changed, one not changed", nil, fixture(t, "tag.out"), []string{failed}, 0,
 			[]string{"restic could not change the tags of snapshot " + testSnapID2[:8] + ": save snapshot: " + scrub.Placeholder + " refused"}},
-		{"none changed", []string{none}, []string{failed}, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED, nil},
+		{"none changed", nil, []string{none}, []string{failed}, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			te := newTestEnv(t)
-			te.sup.exited(0)
+			te.sup.exited(0).gone = tc.gone
 			te.sup.stdout, te.sup.stderr = tc.stdout, tc.stderr
 			res, _, err := te.run(spec)
 			if tc.code != 0 {
@@ -616,17 +581,18 @@ func TestTagPartlyDone(t *testing.T) {
 		})
 	}
 
-	// Only forget_snapshots and tag read "Ignoring": a retention that
-	// skips a snapshot it cannot load gets no "not found" warning.
+	// restic changed the first snapshot, then met one it cannot read.
+	changed := `{"message_type":"changed","old_snapshot_id":"` + testSnapID1 + `","new_snapshot_id":"` + srcDocs + `"}`
 	te := newTestEnv(t)
-	te.sup.exited(0).stdout = fixture(t, "forget.out")
-	te.sup.stderr = []string{ignored(testSnapID2)}
-	res, _, err := te.run(remoteSpec(func(s *syncrv1.JobSpec) {
-		s.Operation = &syncrv1.JobSpec_ResticForget{ResticForget: &syncrv1.ResticForget{
-			Repository: remoteRepo(), Policy: &syncrv1.ResticRetentionPolicy{KeepLast: 1},
-		}}
-	}))
-	if err != nil || len(res.Warnings) != 0 {
-		t.Errorf("retention: %v, warnings %q", err, res.Warnings)
+	te.sup.exited(exitFatal).stdout = []string{changed}
+	te.sup.stderr = fixture(t, "snapshots_unreadable.err")
+	res, _, err := te.run(spec)
+	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED)
+	if !strings.Contains(err.Error(), "failed to load snapshot") {
+		t.Errorf("error = %q", err)
+	}
+	out := res.Output.GetResticTag()
+	if !res.Kept || out.GetChangedSnapshots() != 1 || len(out.GetChanges()) != 1 || out.GetChanges()[0].GetNewSnapshotId() != srcDocs {
+		t.Errorf("kept %v, output %v; want the change of %s", res.Kept, res.Output, testSnapID1)
 	}
 }

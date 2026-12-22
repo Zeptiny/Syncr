@@ -1,11 +1,11 @@
 
-snapshot bb236842 of [/srv/photos/2026.tar] at 2026-12-13 00:31:25.60890734 -0300 -03 by root@nas-01
+snapshot 616cc5ca of [/srv/photos/2026.tar] at 2026-12-22 22:50:10.950312648 +0000 UTC by root@nas-01
   copy started, this may take a while...
 [0:00] 100.00%  2 / 2 packs copied
 
-snapshot f69a9dd3 of [/srv/docs/report.pdf] at 2026-12-13 00:31:23.879832134 -0300 -03 by root@nas-01
+snapshot 342bfd82 of [/srv/docs/report.pdf] at 2026-12-22 22:50:09.26886507 +0000 UTC by root@nas-01
   copy started, this may take a while...
 [0:00] 100.00%  2 / 2 packs copied
 
-snapshot 874543f3 saved, copied from source snapshot bb236842
-snapshot aeac4e3b saved, copied from source snapshot f69a9dd3
+snapshot 68397498 saved, copied from source snapshot 616cc5ca
+snapshot f2cc8e54 saved, copied from source snapshot 342bfd82

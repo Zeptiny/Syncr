@@ -11,7 +11,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
-// Exit codes of restic 0.19 (see "restic help backup", EXIT STATUS, and the
+// Exit codes of restic 0.20 (see "restic help backup", EXIT STATUS, and the
 // documentation's "Exit codes" table).
 const (
 	exitOK            = 0
@@ -214,8 +214,8 @@ func failure(verb string, code int, message string) error {
 }
 
 // lockHeldBy, lockCreated and lockStorage match the lines of restic
-// 0.19's report of the lock that kept it from locking the repository
-// (restic.Lock.String inside its alreadyLockedError, which the exit_error
+// 0.20's report of the lock that kept it from locking the repository
+// (lockHandle.String inside its alreadyLockedError, which the exit_error
 // of exit code 11 carries, see testdata/lock_live.err and
 // lock_exclusive.err): whether that lock is exclusive, its process, host
 // and user; when it was created and how long before; its storage ID.
@@ -318,7 +318,7 @@ func lockAge(age string) string {
 
 // A prune (restic prune, or forget with --prune) checks the repository in
 // its plan before it deletes or repacks anything (repository.PlanPrune in
-// restic 0.19.1), and stops with one of three fatal errors: a pack file
+// restic 0.20.0), and stops with one of three fatal errors: a pack file
 // the repository needs has another size than its index gives
 // (ErrSizeNotMatching, indexSizeMismatch), data the snapshots use is in no
 // pack of the index (ErrIndexIncomplete, indexIncomplete), or pack files

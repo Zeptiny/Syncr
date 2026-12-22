@@ -60,8 +60,9 @@ And what the pinned restic 0.19.1 does:
   shortened to 8 hex digits, and a "packs copied" progress bar per
   snapshot, with no total over the snapshots. Before each snapshot it
   copies it prints the snapshot's description, with its paths, host and
-  user name as they are, at any verbosity. A named snapshot it does not
-  find is `Ignoring "<id>"` on standard error. It saves the snapshots of a
+  user name as they are, at any verbosity. A snapshot it cannot
+  load, named or not, ends it with exit code 1 (since restic 0.20.0; 0.19
+  went on without it). It saves the snapshots of a
   batch once their data is in the destination, so a snapshot it saved is
   complete even when it fails afterwards.
 - **A copy records the snapshot's persistent ID** as its original: the
@@ -178,23 +179,18 @@ keep only the snapshots that may be copies of the source's selection.
 A listing longer than the worker reads in one line (32 MiB) cannot be
 read.
 
-**A listing must be complete.** `restic snapshots` exits 0 when it leaves
-a snapshot out: one it cannot load is `Ignoring "<id>": <error>` on
-standard error, and `could not load snapshots: ...` ends the listing
-early (`FindFilteredSnapshots`). Any such report fails the listing, with
-one exception: in the source's listing of chosen snapshots, a report of
-a chosen ID. restic says the same of a full ID that does not exist and of
-one it cannot read (`failed to load snapshot <short>: <the backend's
-error>`, recorded in `snapshots_missing.err`; the backend's words differ),
-so the worker accepts it only when restic copy reported that ID too:
-otherwise restic may have copied a snapshot the listing lacks.
+**A chosen snapshot that is gone is skipped by the worker,** not by
+restic: before anything else it lists the source's snapshot files (`restic
+list snapshots`) and copies only the chosen snapshots that are there, as a
+forget or a tag does (ADR 0025). The others are warnings, and count
+neither as copied nor as skipped; when none is left the job is NOT_FOUND
+and restic copy does not run.
 
-**restic copy's own reports of the chosen snapshots it did not find are
-final.** When it found none of them the job is NOT_FOUND, whatever the
-listing of the source saw (restic copied nothing), and a chosen snapshot
-it did not find counts neither as copied nor as skipped. Its standard
-error carries no snapshot's paths or host (descriptions go to standard
-output), so those reports cannot be forged by a snapshot's content.
+**A listing must be complete.** `restic snapshots` fails when it cannot
+load a snapshot (since restic 0.20.0), but exits 0 when it could not print
+them all (`error printing snapshots: ...` on standard error): such a
+listing fails too. A snapshot of either repository that cannot be read
+fails the copy as well.
 
 A listing that fails does not stop the copy, which restic decides on its
 own. A copy that succeeded then reports no counts, with a warning that
@@ -220,8 +216,8 @@ below `agentShutdownTimeout`.
 
 `ResticCopyOutput` holds the first 1,000 pairs of a source snapshot and
 its copy, by their short IDs (the snapshot browser accepts them), in the
-order of the source's listing (oldest first), and both counts. Named
-snapshots that restic did not find are warnings. A copy that fails after
+order of the source's listing (oldest first), and both counts. Chosen
+snapshots that are gone are warnings. A copy that fails after
 it saved snapshots keeps those the destination gained as its output
 (`runner.Result.Kept`), as a forget does whose prune stopped (ADR 0025),
 with no skipped count: restic decides each skip lazily, as it reaches the
@@ -319,10 +315,10 @@ one. The UI reads the prefix and offers **Remove stale locks from
 - The counts depend on restic's skip rule, which the worker applies to
   snapshot listings. A restic upgrade must check `cmd_copy.go`'s skip
   rule (`collectAllSnapshots`, `similarSnapshots`, `copySaveSnapshot`),
-  its locks, the JSON of `restic snapshots` and what it reports when it
-  leaves snapshots out (`FindFilteredSnapshots`) again, and record the
-  `copy*.out`, `copy_missing.err`, `snapshots_missing.err`,
-  `snapshots_unreadable.*` and `list_locks.out` files again.
+  its locks, the JSON of `restic snapshots` and what it does with a
+  snapshot it cannot load (`SnapshotFilter.FindAll`) again, and record the
+  `copy*.out`, `copy_missing.err`, `snapshots_unreadable.err` and
+  `list_locks.out` files again.
 - Every copy lists snapshots three times, twice in the destination. With
   the worker's restic cache, a listing downloads only the snapshot files
   it has not seen, but a first copy of repositories with many snapshots

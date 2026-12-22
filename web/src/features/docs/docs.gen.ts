@@ -195,6 +195,7 @@ export interface DocAnchors {
     | "repository-maintenance"
     | "locks"
     | "repair-the-index"
+    | "a-snapshot-that-cannot-be-read"
     | "repository-size"
     | "copy-snapshots-to-a-second-repository"
     | "set-up-a-copy"

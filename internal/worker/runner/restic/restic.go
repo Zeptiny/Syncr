@@ -173,7 +173,7 @@ func newEngine(cfg Config) (*engine, error) {
 }
 
 // localIdentity is the host name and user name restic gives the locks it
-// makes on this worker (restic.NewLock: os.Hostname, user.Current), "" for
+// makes on this worker (repository.newLock: os.Hostname, user.Current), "" for
 // what it cannot read.
 func localIdentity() (host, username string) {
 	host, _ = os.Hostname()
@@ -220,10 +220,16 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	}
 	claim := r.e.cfg.Claims.Take(r.kind)
 	defer claim.Release()
-	res, s, sc, err := r.e.execJob(ctx, execution{
+	x := execution{
 		kind: r.kind, scratch: "restic-" + job.ID, logID: job.ID,
 		remotes: job.Spec.GetRemotes(), cmd: cmd, emit: emit, secrets: secrets, claim: claim,
-	})
+	}
+	gone, err := r.e.dropGone(ctx, &x, cmd.repo, namedSnapshots(job.Spec))
+	if err != nil {
+		return res, err
+	}
+	res, s, sc, err := r.e.execJob(ctx, x)
+	s.gone = gone
 	if err == nil && res.Output == nil {
 		var out *syncrv1.JobOutput
 		if out, err = s.output(job.Spec); err != nil {
@@ -235,9 +241,11 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 		}
 		res.Output = out
 	}
-	if err != nil && (r.kind == kindForget || r.kind == kindForgetSnapshots) && s.prunePlanFailed() {
+	forgot := (r.kind == kindForget || r.kind == kindForgetSnapshots) && s.prunePlanFailed()
+	if err != nil && (forgot || len(s.tagChanges) > 0) {
 		// The forget removed its snapshots before the prune stopped in its
-		// checks: what it removed stands, and the job reports it.
+		// checks, or the tag gave some snapshots new IDs before restic met
+		// one it could not load: that stands, and the job reports it.
 		if out, oerr := s.output(job.Spec); oerr == nil {
 			res.Output, res.Kept = out, true
 			res.Warnings = append(res.Warnings, s.warnings()...)

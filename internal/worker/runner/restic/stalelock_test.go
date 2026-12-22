@@ -16,11 +16,11 @@ import (
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
-// liveLockID is the lock of testdata/lock_live.err (storage ID 8c598602).
-const liveLockID = "8c598602a19d47db1d0a3b2e5c8b1f4e8a9d7c6b5a4f3e2d1c0b9a8f7e6d5c4b"
+// liveLockID is the lock of testdata/lock_live.err (storage ID f3704ef3).
+const liveLockID = "f3704ef3a19d47db1d0a3b2e5c8b1f4e8a9d7c6b5a4f3e2d1c0b9a8f7e6d5c4b"
 
 // lockedThen scripts a job whose first restic run of verb cannot lock the
-// repository (restic 0.19.1's exit_error of testdata/lock_live.err), whose
+// repository (restic 0.20.0's exit_error of testdata/lock_live.err), whose
 // repository holds that one lock, made by the worker's own host and user
 // (testdata/cat_lock.out), whose restic unlock answers unlock, and whose
 // second run of verb answers again.
@@ -32,6 +32,9 @@ func lockedThen(t *testing.T, verb string, unlock, again reply) *scriptSuperviso
 	return &scriptSupervisor{handle: func(c call) reply {
 		switch c.verb {
 		case "list":
+			if isLookup(c.args) {
+				return reply{stdout: []string{testSnapID1}}
+			}
 			return reply{stdout: []string{liveLockID}}
 		case "cat":
 			return reply{stdout: held}
@@ -109,6 +112,8 @@ func TestStaleLockRemovedThenRetried(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the run after the unlock failed: %v", err)
 			}
+			// The look-up of the snapshots a job names takes no lock.
+			sup.calls = slices.DeleteFunc(sup.calls, func(c call) bool { return isLookup(c.args) })
 			if want := []string{"restic " + tc.verb, "restic list", "restic cat", "restic unlock", "restic " + tc.verb}; !slices.Equal(sup.verbs(), want) {
 				t.Fatalf("calls = %q, want %q", sup.verbs(), want)
 			}
@@ -153,7 +158,7 @@ func TestLockNotStale(t *testing.T) {
 	res, _, err := te.run(pruneSpec())
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
 	want := "restic prune: repository is locked by another operation (exit code 11): " +
-		"lock held by PID 2567758 on worker-01 (user syncr), created 2026-11-22 00:45:02 (just now), storage ID 8c598602; " +
+		"lock held by PID 30 on worker-01 (user syncr), created 2026-12-22 22:51:02 (just now), storage ID f3704ef3; " +
 		"it is not stale, so the worker left it in place"
 	if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "\n") {
 		t.Errorf("error = %q, want %q", err, want)
@@ -180,7 +185,7 @@ func TestLockedAgainAfterUnlock(t *testing.T) {
 		}}
 	}))
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
-	if want := "exclusive lock held by PID 2567961 on worker-01 (user syncr), created 2026-11-22 00:45:07 (2s ago), storage ID db1319a1"; !strings.Contains(err.Error(), want) {
+	if want := "exclusive lock held by PID 139 on worker-01 (user syncr), created 2026-12-22 22:51:06 (2s ago), storage ID 9ca63cbe"; !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %q, want %q", err, want)
 	}
 	if len(res.Warnings) != 1 || res.Warnings[0] != "removed 2 stale locks left by earlier restic runs, then ran restic again" {
@@ -201,7 +206,7 @@ func TestStaleLockUnlockFails(t *testing.T) {
 	res, _, err := te.run(pruneSpec())
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED)
 	if strings.Contains(err.Error(), "not stale") || strings.Contains(err.Error(), testSecret) ||
-		!strings.Contains(err.Error(), "storage ID 8c598602; removing stale locks failed: restic unlock: command failed (exit code 1)") {
+		!strings.Contains(err.Error(), "storage ID f3704ef3; removing stale locks failed: restic unlock: command failed (exit code 1)") {
 		t.Errorf("error = %q", err)
 	}
 	if len(res.Warnings) != 0 {
@@ -212,7 +217,7 @@ func TestStaleLockUnlockFails(t *testing.T) {
 	}
 }
 
-// lockJSON is a lock as restic 0.19.1's cat lock prints it (the form of
+// lockJSON is a lock as restic 0.20.0's cat lock prints it (the form of
 // testdata/cat_lock.out), made by host and user at the given time.
 func lockJSON(t *testing.T, host, user string, at time.Time) []string {
 	t.Helper()
@@ -263,7 +268,7 @@ func TestLockOfAnotherLocalUser(t *testing.T) {
 	}{
 		{name: "another user of this host", host: "worker-01", user: "syncr", locks: []string{liveLockID},
 			cat:  func(t *testing.T, _ string) reply { return reply{stdout: ada(t)} },
-			cats: 1, note: "lock 8c598602 was made on this worker's machine by user ada less than 30 minutes ago, and the worker cannot check that user's restic process"},
+			cats: 1, note: "lock f3704ef3 was made on this worker's machine by user ada less than 30 minutes ago, and the worker cannot check that user's restic process"},
 		{name: "this user", host: "worker-01", user: "syncr", locks: []string{liveLockID},
 			cat:  func(t *testing.T, _ string) reply { return reply{stdout: mine(t)} },
 			cats: 1},
@@ -282,7 +287,7 @@ func TestLockOfAnotherLocalUser(t *testing.T) {
 			cat: func(t *testing.T, _ string) reply {
 				return reply{stdout: lockJSON(t, "worker-01", "ada", now.Add(time.Hour))}
 			},
-			cats: 1, note: "lock 8c598602 was made on this worker's machine by user ada less than 30 minutes ago"},
+			cats: 1, note: "lock f3704ef3 was made on this worker's machine by user ada less than 30 minutes ago"},
 		{name: "two locks, the other one another local user's", host: "worker-01", user: "syncr", locks: []string{liveLockID, otherID},
 			cat: func(t *testing.T, id string) reply {
 				if id == liveLockID {
@@ -308,15 +313,15 @@ func TestLockOfAnotherLocalUser(t *testing.T) {
 			cat: func(_ *testing.T, _ string) reply {
 				return reply{exit: 1, stderr: []string{"Fatal: unable to open config file: " + testSecret}}
 			},
-			cats: 1, note: "reading lock 8c598602 failed: restic cat: command failed (exit code 1)"},
+			cats: 1, note: "reading lock f3704ef3 failed: restic cat: command failed (exit code 1)"},
 		{name: "an unparseable cat", host: "worker-01", user: "syncr", locks: []string{liveLockID},
 			cat:  func(_ *testing.T, _ string) reply { return reply{stdout: []string{"not a lock"}} },
-			cats: 1, note: "cannot read lock 8c598602: restic printed no lock in the expected form"},
+			cats: 1, note: "cannot read lock f3704ef3: restic printed no lock in the expected form"},
 		{name: "a lock without a time", host: "worker-01", user: "syncr", locks: []string{liveLockID},
 			cat: func(_ *testing.T, _ string) reply {
 				return reply{stdout: []string{`{"hostname":"worker-01","username":"ada","pid":4242}`}}
 			},
-			cats: 1, note: "cannot read lock 8c598602: the lock has no time"},
+			cats: 1, note: "cannot read lock f3704ef3: the lock has no time"},
 		{name: "too many locks", host: "worker-01", user: "syncr", locks: tooMany,
 			cat:  func(t *testing.T, _ string) reply { return reply{stdout: mine(t)} },
 			note: "the repository has more than 10 locks, too many to check"},
@@ -367,7 +372,7 @@ func TestLockOfAnotherLocalUser(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(msg, "storage ID 8c598602; "+tc.note) || !strings.HasSuffix(msg, ", so the worker left the locks in place") {
+			if !strings.Contains(msg, "storage ID f3704ef3; "+tc.note) || !strings.HasSuffix(msg, ", so the worker left the locks in place") {
 				t.Errorf("error = %q, want it to say %q", msg, tc.note)
 			}
 		})
@@ -479,10 +484,10 @@ func TestLockHolder(t *testing.T) {
 	tests := []struct {
 		name, message, want string
 	}{
-		{"restic 0.19.1, a backup's lock", exitMessage(t, "lock_live.err"),
-			"lock held by PID 2567758 on worker-01 (user syncr), created 2026-11-22 00:45:02 (just now), storage ID 8c598602"},
-		{"restic 0.19.1, an exclusive lock", exitMessage(t, "lock_exclusive.err"),
-			"exclusive lock held by PID 2567961 on worker-01 (user syncr), created 2026-11-22 00:45:07 (2s ago), storage ID db1319a1"},
+		{"restic 0.20.0, a backup's lock", exitMessage(t, "lock_live.err"),
+			"lock held by PID 30 on worker-01 (user syncr), created 2026-12-22 22:51:02 (just now), storage ID f3704ef3"},
+		{"restic 0.20.0, an exclusive lock", exitMessage(t, "lock_exclusive.err"),
+			"exclusive lock held by PID 139 on worker-01 (user syncr), created 2026-12-22 22:51:06 (2s ago), storage ID 9ca63cbe"},
 		{"an old lock on Windows",
 			"unable to create lock in backend: repository is already locked exclusively by PID 812 on OFFICE-PC by OFFICE-PC\\ada smith (UID 0, GID 0)\n" +
 				"lock was created at 2026-11-20 09:15:00 (49h2m30.5s ago)\nstorage ID 1a2b3c4d\nthe `unlock` command can be used to remove stale locks",
@@ -496,7 +501,7 @@ func TestLockHolder(t *testing.T) {
 			t.Errorf("%s: lockHolder = %q, %v; want %q", tc.name, got, ok, tc.want)
 		}
 	}
-	for _, msg := range []string{"", "Fatal: details from restic", "lock was created at 2026-11-22 00:45:02 (1s ago)"} {
+	for _, msg := range []string{"", "Fatal: details from restic", "lock was created at 2026-12-22 22:51:02 (1s ago)"} {
 		if got, ok := lockHolder(msg); ok {
 			t.Errorf("lockHolder(%q) = %q, want no holder", msg, got)
 		}
@@ -509,7 +514,7 @@ func TestLockHolder(t *testing.T) {
 func TestRemovedLocks(t *testing.T) {
 	t.Parallel()
 	for out, want := range map[string]int{
-		// restic 0.19.1 prints the same line for unlock --remove-all.
+		// restic 0.20.0 prints the same line for unlock --remove-all.
 		strings.Join(fixture(t, "unlock.out"), "\n"): 1,
 		"":                                 0,
 		"successfully removed 12 locks\n":  12,
@@ -521,7 +526,7 @@ func TestRemovedLocks(t *testing.T) {
 	}
 }
 
-// TestParseLockFile: the lock restic 0.19.1's cat lock printed
+// TestParseLockFile: the lock restic 0.20.0's cat lock printed
 // (testdata/cat_lock.out); anything else is an error.
 func TestParseLockFile(t *testing.T) {
 	t.Parallel()
@@ -529,8 +534,8 @@ func TestParseLockFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := time.Date(2026, 11, 30, 17, 22, 56, 219296484, time.UTC)
-	if !l.Time.Equal(want) || l.Exclusive || l.Hostname != "worker-01" || l.Username != "syncr" || l.PID != 546594 {
+	want := time.Date(2026, 12, 22, 22, 51, 2, 265206447, time.UTC)
+	if !l.Time.Equal(want) || l.Exclusive || l.Hostname != "worker-01" || l.Username != "syncr" || l.PID != 30 {
 		t.Errorf("parseLockFile = %+v", l)
 	}
 	for _, out := range []string{"", "{}", "not a lock", `{"time":"yesterday","hostname":"worker-01"}`, `{"time":"2026-11-30T14:22:56Z"} trailing`} {
@@ -548,7 +553,7 @@ func TestLockIDs(t *testing.T) {
 	}
 }
 
-// TestIndexRepairNeeded: restic 0.19.1's prune that stops at a pack whose
+// TestIndexRepairNeeded: restic 0.20.0's prune that stops at a pack whose
 // size differs from its index entry, and names repair index on a line of
 // its own, fails with INDEX_REPAIR_NEEDED; nothing else does.
 func TestIndexRepairNeeded(t *testing.T) {
@@ -575,7 +580,7 @@ func TestIndexRepairNeeded(t *testing.T) {
 		stdout, stderr []string
 		want           syncrv1.JobErrorCode
 	}{
-		{"prune", prune, fixture(t, "prune_size_mismatch.out"), mismatch, syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED},
+		{"prune", prune, nil, mismatch, syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED},
 		{"forget with prune", forget, nil, fixture(t, "forget_prune_size_mismatch.err"), syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED},
 		{"forget snapshots with prune", forgetSnapshots, nil, fixture(t, "forget_prune_size_mismatch.err"), syncrv1.JobErrorCode_JOB_ERROR_CODE_INDEX_REPAIR_NEEDED},
 		{"a check", check, nil, mismatch, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED},
@@ -603,7 +608,7 @@ func TestIndexRepairNeeded(t *testing.T) {
 				return
 			}
 			want := "(exit code 1): Fatal: pack size does not match calculated size from index " +
-				"(pack 766d7134: calculated size 300127 does not match real size 300135); " +
+				"(pack 6d76bd34: calculated size 300127 does not match real size 300135); " +
 				"restic says to repair the index (restic repair index), then prune again"
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error = %q, want %q", err, want)

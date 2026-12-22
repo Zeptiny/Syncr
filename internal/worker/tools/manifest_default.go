@@ -28,8 +28,8 @@ package tools
 // purpose: the worker never trusts a digest fetched at runtime.
 func DefaultManifest() Manifest {
 	const (
-		rcloneVersion = "1.75.2"
-		resticVersion = "0.19.1"
+		rcloneVersion = "1.76.1"
+		resticVersion = "0.20.0"
 		rcloneBase    = "https://downloads.rclone.org/v" + rcloneVersion + "/rclone-v" + rcloneVersion + "-"
 		resticBase    = "https://github.com/restic/restic/releases/download/v" + resticVersion + "/restic_" + resticVersion + "_"
 	)
@@ -42,19 +42,19 @@ func DefaultManifest() Manifest {
 			Artifacts: map[Platform]Artifact{
 				{OS: "linux", Arch: "amd64"}: {
 					URL:    rcloneBase + "linux-amd64.zip",
-					SHA256: "349ac8fba6ff65d6247043f1750cdcb518ec5d500ef91463a10d37c0ccdf3702",
+					SHA256: "76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31",
 					Format: FormatZip,
 					Entry:  "rclone-v" + rcloneVersion + "-linux-amd64/rclone",
 				},
 				{OS: "linux", Arch: "arm64"}: {
 					URL:    rcloneBase + "linux-arm64.zip",
-					SHA256: "7e1e8d69654941b7b7df84ee74c5f7fb09cce7d5496947fb7bf16b55ff427d10",
+					SHA256: "3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698",
 					Format: FormatZip,
 					Entry:  "rclone-v" + rcloneVersion + "-linux-arm64/rclone",
 				},
 				{OS: "windows", Arch: "amd64"}: {
 					URL:    rcloneBase + "windows-amd64.zip",
-					SHA256: "8a9db2bad1dc79a65b3348fd857069598e2aab7cf4d118b77b1df23055aff818",
+					SHA256: "dd427474e0cdb8bf1461c742340c893f153ec7bede92e5c1c80659248ec1dfa8",
 					Format: FormatZip,
 					Entry:  "rclone-v" + rcloneVersion + "-windows-amd64/rclone.exe",
 				},
@@ -68,17 +68,17 @@ func DefaultManifest() Manifest {
 			Artifacts: map[Platform]Artifact{
 				{OS: "linux", Arch: "amd64"}: {
 					URL:    resticBase + "linux_amd64.bz2",
-					SHA256: "f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c",
+					SHA256: "0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7",
 					Format: FormatBzip2,
 				},
 				{OS: "linux", Arch: "arm64"}: {
 					URL:    resticBase + "linux_arm64.bz2",
-					SHA256: "a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465",
+					SHA256: "1188daded239bccb5952a01d2ad33e77a0d3dc34f9d9fc1e7fdda618d44938ef",
 					Format: FormatBzip2,
 				},
 				{OS: "windows", Arch: "amd64"}: {
 					URL:    resticBase + "windows_amd64.zip",
-					SHA256: "da948ad707ed690426473aaba2046cd61f8f90f6f0e7dab6be0d5796531de67d",
+					SHA256: "bba9061c3dce081701ab353ec8cb73a78be73b71a538aad560f2d1067602b7fe",
 					Format: FormatZip,
 					Entry:  "restic_" + resticVersion + "_windows_amd64.exe",
 				},

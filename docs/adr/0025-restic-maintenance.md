@@ -28,19 +28,20 @@ What Syncr already had, and what shaped the design:
 - **`syncr-remote:<remote id>` tags** name the remote a snapshot was backed
   up from (ADR 0020); the UI and retention rely on them.
 
-And what the pinned restic 0.19.1 does:
+And what the pinned restic does (checked with 0.19.1, and again with
+0.20.0):
 
 - A command that needs a lock and meets a conflicting one exits with
   **code 11**, and only then: `cmd/restic/main.go` gives 11 only to an
-  `alreadyLockedError`, which `restic.NewLock` returns from its check for
+  `alreadyLockedError`, which `repository.newLock` returns from its check for
   other locks, before it writes its own lock file or right after, when it
-  removes that file again. `NewLock` runs when a command opens the
+  removes that file again. `newLock` runs when a command opens the
   repository: restic has read its config and key by then, and written
   nothing. A command that exited with 11 changed nothing.
 - `restic unlock` removes the **stale** locks: not refreshed for 30 minutes
   (a running restic refreshes its lock every 5), or created on the same
-  host (same host name) by a process restic cannot reach (`Lock.Stale`,
-  `Lock.processExists`). That check sends the PID `SIGHUP` on Unix and
+  host (same host name) by a process restic cannot reach (`stale` and
+  `processExists` of its lock). That check sends the PID `SIGHUP` on Unix and
   opens the process on Windows, so a live process of another user (unless
   restic runs as root), or one in another PID namespace under the same
   host name (a container that shares the host's name), looks gone too.
@@ -99,8 +100,15 @@ IDs, `add_tags` and `remove_tags`) are job kinds
   them (below).
 - **Full IDs only,** at most 100 (a Windows command line holds them): a
   short ID can become ambiguous as snapshots are added. The UI sends the
-  IDs of the cached list. A named snapshot restic does not find is skipped
-  with a warning; when it finds none, the job fails NOT_FOUND.
+  IDs of the cached list. A named snapshot that is gone is skipped with a
+  warning; when none is left, the job fails NOT_FOUND. The worker sees to
+  that itself (`gone.go`): it lists the snapshot files first (`restic list
+  snapshots`, which reads none of them) and names only those that are
+  there. restic 0.19 skipped the others on its own; since 0.20.0 it ends
+  with exit code 1 at the first snapshot it cannot load, and a tag has
+  changed the ones before it by then. A snapshot that is there but cannot
+  be read fails the job: the repository is damaged. A failed tag keeps the
+  changes it made as its output, or their new IDs would be lost.
 - **`syncr-remote:` tags can never be added or removed:** the kind's
   check, and the worker's planner again, refuse them.
 - They need a new link feature, **`restic.day2`** (besides `restic.v2`),
@@ -273,11 +281,12 @@ lock files only, does not.
 - A failed forget with prune whose prune stopped in its plan keeps the
   forget's output; any other failed job still reports none.
 - The retry relies on exit code 11 meaning that nothing changed. A restic
-  upgrade must check `cmd/restic/main.go` and `restic.NewLock` again and
+  upgrade must check `cmd/restic/main.go` and `repository.newLock` again and
   record the outputs in `internal/worker/runner/restic/testdata` again
   (`lock_*.err`, `unlock.out`, `list_locks.out`, `cat_lock.out`,
   `*prune_size_mismatch*`, `repair_index.out`, `stats_raw*.out`,
-  `tag.out`), and check `Lock.Stale` and `repository.PlanPrune`'s errors.
+  `tag.out`), and check when a lock is stale and `repository.PlanPrune`'s
+  errors.
 - Workers without `restic.day2` cannot run the four kinds or measure a
   repository; RunJob says so on the worker field, and the dialogs show
   them as outdated.

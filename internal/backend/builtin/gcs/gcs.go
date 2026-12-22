@@ -12,7 +12,7 @@
 // every upload and new bucket, which buckets with uniform access (what the
 // Google Cloud console creates by default) refuse; with it, rclone sends
 // none, which buckets with fine-grained access accept too (checked with
-// rclone 1.75.2 against a local listener).
+// rclone 1.76.1 against a local listener).
 package gcs
 
 import (
@@ -105,7 +105,7 @@ func (Type) Fields() []backend.Field {
 	}
 }
 
-// locations are rclone 1.75.2's example locations (the empty default
+// locations are rclone 1.76.1's example locations (the empty default
 // left out: an empty field is the default).
 func locations() []backend.Choice {
 	return []backend.Choice{

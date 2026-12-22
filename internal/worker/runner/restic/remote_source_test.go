@@ -88,10 +88,10 @@ func replayLines(f proc.LineFunc, lines ...string) {
 }
 
 // defaultRun is a successful run of each command: lsf lists two entries,
-// sync prints rclone v1.75.2's stats of a first mirror, restic backs up
+// sync prints rclone v1.76.1's stats of a first mirror, restic backs up
 // (its status, then its summary).
 func defaultRun(t *testing.T) func(context.Context, proc.Spec) (proc.Result, error) {
-	sync := fixture(t, "rclone-1.75.2_sync_mirror.jsonl")
+	sync := fixture(t, "rclone-1.76.1_sync_mirror.jsonl")
 	summary := fixture(t, "backup_summary.out")
 	return func(_ context.Context, spec proc.Spec) (proc.Result, error) {
 		switch commandOf(spec) {
@@ -528,12 +528,12 @@ func TestRemoteSourceCryptFolderCheck(t *testing.T) {
 // checks the remote's password first, from its root, by reading the first
 // byte of a file (rclone cat, standard output in chunks). Whatever the
 // folder, the method or allow_empty, a file that does not decrypt
-// (recorded rclone 1.75.2 output) fails the job with EXECUTION_FAILED
+// (recorded rclone 1.76.1 output) fails the job with EXECUTION_FAILED
 // before the precheck, the mirror, the mount or restic run; a block that
 // decrypts, or nothing to decrypt, lets the backup go on.
 func TestRemoteSourceCryptPassword(t *testing.T) {
 	t.Parallel()
-	const badBlock = `{"level":"error","msg":"Failed to send to output: failed to authenticate decrypted block - bad password?","object":"gYfkfj/S.iRn","objectType":"*crypt.Object","source":"operations/operations.go:1365"}`
+	const badBlock = `{"level":"error","msg":"Failed to send to output: failed to authenticate decrypted block - bad password?","object":"gYfkfj/S.iRn","objectType":"*crypt.Object","source":"operations/operations.go:1350"}`
 	const skipped = `{"level":"notice","msg":"Skipping undecryptable file name: illegal base32 data at input byte 6","object":"un3t32b3ne803ib9jr3d3g2eu0/README.md","objectType":"string","source":"crypt/crypt.go:358"}`
 	vault := &syncrv1.RemoteDefinition{
 		Alias: "vault", BackendType: "crypt", Wrapped: &syncrv1.Location{Remote: "src", Path: "bucket/vault"},
@@ -1054,7 +1054,7 @@ func putFile(t *testing.T, path string, data []byte) {
 	}
 }
 
-// TestRemoteSourceEmptySnapshot: restic 0.19.1 makes no snapshot of a
+// TestRemoteSourceEmptySnapshot: restic 0.20.0 makes no snapshot of a
 // folder without any entry. With allow_empty and an empty folder the run
 // succeeds without one, and says so; when the check found a file but
 // restic saved nothing (its own limits, or the folder emptied since), it
@@ -1102,11 +1102,11 @@ func TestRemoteSourceEmptySnapshot(t *testing.T) {
 }
 
 // TestRemoteSourceMirrorDeletes reads what a sync deleted from rclone
-// v1.75.2's stats (a second sync after a deletion and a new filter).
+// v1.76.1's stats (a second sync after a deletion and a new filter).
 func TestRemoteSourceMirrorDeletes(t *testing.T) {
 	t.Parallel()
 	e := newRSEnv(t, bothMethods())
-	again := fixture(t, "rclone-1.75.2_sync_mirror_again.jsonl")
+	again := fixture(t, "rclone-1.76.1_sync_mirror_again.jsonl")
 	base := e.sup.script
 	e.sup.script = func(ctx context.Context, spec proc.Spec) (proc.Result, error) {
 		if commandOf(spec) == "rclone sync" {
@@ -1123,7 +1123,7 @@ func TestRemoteSourceMirrorDeletes(t *testing.T) {
 	if rs.GetDeletedFiles() != 2 || rs.GetMirroredFiles() != 0 || rs.GetMirroredBytes() != 0 {
 		t.Errorf("remote source stats = %v", rs)
 	}
-	if snaps[0].Phase != "mirror" || snaps[0].Deletes != 2 || snaps[0].Checks != 3 {
+	if snaps[0].Phase != "mirror" || snaps[0].Deletes != 2 || snaps[0].Checks != 4 {
 		t.Errorf("mirror sample = %+v", snaps[0])
 	}
 }

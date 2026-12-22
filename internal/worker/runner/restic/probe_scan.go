@@ -177,7 +177,7 @@ func (n *nodeTally) line(l proc.Line) {
 // IDs (one the repository does not have fails with NOT_FOUND) and gives
 // the order restic searches them in, newest first. Then it runs find
 // --json [--ignore-case] [--snapshot=<id>...] -- <pattern>.... restic
-// 0.19 prints its result as one JSON array without newlines while it
+// 0.20 prints its result as one JSON array without newlines while it
 // searches: per snapshot with matches, an object with the matches, then
 // their count and the snapshot's ID (a snapshot without matches prints
 // nothing). Find reads it as it comes (findStream), keeps the first
@@ -289,6 +289,14 @@ func (p *Prober) findOrder(ctx context.Context, probeID string, remotes []*syncr
 		kind: kindSnapshots,
 		cmd:  command{repo: repo, verb: "snapshots", global: []string{"--no-lock"}, args: args},
 	})
+	if ee, ok := errors.AsType[*ExitError](err); ok && ee.ExitCode == exitFatal && len(requested) > 0 {
+		// restic fails when it cannot load a requested snapshot, whether
+		// it is gone or damaged (see gone.go).
+		cmd, lookup := lookUpSnapshots(repo, requested)
+		if _, lerr := p.runWith(ctx, probeID, remotes, execution{kind: kindUnlock, cmd: cmd, stdout: lookup.line}); lerr == nil && len(lookup.gone()) > 0 {
+			return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND, "the repository has no snapshot %s", lookup.gone()[0])
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -297,11 +305,6 @@ func (p *Prober) findOrder(ctx context.Context, probeID string, remotes []*syncr
 		return nil, scrubbed(repo, remotes, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "restic snapshots: %w", err))
 	}
 	snaps := out.GetSnapshots()
-	for _, id := range requested {
-		if !slices.ContainsFunc(snaps, func(sn *syncrv1.ResticSnapshot) bool { return strings.HasPrefix(sn.GetId(), id) }) {
-			return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND, "the repository has no snapshot %s", id)
-		}
-	}
 	slices.SortFunc(snaps, func(a, b *syncrv1.ResticSnapshot) int {
 		if c := b.GetTime().AsTime().Compare(a.GetTime().AsTime()); c != 0 {
 			return c

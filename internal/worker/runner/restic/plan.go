@@ -64,8 +64,8 @@ type command struct {
 	// ls, if set, collects the nodes of a "restic ls" listing.
 	ls *lsFilter
 	// listing marks a snapshot listing whose completeness the caller
-	// checks: the session keeps restic's reports of the snapshots it left
-	// out (session.leftOut, session.unlisted).
+	// checks: the session keeps restic's report that it could not print
+	// all of it (session.unprinted).
 	listing bool
 	// reads are the local paths a backup reads, and target the local
 	// folder a restore writes (engine.checkLocal claims them).

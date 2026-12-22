@@ -1,15 +1,1 @@
-loading all snapshots...
-finding data that is still in use for 1 snapshots
-[0:00] 100.00%  1 / 1 snapshots
-searching used packs...
-collecting packs for deletion and repacking
-[0:00] 100.00%  4 / 4 packs processed
-
-to repack:             0 blobs / 0 B
-this removes:          0 blobs / 0 B
-to delete:             0 blobs / 0 B
-total prune:           0 blobs / 0 B
-remaining:            20 blobs / 22.891 MiB
-unused size after prune: 47 B (0.00% of remaining size)
-
-done
+{"message_type":"summary","blobs":{"used":16,"duplicate":0,"unused":0,"total":16,"repack":0,"repack_remove":0,"remove":0,"remove_total":0,"remaining":16},"bytes":{"used":24002152,"duplicate":0,"unused":0,"unreferenced":0,"uncompressed":0,"total":24002152,"repack":0,"repack_remove":0,"remove":0,"remove_total":0,"remaining":24002152,"remaining_unused":0},"packfiles":{"used":3,"unused":0,"partly_used":0,"unreferenced":0,"total":3,"keep":3,"repack":0,"remove":0,"remove_total":0}}

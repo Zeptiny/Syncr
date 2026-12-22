@@ -15,7 +15,7 @@ import (
 // The password check of a crypt remote.
 //
 // Reading a file is the only check of a crypt remote's password that holds
-// in every file-name mode (rclone 1.75.2):
+// in every file-name mode (rclone 1.76.1):
 //
 //   - standard names: no name decrypts;
 //   - obfuscated names: names list, garbled, without an error. A garbled
@@ -56,7 +56,7 @@ const cryptCheckSigns = 3
 // command. The check's environment is CryptCheckEnv's.
 //
 // --min-size=1B also skips a file whose size the storage does not report:
-// crypt then reports it as 0 bytes (rclone 1.75.2, Object.Size). Such a
+// crypt then reports it as 0 bytes (rclone 1.76.1, Object.Size). Such a
 // file counts as empty, which only matters on a storage that reports no
 // sizes at all (a remote of only such files has nothing to check).
 func CryptCheckArgs(alias string, flags ...string) []string {
@@ -104,7 +104,7 @@ const (
 	CryptUnreadable
 )
 
-// The messages of rclone 1.75.2 that the check reads (msg of a JSON log
+// The messages of rclone 1.76.1 that the check reads (msg of a JSON log
 // line; the object is in its own field).
 const (
 	// A file's data that does not decrypt, after "Failed to open: " or

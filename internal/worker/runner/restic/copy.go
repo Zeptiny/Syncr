@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,7 +24,8 @@ import (
 // own rule to the listings (copyTally):
 //
 //  1. before the copy, the source with the copy's own arguments (its
-//     filter flags, or its snapshot IDs: the snapshots the copy selects),
+//     filter flags, or its snapshot IDs without those that are gone, see
+//     dropGone: the snapshots the copy selects),
 //     then the destination with the copy's filter flags (none with
 //     snapshot IDs), as restic copy reads it to find the copies made
 //     before;
@@ -44,13 +44,8 @@ import (
 // snapshots that may be copies of the source's (their original or ID is
 // a source snapshot's persistent ID), so they cost memory in proportion
 // to the source's selection. A listing longer than the supervisor
-// delivers in one line (32 MiB on the worker) cannot be read, nor one in
-// which restic reports that it left snapshots out (listSnapshots).
-//
-// restic copy's own reports of the named snapshots it did not find are
-// final (copyListings.settle): when it found none of them the job is
-// NOT_FOUND, and the source snapshots it did not find count neither as
-// copied nor as skipped.
+// delivers in one line (32 MiB on the worker) cannot be read, nor one that
+// restic could not print whole (listSnapshots).
 //
 // A listing that fails does not stop the copy, which restic decides on
 // its own: a copy that succeeded then reports no counts (Output is nil)
@@ -101,8 +96,11 @@ func (r *copyRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 		remotes: remotes, cmd: cmd, emit: emit, secrets: secrets, claim: claim,
 	}
 
-	ids := job.Spec.GetResticCopy().GetSnapshotIds()
-	l := &copyListings{e: r.e, x: x, requested: ids, stopped: stopped}
+	gone, err := r.e.dropGone(ctx, &x, cmd.fromRepo, namedSnapshots(job.Spec))
+	if err != nil {
+		return res, err
+	}
+	l := &copyListings{e: r.e, x: x, stopped: stopped}
 	if err := l.before(ctx); err != nil {
 		return res, err // ctx ended: nothing ran
 	}
@@ -110,19 +108,14 @@ func (r *copyRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	if err == nil || mayHaveSaved(err) {
 		l.after(ctx)
 	}
-	l.settle(s.ignored)
+	s.gone = gone
 	out := l.tally()
 
 	switch {
-	case err == nil && len(ids) > 0 && s.noneFound(ids):
-		// restic copy found none of the named snapshots, so it copied
-		// none, whatever the listing of the source saw.
-		err = runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND,
-			"requested snapshot(s) not found in the source repository: %s", strings.Join(s.ignored, ", "))
 	case err == nil:
 		if out == nil {
-			// Before the snapshots restic did not find, which the bound
-			// on warnings may cut.
+			// Before the snapshots that are gone, which the bound on
+			// warnings may cut.
 			res.Warnings = append(res.Warnings, "the copy succeeded, but the worker could not count the snapshots it copied and skipped: "+l.err.Error())
 		}
 		res.Output = out
@@ -236,18 +229,14 @@ func copyFilters(args []string) []string {
 type copyListings struct {
 	e *engine
 	x execution
-	// requested are the snapshot IDs the copy names, if any, and stopped
-	// records when the job's context ended.
-	requested []string
-	stopped   *stopWatch
+	// stopped records when the job's context ended.
+	stopped *stopWatch
 	// src is the source's selection, keys the persistent IDs of its
 	// snapshots (listedSnapshot.persistent), and held and saved the
 	// destination's snapshots that may be copies of them, before and
-	// after the copy. missing are the requested snapshots the source
-	// listing could not load.
+	// after the copy.
 	src, held, saved []listedSnapshot
 	keys             map[string]struct{}
-	missing          []string
 	// listed says that the destination was listed after the copy, and err
 	// why the copy cannot be counted: the first listing that failed.
 	listed bool
@@ -259,16 +248,16 @@ type copyListings struct {
 // of ctx stops the job, with an error.
 func (l *copyListings) before(ctx context.Context) error {
 	cmd := l.x.cmd
-	src, missing, err := l.e.listSnapshots(ctx, l.x, snapshotListing{repo: cmd.fromRepo, args: cmd.args, requested: l.requested})
+	src, err := l.e.listSnapshots(ctx, l.x, snapshotListing{repo: cmd.fromRepo, args: cmd.args})
 	if err != nil {
 		return l.failBefore(ctx, "listing the snapshots of the source repository", err)
 	}
-	l.src, l.missing = src, missing
+	l.src = src
 	l.keys = make(map[string]struct{}, len(src))
 	for _, sn := range src {
 		l.keys[sn.persistent()] = struct{}{}
 	}
-	if l.held, _, err = l.e.listSnapshots(ctx, l.x, snapshotListing{repo: cmd.repo, args: copyFilters(cmd.args), keep: l.mayBeCopy}); err != nil {
+	if l.held, err = l.e.listSnapshots(ctx, l.x, snapshotListing{repo: cmd.repo, args: copyFilters(cmd.args), keep: l.mayBeCopy}); err != nil {
 		return l.failBefore(ctx, "listing the snapshots of the destination repository before the copy", err)
 	}
 	return nil
@@ -297,7 +286,7 @@ func (l *copyListings) after(ctx context.Context) {
 	}
 	ls := snapshotListing{repo: l.x.cmd.repo, args: copyFilters(l.x.cmd.args), keep: l.mayBeCopy}
 	if ctx.Err() == nil {
-		saved, _, err := l.e.listSnapshots(ctx, l.x, ls)
+		saved, err := l.e.listSnapshots(ctx, l.x, ls)
 		switch {
 		case err == nil:
 			l.saved, l.listed = saved, true
@@ -315,7 +304,7 @@ func (l *copyListings) after(ctx context.Context) {
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), left)
 	defer cancel()
 	ls.grace = stoppedListingGrace
-	saved, _, err := l.e.listSnapshots(lctx, l.x, ls)
+	saved, err := l.e.listSnapshots(lctx, l.x, ls)
 	switch {
 	case err == nil:
 		l.saved, l.listed = saved, true
@@ -324,30 +313,6 @@ func (l *copyListings) after(ctx context.Context) {
 	default:
 		l.fail("listing the snapshots of the destination repository after the job was stopped failed", err)
 	}
-}
-
-// settle takes restic copy's own reports of the named snapshots it did
-// not find (ignored: the IDs as given, which are full) as final, once the
-// copy ran:
-//
-//   - a source snapshot restic copy did not find is left out of the
-//     tally: restic neither copied nor skipped it, whatever the listing
-//     saw;
-//   - a named snapshot the source listing could not load (missing) must
-//     be one restic copy did not find either; otherwise restic may have
-//     copied it, and the copy cannot be counted.
-func (l *copyListings) settle(ignored []string) {
-	if l.err != nil {
-		return
-	}
-	for _, id := range l.missing {
-		if !slices.Contains(ignored, id) {
-			l.fail(fmt.Sprintf("restic snapshots could not load the snapshot %s of the source repository, "+
-				"which restic copy did not report missing", shortSnapshotID(id)), nil)
-			return
-		}
-	}
-	l.src = slices.DeleteFunc(l.src, func(sn listedSnapshot) bool { return slices.Contains(ignored, sn.ID) })
 }
 
 // fail records why the copy cannot be counted, unless a reason is
@@ -388,11 +353,6 @@ type snapshotListing struct {
 	args []string
 	// keep selects the snapshots kept; nil keeps all.
 	keep func(listedSnapshot) bool
-	// requested are the snapshot IDs args names (the source's, of a copy
-	// of chosen snapshots). restic reports one it cannot load and goes on
-	// with the others, so such a report leaves the listing complete, and
-	// the ID is returned as missing.
-	requested []string
 	// grace, if positive, bounds how long restic may take to stop once
 	// ctx ends (proc.Spec.GracePeriod).
 	grace time.Duration
@@ -402,34 +362,21 @@ type snapshotListing struct {
 // ls.repo as part of x's job (aside: its remotes, secrets, scratch
 // directory and claim, the repository's own password and no second
 // repository) and returns the listed snapshots that ls.keep accepts, in
-// restic's order (oldest first), and the requested snapshots restic
-// reported it could not load. restic exits 0 when it leaves snapshots
-// out (session.listingReport), so a listing in which it reports that of
-// any other snapshot, or that it could not list them all, fails. Its
-// error is scrubbed, unless it is ctx's.
-func (e *engine) listSnapshots(ctx context.Context, x execution, ls snapshotListing) ([]listedSnapshot, []string, error) {
+// restic's order (oldest first). restic fails when it cannot load one of
+// them, but exits 0 when it could not print them all (session.unprinted):
+// such a listing fails too. Its error is scrubbed, unless it is ctx's.
+func (e *engine) listSnapshots(ctx context.Context, x execution, ls snapshotListing) ([]listedSnapshot, error) {
 	cmd := command{repo: ls.repo, verb: "snapshots", global: []string{"--no-lock"}, args: ls.args, listing: true}
 	s, err := e.asideWithin(ctx, x, cmd, ls.grace)
 	switch {
 	case err != nil:
-		return nil, nil, err
-	case s.unlisted != "":
-		return nil, nil, fmt.Errorf("restic snapshots could not list every snapshot: %s", s.unlisted)
-	case s.leftOutOver:
-		return nil, nil, fmt.Errorf("restic snapshots could not load more than %d snapshots", maxLeftOut)
-	}
-	var missing []string
-	for _, id := range s.leftOut {
-		if !slices.Contains(ls.requested, id) {
-			return nil, nil, fmt.Errorf("restic snapshots could not load the snapshot %s", shortSnapshotID(id))
-		}
-		missing = append(missing, id)
-	}
-	switch {
+		return nil, err
+	case s.unprinted != "":
+		return nil, fmt.Errorf("restic snapshots could not print every snapshot: %s", s.unprinted)
 	case s.array == nil:
-		return nil, nil, errors.New("restic snapshots printed no listing")
+		return nil, errors.New("restic snapshots printed no listing")
 	case s.arrayTruncated:
-		return nil, nil, errors.New("the snapshot listing is too long for the worker to read")
+		return nil, errors.New("the snapshot listing is too long for the worker to read")
 	}
 	var out []listedSnapshot
 	var bad error
@@ -441,16 +388,16 @@ func (e *engine) listSnapshots(ctx context.Context, x execution, ls snapshotList
 			out = append(out, sn)
 		}
 	}); err != nil {
-		return nil, nil, fmt.Errorf("parse restic snapshots result: %w", err)
+		return nil, fmt.Errorf("parse restic snapshots result: %w", err)
 	}
 	if bad != nil {
-		return nil, nil, bad
+		return nil, bad
 	}
-	return out, missing, nil
+	return out, nil
 }
 
 // listedSnapshot is the part of an entry of "restic snapshots --json"
-// (restic 0.19.1's data.Snapshot with its ID, see testdata/copy_src.out)
+// (restic 0.20.0's data.Snapshot with its ID, see testdata/copy_src.out)
 // that restic copy compares: the snapshot's ID, the ID of the snapshot it
 // was copied from, if any, and the fields of similarSnapshots.
 type listedSnapshot struct {
@@ -483,7 +430,7 @@ func (sn listedSnapshot) persistent() string {
 // under (restic.ID.IsNull).
 const nullID = "0000000000000000000000000000000000000000000000000000000000000000"
 
-// copyTally applies restic copy's rule (restic 0.19.1, cmd_copy.go) to the
+// copyTally applies restic copy's rule (restic 0.20.0, cmd_copy.go) to the
 // listings of a copy: src, the source snapshots it selected, and held and
 // saved, the destination's snapshots that may be copies of them, before
 // and after the copy. For a source snapshot Y with persistent ID P:
@@ -555,7 +502,7 @@ func copyTally(src, held, saved []listedSnapshot) *syncrv1.ResticCopyOutput {
 // them all (ResticCopyOutput.copied_count).
 const maxCopiedSnapshots = 1000
 
-// similarSnapshots is restic 0.19.1's similarSnapshots(dst, src): dst, a
+// similarSnapshots is restic 0.20.0's similarSnapshots(dst, src): dst, a
 // destination snapshot, counts as a copy of src when everything but their
 // parents and originals matches. As in restic, every path and tag of src
 // must be among dst's, which have as many, and the excludes match in

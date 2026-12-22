@@ -17,7 +17,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
-// Crypt remotes through the real runners and rclone 1.75.2
+// Crypt remotes through the real runners and rclone 1.76.1
 // (SYNCR_TEST_RCLONE), over an SFTP server: a memory remote keeps its data
 // inside one rclone process, and the worker refuses a crypt remote over a
 // local folder or a union, so the data lives on the server between runs.

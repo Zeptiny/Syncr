@@ -88,7 +88,7 @@ func (Type) Capabilities() backend.Capabilities {
 
 // Validate implements backend.Type: the field checks and a suffix that is
 // "none" or "." followed by 1 to 31 characters without "/", "\", ":",
-// white space or control characters. rclone 1.75.2 takes any suffix: one
+// white space or control characters. rclone 1.76.1 takes any suffix: one
 // without a leading "." gets one (and an error in the log), and a "/"
 // makes every file a folder on the wrapped remote. The wrapped remote is
 // checked by the remotes use case.

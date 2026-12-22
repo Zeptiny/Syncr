@@ -206,8 +206,8 @@ func contains(list []string, s string) bool {
 
 func TestObscureMatchesRclone(t *testing.T) {
 	t.Parallel()
-	// Produced by `rclone obscure 'pa:ss,w"o rd'` (rclone v1.75.2).
-	if got := reveal(t, "HWnu4-iiEBw0YVJuNADGQ83Z1jLYlGWmmiYJAA"); got != `pa:ss,w"o rd` {
+	// Produced by `rclone obscure 'pa:ss,w"o rd'` (rclone v1.76.1).
+	if got := reveal(t, "mJnhiRJVYHDs48uVLDYo8EB6zBE-gie_cvbkkA"); got != `pa:ss,w"o rd` {
 		t.Errorf("reveal(rclone output) = %q", got)
 	}
 	for _, plain := range []string{"", "x", weird, strings.Repeat("long", 1000)} {
@@ -437,6 +437,7 @@ func TestCheckOptionDenies(t *testing.T) {
 		{"drive", "service_account_file", "reads a local file"},
 		{"drive", "env_auth", "host's credentials"},
 		{"gcs", "env_auth", "host's credentials"},
+		{"ftp", "trust_pasv_ip", "other hosts"},
 		{"box", "box_config_file", "reads a local file"},
 		{"oracleobjectstorage", "config_file", "reads a local file"},
 		{"oracleobjectstorage", "sse_customer_key_file", "reads a local file"},

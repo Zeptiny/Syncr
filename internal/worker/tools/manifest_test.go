@@ -11,7 +11,7 @@ func TestDefaultManifest(t *testing.T) {
 	if err := m.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"rclone": "1.75.2", "restic": "0.19.1"}
+	want := map[string]string{"rclone": "1.76.1", "restic": "0.20.0"}
 	platforms := []Platform{{"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}}
 	for name, version := range want {
 		spec, ok := m.Lookup(name)
@@ -125,14 +125,14 @@ func TestParseVersion(t *testing.T) {
 		want    string
 		wantErr bool
 	}{
-		{"rclone", rclone, "rclone v1.75.2\n- os/version: ubuntu 24.04 (64 bit)\n- os/kernel: 6.8.0\n", "1.75.2", false},
-		{"rclone crlf", rclone, "rclone v1.75.2\r\n- os/version: windows 11\r\n", "1.75.2", false},
+		{"rclone", rclone, "rclone v1.76.1\n- os/version: ubuntu 24.04 (64 bit)\n- os/kernel: 6.8.0\n", "1.76.1", false},
+		{"rclone crlf", rclone, "rclone v1.76.1\r\n- os/version: windows 11\r\n", "1.76.1", false},
 		{"rclone beta", rclone, "rclone v1.76.0-beta.8123.gabc\n", "1.76.0-beta.8123.gabc", false},
-		{"restic", restic, "restic 0.19.1 compiled with go1.26.4 on linux/amd64\n", "0.19.1", false},
-		{"restic after warning", restic, "warning: something\nrestic 0.19.1 compiled with go1.26.4 on linux/amd64\n", "0.19.1", false},
+		{"restic", restic, "restic 0.20.0 compiled with go1.26.4 on linux/amd64\n", "0.20.0", false},
+		{"restic after warning", restic, "warning: something\nrestic 0.20.0 compiled with go1.26.4 on linux/amd64\n", "0.20.0", false},
 		{"garbage", rclone, "command not found\n", "", true},
 		{"empty", restic, "", "", true},
-		{"other tool", rclone, "restic 0.19.1\n", "", true},
+		{"other tool", rclone, "restic 0.20.0\n", "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

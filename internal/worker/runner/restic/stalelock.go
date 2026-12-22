@@ -24,11 +24,11 @@ import (
 // command one more chance (execJob).
 //
 // Exit code 11 means that restic did not lock the repository and changed
-// nothing (restic 0.19.1): cmd/restic/main.go gives it only to an
-// alreadyLockedError (restic.IsAlreadyLocked), which only
-// Lock.checkForOtherLocks returns, from restic.NewLock, before NewLock
-// writes its own lock file or right after, when NewLock removes that file
-// again. NewLock is called only by repository.Lock, when a command opens the
+// nothing (restic 0.20.0): cmd/restic/main.go gives it only to an
+// alreadyLockedError (repository.IsAlreadyLocked), which only
+// checkForOtherLocks returns, from newLock (lock_file.go), before newLock
+// writes its own lock file or right after, when newLock removes that file
+// again. newLock is called only by repository.LockRepo, when a command opens the
 // repository (cmd/restic/lock.go): restic has read the repository's config
 // and key by then, and written nothing. So a run that exited with 11 can be
 // repeated as it was.
@@ -40,7 +40,7 @@ import (
 // same repository with the same remotes and environment
 // (removeStaleLocks), and only if that removed at least one lock runs x
 // once more, with a warning that says so. Plain unlock removes only the
-// locks restic calls stale (restic.Lock.Stale): not refreshed for 30
+// locks restic calls stale (lockHandle.stale): not refreshed for 30
 // minutes, or created on this host by a process that restic cannot reach.
 // That last check cannot tell a live process of another user from a dead
 // one, so the worker leaves the locks in place when another user of its
@@ -117,7 +117,7 @@ func (e *engine) execJob(ctx context.Context, x execution) (runner.Result, *sess
 // ended meanwhile.
 //
 // restic calls a lock made on its own host stale when it cannot reach the
-// lock's process (restic 0.19.1, Lock.processExists): on Unix it sends the
+// lock's process (restic 0.20.0, lockHandle.processExists): on Unix it sends the
 // process SIGHUP, which fails for a live process of another user unless
 // restic runs as root; on Windows it opens the process, which another
 // user's can refuse. Either way a live lock looks stale, and removing it
@@ -197,7 +197,7 @@ func repositoryName(x execution, repo *syncrv1.ResticRepository) string {
 // it unlocks it on its own; it leaves a repository with more alone.
 const maxCheckedLocks = 10
 
-// lockFile is a lock as "restic cat lock" prints it (restic.Lock as
+// lockFile is a lock as "restic cat lock" prints it (repository.Lock as
 // indented JSON, see testdata/cat_lock.out): when it was made or last
 // refreshed, by which process of which host and user.
 type lockFile struct {
@@ -221,8 +221,8 @@ func parseLockFile(out []byte) (lockFile, error) {
 	return l, nil
 }
 
-// staleLockAge is how long restic 0.19.1 keeps a lock that is not refreshed
-// before it calls it stale (restic.StaleLockTimeout).
+// staleLockAge is how long restic 0.20.0 keeps a lock that is not refreshed
+// before it calls it stale (repository.staleLockTimeout).
 const staleLockAge = 30 * time.Minute
 
 // lockFailure reports whether err is restic's exit code 11: it could not
