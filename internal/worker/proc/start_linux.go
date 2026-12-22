@@ -28,7 +28,9 @@ type lifetime struct{}
 // the child runs.
 //
 // The waiting goroutine stops the child's process tree (tree.wait) before
-// it reaps the child.
+// it reaps the child. When Run gives up on a child that does not end once
+// killed (CanceledError.Abandoned), the goroutine and its thread stay until
+// the child ends.
 func (*lifetime) startChild(cmd *exec.Cmd, t *tree, log *slog.Logger) (<-chan error, error) {
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
 	started := make(chan error, 1)
@@ -40,6 +42,7 @@ func (*lifetime) startChild(cmd *exec.Cmd, t *tree, log *slog.Logger) (<-chan er
 			started <- err
 			return
 		}
+		t.started(cmd.Process.Pid)
 		started <- nil
 		err := t.wait(cmd, log)
 		// The child has exited and been reaped: the thread may be reused.

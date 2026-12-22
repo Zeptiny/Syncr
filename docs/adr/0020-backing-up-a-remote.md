@@ -153,7 +153,12 @@ with `WORKER_OUTDATED`.
 
 The mount is stopped on every way a job ends (SIGINT through the
 supervisor, a kill after 10 s, then `fusermount3 -u -z` if the table still
-lists it). At startup, before anything else under the data directory is
+lists it). A killed process can still take any time to end (Windows has
+held rclone over WinFsp in termination for half an hour), so the
+supervisor waits 10 s more and then gives up on it: the job, or the
+startup trial, goes on, and the folder counts as possibly still mounted
+(on Windows its mount point is then left alone, since opening it could
+block). At startup, before anything else under the data directory is
 touched, the worker unmounts whatever a killed process left under
 `sources/mount`, reading only `/proc/self/mountinfo`: `stat` on a dead FUSE
 mount can hang, so no walk ever enters `sources/`.

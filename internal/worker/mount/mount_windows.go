@@ -53,8 +53,17 @@ func (windowsMount) mounted(point string) (bool, error) {
 	return info.IsDir(), nil
 }
 
-// cleanup removes the mount point if it is left as an empty folder.
-func (windowsMount) cleanup(_ context.Context, point string) error {
+// errNotEnded is cleanup's answer when rclone did not end.
+var errNotEnded = errors.New("WinFsp keeps it mounted until rclone's process ends")
+
+// cleanup removes the mount point if it is left as an empty folder. When
+// rclone did not end it leaves the point alone: WinFsp removes the mount
+// only once rclone's process has ended, and until then opening the folder
+// may block.
+func (windowsMount) cleanup(_ context.Context, point string, ended bool) error {
+	if !ended {
+		return errNotEnded
+	}
 	_, err := removeEmpty(point)
 	return err
 }

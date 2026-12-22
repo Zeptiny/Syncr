@@ -92,6 +92,12 @@ func (t *tree) cancel(cmd *exec.Cmd) error {
 // wait waits until the child has exited, terminates the run's job (what is
 // left of the tree, which also closes the output pipes a grandchild
 // inherited) and closes it, then collects the child (cmd.Wait).
+//
+// Neither wait has a bound: a terminated process ends only once every
+// thread has left the kernel, and a file system server (rclone mount over
+// WinFsp) can stay in termination for as long as its driver holds it. Run
+// does not wait for that past Options.KillWait (CanceledError.Abandoned);
+// this goroutine then finishes whenever the process ends.
 func (t *tree) wait(cmd *exec.Cmd, log *slog.Logger) error {
 	t.mu.Lock()
 	p := t.proc // only release closes it, and only this goroutine calls release
@@ -103,6 +109,25 @@ func (t *tree) wait(cmd *exec.Cmd, log *slog.Logger) error {
 	return cmd.Wait()
 }
 
+// abandon terminates the run's job again when Run gives up on a child that
+// does not end although it was killed: cancel already did, but where that
+// failed it stopped only the child, and release tries again only once the
+// child has exited. The handles stay open for wait.
+func (t *tree) abandon(log *slog.Logger) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job != 0 {
+		t.terminate(log)
+	}
+}
+
+// terminate ends every process in the run's job. The caller holds mu.
+func (t *tree) terminate(log *slog.Logger) {
+	if err := windows.TerminateJobObject(t.job, 1); err != nil {
+		log.Warn("cannot stop the processes a tool left running", "error", err.Error())
+	}
+}
+
 // release terminates the run's job and closes its handles.
 func (t *tree) release(log *slog.Logger) {
 	t.mu.Lock()
@@ -110,9 +135,7 @@ func (t *tree) release(log *slog.Logger) {
 	if t.job == 0 {
 		return
 	}
-	if err := windows.TerminateJobObject(t.job, 1); err != nil {
-		log.Warn("cannot stop the processes a tool left running", "error", err.Error())
-	}
+	t.terminate(log)
 	_ = windows.CloseHandle(t.job)
 	_ = windows.CloseHandle(t.proc)
 	t.job, t.proc = 0, 0
