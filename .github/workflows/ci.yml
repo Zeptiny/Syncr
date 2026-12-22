@@ -366,6 +366,15 @@ jobs:
           $dll = Join-Path $dir 'bin\winfsp-x64.dll'
           if (-not (Test-Path -LiteralPath $dll)) { throw "WinFsp's DLL is missing: $dll" }
           Write-Host "WinFsp is installed in $dir"
+      # Test binaries of this job have died without a message. testexec prints
+      # their exit status, which go test leaves out; the CPU tells whether
+      # golang/go#81238 can be the cause (see the go test job).
+      - name: Runner CPU
+        shell: pwsh
+        run: (Get-CimInstance Win32_Processor).Name
+      - name: Build testexec
+        shell: pwsh
+        run: go build -o "$env:RUNNER_TEMP\testexec.exe" ./internal/e2e/testexec
       - name: go test -tags integration
         # The Windows runner only runs Windows containers, so the tests that
         # need Linux containers (MinIO, SFTP) skip themselves with a message.
@@ -377,7 +386,8 @@ jobs:
           SYNCR_TEST_RCLONE: ${{ steps.tools.outputs.rclone }}
           SYNCR_TEST_RESTIC: ${{ steps.tools.outputs.restic }}
           SYNCR_REQUIRE_MOUNT: "1"
-        run: go test -v -tags integration -count=1 -timeout 30m ./...
+        shell: pwsh
+        run: go test -v -tags integration -count=1 -timeout 30m -exec "$env:RUNNER_TEMP\testexec.exe" ./...
       - name: Build the worker for the service test
         shell: pwsh
         run: go build -o "$env:RUNNER_TEMP\syncr-worker.exe" ./cmd/syncr-worker
