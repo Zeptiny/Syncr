@@ -95,6 +95,33 @@ describe("schedule form", { timeout: 30_000 }, () => {
     expect(created[0].groupId).toBe("g-new");
   });
 
+  it("creates a group from the edit form without saving the schedule", async () => {
+    const user = userEvent.setup();
+    const { transport, updated } = api();
+    const { router } = renderApp(`/schedules/${fx.ids.nightly}/edit`, transport);
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: /Group/ })).toHaveTextContent("Photos"),
+    );
+    const desc = screen.getByLabelText(/^Description/);
+    await user.clear(desc);
+    await user.type(desc, "half typed");
+    await user.click(screen.getByRole("combobox", { name: /Group/ }));
+    await user.click(await screen.findByRole("option", { name: "New group…" }));
+    const dialog = await screen.findByRole("dialog");
+    // Enter submits the dialog's form, as its button does.
+    await user.type(within(dialog).getByLabelText("Name"), "Archive{Enter}");
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: /Group/ })).toHaveTextContent("Archive"),
+    );
+    expect(updated).toHaveLength(0);
+    expect(router.state.location.pathname).toBe(`/schedules/${fx.ids.nightly}/edit`);
+    expect(screen.getByLabelText(/^Description/)).toHaveValue("half typed");
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(updated).toHaveLength(1));
+    expect(updated[0].input).toMatchObject({ groupId: "g-new", description: "half typed" });
+  });
+
   it("keeps a schedule's group when editing it", async () => {
     const user = userEvent.setup();
     const { transport, updated } = api();
