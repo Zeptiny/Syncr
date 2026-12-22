@@ -145,7 +145,7 @@ describe("backups of a remote in the forms", { timeout: 30_000 }, () => {
     expect(mount).toHaveAttribute("aria-disabled", "true");
     expect(mount).not.toBeDisabled();
     expect(mount).toHaveAccessibleDescription(
-      expect.stringContaining("backup-host cannot mount a remote: /dev/fuse is missing."),
+      /backup-host cannot mount a remote: \/dev\/fuse is missing\./,
     );
     expect(mirror).not.toHaveAttribute("aria-disabled");
     // Tab reaches it after the chosen mirror card (and its options).
