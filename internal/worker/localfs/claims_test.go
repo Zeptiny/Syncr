@@ -3,6 +3,7 @@ package localfs
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -57,5 +58,44 @@ func TestClaims(t *testing.T) {
 	}
 	if err := backup.Add("relative", false); !errors.Is(err, ErrInvalidPath) {
 		t.Errorf("Add(relative) = %v", err)
+	}
+}
+
+// TestClaimsLinksOnThePath: a path that goes through a link in a folder
+// another job holds exclusively overlaps it, in either order, although
+// neither the path nor where it leads lies there: the job could change the
+// link. A folder that jobs share does not matter: they never change links.
+func TestClaimsLinksOnThePath(t *testing.T) {
+	t.Parallel()
+	root := realTempDir(t)
+	target, other := filepath.Join(root, "target"), filepath.Join(root, "other")
+	mkdirs(t, target, other)
+	symlink(t, other, filepath.Join(target, "second"))
+	symlink(t, filepath.Join("target", "..", "target", "second"), filepath.Join(root, "first"))
+	path := filepath.Join(root, "first", "new")
+	want := []string{filepath.Join(root, "first"), filepath.Join(target, "second")}
+	if got := linksOn(path); !slices.Equal(got, want) {
+		t.Errorf("linksOn(%s) = %q, want %q", path, got, want)
+	}
+
+	var c Claims
+	restore, transfer := c.Take("restic_restore"), c.Take("rclone_transfer")
+	if err := restore.Add(target, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := transfer.Add(path, false); !errors.Is(err, ErrInUse) {
+		t.Errorf("a path through the restore's target: %v", err)
+	}
+	restore.Release()
+	if err := transfer.Add(path, false); err != nil {
+		t.Fatal(err)
+	}
+	restore = c.Take("restic_restore")
+	defer restore.Release()
+	if err := restore.Add(target, true); !errors.Is(err, ErrInUse) {
+		t.Errorf("a restore into a folder the transfer's path goes through: %v", err)
+	}
+	if err := restore.Add(target, false); err != nil {
+		t.Errorf("shared: %v", err)
 	}
 }
