@@ -130,12 +130,14 @@ func TestRunWaitsForChildWithoutCancel(t *testing.T) {
 	s := New(Options{GracePeriod: grace, KillWait: killWait})
 	release := holdWait(s)
 	defer release()
-	time.AfterFunc(held, release)
 
 	var c collector
 	spec := helperSpec(t, "stdio", "0")
 	c.attach(&spec)
+	// Before the timer: a slow machine may take longer than held to get
+	// from here to Run.
 	start := time.Now()
+	time.AfterFunc(held, release)
 	res, err := s.Run(t.Context(), spec)
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("Run() = %+v, %v", res, err)
