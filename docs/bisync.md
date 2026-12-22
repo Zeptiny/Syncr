@@ -245,6 +245,11 @@ Which settings the actions run:
   it is the pair's newest run there and its schedule, if any, has not
   changed since. Otherwise the page points to the newer run or to the
   schedule.
+- **Both are checked again when you confirm**, however long the page was
+  open. If the pair has run since, or its schedule no longer allows the
+  action, nothing starts and the page says where to go on; if only the
+  settings that would run changed, the dialog shows the new ones and asks
+  again.
 - **Resync now** always runs for real, also from a dry-run definition: a
   dry run cannot rebuild the pair's state. **Run once anyway** keeps a dry
   run dry: it then reports what it would change past the check.
