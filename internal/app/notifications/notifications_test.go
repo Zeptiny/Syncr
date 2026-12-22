@@ -270,7 +270,7 @@ func (e *env) job(a domain.Actor, status domain.JobStatus, schedule domain.Sched
 		ID: e.ids.NewJobID(), WorkerID: e.worker.ID, OwnerID: a.UserID, Kind: "rclone_transfer", Status: domain.JobQueued,
 		Definition: []byte(`{}`), ScheduleID: schedule, CreatedAt: t0, QueuedAt: t0, ExitCode: -1, Version: 1,
 	}
-	if err := e.store.CreateJob(ctx, j); err != nil {
+	if _, err := e.store.CreateJob(ctx, j); err != nil {
 		e.t.Fatal(err)
 	}
 	finished := t0.Add(time.Duration(e.jobs) * time.Minute)

@@ -1,8 +1,27 @@
--- name: CreateJob :execrows
--- Inserts only if the worker exists and is not removed. FOR SHARE makes a
--- concurrent RemoveWorker wait until this insert commits, so the removal's
--- job release cannot miss the new job. The job's remotes follow in the same
--- transaction (InsertJobRemote).
+-- name: LockConcurrencyKeys :exec
+-- Serializes the transactions that create a job with one of keys, until
+-- they end: only then may CreateJob read the unfinished jobs that share a
+-- key (as its own statement, so its snapshot is taken with the locks held).
+-- One lock per key's hash, taken in the order of the hashes, so two
+-- creations with several keys cannot deadlock; keys with the same hash
+-- only wait for each other. The two-argument form (a class and the hash)
+-- never meets the one-argument locks of the migrations, the controller
+-- guard and the first user.
+SELECT pg_advisory_xact_lock(sqlc.arg(class)::integer, l.hash)
+FROM (SELECT DISTINCT hashtext(k) AS hash FROM unnest(sqlc.arg(keys)::text[]) AS k ORDER BY hash) l;
+
+-- name: CreateJob :one
+-- Inserts only if the worker exists and is not removed (no row otherwise).
+-- FOR SHARE makes a concurrent RemoveWorker wait until this insert commits,
+-- so the removal's job release cannot miss the new job. The job's remotes
+-- follow in the same transaction (InsertJobRemote).
+--
+-- created_at is after that of every unfinished job sharing a concurrency
+-- key, whatever the caller's clock says (jobs.Repository.CreateJob): under
+-- the locks of LockConcurrencyKeys no sharer can be missed, so the order of
+-- the keys (ListJobBlockers) is the order in which the jobs were stored
+-- (index jobs_live_concurrency_keys_idx: the predicate repeats the
+-- index's). GREATEST ignores the NULL of no sharer.
 INSERT INTO jobs (
     id, worker_id, owner_id, kind, status, definition, search_text, epoch, cancel_requested_at,
     created_at, queued_at, dispatched_at, started_at, finished_at, requeues,
@@ -15,7 +34,12 @@ SELECT
     sqlc.arg(id)::uuid, sqlc.arg(worker_id)::uuid, sqlc.arg(owner_id)::uuid, sqlc.arg(kind)::text,
     sqlc.arg(status)::text, sqlc.arg(definition)::jsonb, sqlc.arg(search_text)::text, sqlc.arg(epoch)::text,
     sqlc.narg(cancel_requested_at)::timestamptz,
-    sqlc.arg(created_at)::timestamptz, sqlc.arg(queued_at)::timestamptz,
+    GREATEST(sqlc.arg(created_at)::timestamptz, (
+        SELECT max(o.created_at) + interval '1 microsecond' FROM jobs o
+        WHERE o.status IN ('queued', 'dispatched', 'running') AND cardinality(o.concurrency_keys) > 0
+          AND o.concurrency_keys && sqlc.arg(concurrency_keys)::text[]
+    )),
+    sqlc.arg(queued_at)::timestamptz,
     sqlc.narg(dispatched_at)::timestamptz, sqlc.narg(started_at)::timestamptz,
     sqlc.narg(finished_at)::timestamptz, sqlc.arg(requeues)::integer,
     sqlc.arg(stat_bytes)::bigint, sqlc.arg(stat_total_bytes)::bigint, sqlc.arg(stat_files)::bigint,
@@ -27,7 +51,8 @@ SELECT
     sqlc.arg(concurrency_keys)::text[], sqlc.arg(time_limit_ns)::bigint, sqlc.arg(hook_runs)::jsonb
 WHERE EXISTS (
     SELECT 1 FROM workers WHERE workers.id = sqlc.arg(worker_id)::uuid AND workers.removed_at IS NULL FOR SHARE
-);
+)
+RETURNING *;
 
 -- name: InsertJobRemote :exec
 -- A remote a job's definition refers to. A missing remote (or job) violates

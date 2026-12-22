@@ -15,36 +15,37 @@ import (
 // CreateJob implements jobs.Repository. Like the database's foreign keys,
 // it requires the owner, every remote (deleted remotes exist), a set
 // schedule and a set repository (deleted repositories exist) to exist.
-func (s *Store) CreateJob(_ context.Context, j jobs.Job) error {
+// The store's lock stands in for the locks per concurrency key.
+func (s *Store) CreateJob(_ context.Context, j jobs.Job) (jobs.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.jobs[j.ID]; ok {
-		return fmt.Errorf("job %s: %w", j.ID, domain.ErrAlreadyExists)
+		return jobs.Job{}, fmt.Errorf("job %s: %w", j.ID, domain.ErrAlreadyExists)
 	}
 	if w, ok := s.workers[j.WorkerID]; !ok || w.Removed() {
-		return fmt.Errorf("worker %s: %w", j.WorkerID, domain.ErrNotFound)
+		return jobs.Job{}, fmt.Errorf("worker %s: %w", j.WorkerID, domain.ErrNotFound)
 	}
 	if _, ok := s.users[j.OwnerID]; !ok {
-		return fmt.Errorf("owner %s of job %s: %w", j.OwnerID, j.ID, domain.ErrNotFound)
+		return jobs.Job{}, fmt.Errorf("owner %s of job %s: %w", j.OwnerID, j.ID, domain.ErrNotFound)
 	}
 	for _, id := range j.RemoteIDs {
 		if _, ok := s.remotes[id]; !ok {
-			return fmt.Errorf("remote %s of job %s: %w", id, j.ID, domain.ErrNotFound)
+			return jobs.Job{}, fmt.Errorf("remote %s of job %s: %w", id, j.ID, domain.ErrNotFound)
 		}
 	}
 	if !j.ScheduleID.IsZero() {
 		if _, ok := s.schedules[j.ScheduleID]; !ok {
-			return fmt.Errorf("schedule %s of job %s: %w", j.ScheduleID, j.ID, domain.ErrNotFound)
+			return jobs.Job{}, fmt.Errorf("schedule %s of job %s: %w", j.ScheduleID, j.ID, domain.ErrNotFound)
 		}
 	}
 	if !j.RepositoryID.IsZero() {
 		if _, ok := s.repos[j.RepositoryID]; !ok {
-			return fmt.Errorf("repository %s of job %s: %w", j.RepositoryID, j.ID, domain.ErrNotFound)
+			return jobs.Job{}, fmt.Errorf("repository %s of job %s: %w", j.RepositoryID, j.ID, domain.ErrNotFound)
 		}
 	}
 	if !j.SourceRepositoryID.IsZero() {
 		if _, ok := s.repos[j.SourceRepositoryID]; !ok {
-			return fmt.Errorf("source repository %s of job %s: %w", j.SourceRepositoryID, j.ID, domain.ErrNotFound)
+			return jobs.Job{}, fmt.Errorf("source repository %s of job %s: %w", j.SourceRepositoryID, j.ID, domain.ErrNotFound)
 		}
 	}
 	j = cloneJob(j)
@@ -54,8 +55,19 @@ func (s *Store) CreateJob(_ context.Context, j jobs.Job) error {
 	// Stored like the job_remotes rows: a set, read back by ID.
 	slices.SortFunc(j.RemoteIDs, compareIDs)
 	j.RemoteIDs = slices.Compact(j.RemoteIDs)
+	// After every unfinished sharer of a key, so the order of the keys
+	// (olderJob) is the order of creation.
+	var newest time.Time
+	for _, o := range s.jobs {
+		if !o.Status.Terminal() && sharesKey(o.ConcurrencyKeys, j.ConcurrencyKeys) && o.CreatedAt.After(newest) {
+			newest = o.CreatedAt
+		}
+	}
+	if !newest.IsZero() && !j.CreatedAt.After(newest) {
+		j.CreatedAt = newest.Add(time.Microsecond)
+	}
 	s.jobs[j.ID] = j
-	return nil
+	return cloneJob(j), nil
 }
 
 // GetJob implements jobs.Repository.

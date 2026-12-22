@@ -65,19 +65,20 @@ func TestCreateNormalizesConcurrencyKeys(t *testing.T) {
 }
 
 // TestBlockers: a keyed job waits for the oldest older unfinished job that
-// shares one of its keys; creation order decides, with the ID breaking
-// ties of the creation time.
+// shares one of its keys; creation order decides.
 func TestBlockers(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	other := e.addWorker(t)
 
-	// All four are created at the same instant: the IDs order them.
+	// The first ones are created at the same instant of the clock: the
+	// store puts each after the ones that share a key with it.
 	a := e.keyed(t, e.worker, "k1")
 	b := e.keyed(t, other, "k1", "k2")
 	c := e.keyed(t, e.worker, "k2")
 	free := e.create(t)
+	e.clock.Advance(time.Second)
 	d := e.keyed(t, other, "k3")
 
 	blockers := func() map[domain.JobID]domain.JobID {
@@ -118,6 +119,30 @@ func TestBlockers(t *testing.T) {
 	}
 	if _, err := e.svc.Blockers(ctx, make([]domain.JobID, jobs.MaxBlockerIDs+1)); !errors.Is(err, domain.ErrInvalidArgument) {
 		t.Errorf("too many ids: %v", err)
+	}
+}
+
+// TestCreateKeepsKeyOrderWhenTheClockMovesBack: a job created after the
+// controller's clock was set back still comes after the job holding its
+// key, and Create returns the creation time that was stored.
+func TestCreateKeepsKeyOrderWhenTheClockMovesBack(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := context.Background()
+	a := e.keyed(t, e.worker, "k1")
+	if _, _, err := e.svc.MarkRunning(ctx, e.worker, a.ID, epoch, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(-time.Hour)
+	b := e.keyed(t, e.addWorker(t), "k1")
+	if !b.CreatedAt.After(a.CreatedAt) {
+		t.Errorf("created %v, not after the running job's %v", b.CreatedAt, a.CreatedAt)
+	}
+	if got, err := e.svc.Get(ctx, e.owner, b.ID); err != nil || !got.CreatedAt.Equal(b.CreatedAt) {
+		t.Errorf("Get: created %v, %v; Create returned %v", got.CreatedAt, err, b.CreatedAt)
+	}
+	if got, err := e.svc.Blockers(ctx, []domain.JobID{b.ID}); err != nil || got[b.ID] != a.ID {
+		t.Errorf("blockers = %v, %v; want the running job", got, err)
 	}
 }
 

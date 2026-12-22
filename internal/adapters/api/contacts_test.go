@@ -165,7 +165,7 @@ func (e *notifyEnv) finishJob(a domain.Actor, status domain.JobStatus, schedule 
 		ID: e.ids.NewJobID(), WorkerID: e.worker, OwnerID: a.UserID, Kind: "rclone_transfer", Status: domain.JobQueued,
 		Definition: []byte(`{}`), ScheduleID: schedule, CreatedAt: now, QueuedAt: now, ExitCode: -1, Version: 1,
 	}
-	if err := e.store.CreateJob(ctx, j); err != nil {
+	if _, err := e.store.CreateJob(ctx, j); err != nil {
 		e.t.Fatal(err)
 	}
 	j.Status, j.FinishedAt = status, now

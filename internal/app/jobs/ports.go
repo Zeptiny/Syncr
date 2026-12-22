@@ -21,7 +21,16 @@ type Repository interface {
 	// the remotes, a non-zero ScheduleID, RepositoryID or SourceRepositoryID
 	// does not exist (foreign keys; deleted remotes and repositories still
 	// exist).
-	CreateJob(ctx context.Context, j Job) error
+	//
+	// It returns the stored job, whose CreatedAt may differ from j's: a job
+	// with ConcurrencyKeys is created after every unfinished job that
+	// shares one of them. If j.CreatedAt is not after the newest of these,
+	// it becomes that one's plus a microsecond. Creations that share a key
+	// run one after the other (Postgres: an advisory lock per key until the
+	// transaction ends), so neither two concurrent ones nor a clock that
+	// moved back can store a job that is older than one already there: the
+	// order of the keys (ListJobBlockers) is the order of creation.
+	CreateJob(ctx context.Context, j Job) (Job, error)
 
 	// GetJob returns a job. ErrNotFound if missing. Every method returning
 	// jobs returns them with their RemoteIDs (sorted by ID), SearchText,

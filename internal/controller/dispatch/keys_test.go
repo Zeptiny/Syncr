@@ -120,6 +120,33 @@ func TestConcurrencyKeysSerializeAcrossWorkers(t *testing.T) {
 	}
 }
 
+// TestConcurrencyKeysHoldWhenTheClockMovesBack: a job created after the
+// controller's clock was set back does not start beside the running job
+// that holds its key.
+func TestConcurrencyKeysHoldWhenTheClockMovesBack(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	w1, w2 := e.newFakeWorker(e.enroll("one")), e.newFakeWorker(e.enroll("two"))
+	w1.report()
+	w2.report()
+	head := e.runKeyed(w1.id, "restic-repo:a")
+	w1.poll()
+	w1.report()
+	w1.start(head.ID.String())
+	w1.report()
+
+	e.clock.Advance(-2 * time.Second)
+	second := e.runKeyed(w2.id, "restic-repo:a")
+	if got := started(w2.poll()); len(got) != 0 {
+		t.Fatalf("worker two starts %v while the head runs", got)
+	}
+	w1.finish(head.ID.String(), syncrv1.JobResultStatus_JOB_RESULT_STATUS_SUCCEEDED, nil)
+	w1.report()
+	if got, want := started(w2.poll()), []string{second.ID.String()}; !slices.Equal(got, want) {
+		t.Fatalf("after the head finished worker two starts %v, want %v", got, want)
+	}
+}
+
 // TestWaitingKeyedJobDoesNotTimeOut: the dispatch timeout of a job behind
 // an older sharer starts when it becomes the head.
 func TestWaitingKeyedJobDoesNotTimeOut(t *testing.T) {

@@ -203,7 +203,7 @@ func TestResticMarkDeletingAcrossPools(t *testing.T) {
 	j := jobs.Job{ID: jobIDs[winner], WorkerID: worker, OwnerID: r.OwnerID, Kind: restic.KindDeleteData, Status: domain.JobFailed,
 		Definition: []byte(`{}`), RepositoryID: r.ID, CreatedAt: schedT0, QueuedAt: schedT0, FinishedAt: schedT0.Add(time.Hour),
 		Error: jobs.JobError{Code: "repository_mismatch", Message: "the location holds another repository"}, ExitCode: 1, Version: 1}
-	if err := s1.CreateJob(ctx, j); err != nil {
+	if _, err := s1.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 	p, err := s2.ListPendingDeletions(ctx, schedT0, -1)

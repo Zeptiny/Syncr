@@ -110,7 +110,7 @@ func (f *outboxFixture) job(status domain.JobStatus, schedule domain.ScheduleID,
 	ctx := f.t.Context()
 	j := newTestJob(f.worker, f.owner)
 	j.ScheduleID = schedule
-	if err := f.s.CreateJob(ctx, j); err != nil {
+	if _, err := f.s.CreateJob(ctx, j); err != nil {
 		f.t.Fatal(err)
 	}
 	j.Status, j.StartedAt, j.FinishedAt = status, finished.Add(-time.Minute), finished

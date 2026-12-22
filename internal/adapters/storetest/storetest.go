@@ -153,6 +153,8 @@ func Run(t *testing.T, open func(t *testing.T) Store) {
 		// Milestone 5: concurrency keys.
 		{"JobConcurrencyKeys", testJobConcurrencyKeys},
 		{"JobBlockers", testJobBlockers},
+		{"JobKeysOrderIsCreationOrder", testJobKeysOrderIsCreationOrder},
+		{"JobKeysConcurrentCreate", testJobKeysConcurrentCreate},
 		{"JobQueuedIsKeyAware", testJobQueuedIsKeyAware},
 		{"JobWorkersWaitingOnKeys", testJobWorkersWaitingOnKeys},
 
@@ -265,9 +267,15 @@ func newJob(t *testing.T, n int, w domain.WorkerID) jobs.Job {
 func mustCreateJob(t *testing.T, s Store, j jobs.Job) {
 	t.Helper()
 	ensureUser(t, s, j.OwnerID)
-	if err := s.CreateJob(context.Background(), j); err != nil {
+	if _, err := s.CreateJob(context.Background(), j); err != nil {
 		t.Fatalf("CreateJob: %v", err)
 	}
+}
+
+// createJobErr creates j and returns only the error.
+func createJobErr(s Store, j jobs.Job) error {
+	_, err := s.CreateJob(context.Background(), j)
+	return err
 }
 
 // ensureUser creates a user with id unless it exists.
@@ -351,7 +359,7 @@ func testWorkerRenameRemove(t *testing.T, s Store) {
 	wantErr(t, "SetWorkerInfo(removed)", s.SetWorkerInfo(ctx, w.ID, "", workers.Info{}), domain.ErrNotFound)
 	wantErr(t, "TouchWorker(removed)", s.TouchWorker(ctx, w.ID, t0()), domain.ErrNotFound)
 	// And jobs cannot be created for them.
-	wantErr(t, "CreateJob(removed worker)", s.CreateJob(ctx, newJob(t, 1, w.ID)), domain.ErrNotFound)
+	wantErr(t, "CreateJob(removed worker)", createJobErr(s, newJob(t, 1, w.ID)), domain.ErrNotFound)
 }
 
 func testWorkerEpochCAS(t *testing.T, s Store) {
@@ -650,12 +658,20 @@ func testJobCreateGet(t *testing.T, s Store) {
 	j := newJob(t, 1, w.ID)
 	j.SearchText = "rclone_transfer\ncopy\n/data"
 	j.TimeLimit = time.Minute // stored as given, as every field
-	mustCreateJob(t, s, j)
-	wantErr(t, "duplicate CreateJob", s.CreateJob(ctx, j), domain.ErrAlreadyExists)
-	wantErr(t, "CreateJob(unknown worker)", s.CreateJob(ctx, newJob(t, 2, workerID(t, 9))), domain.ErrNotFound)
+	ensureUser(t, s, j.OwnerID)
+	created, err := s.CreateJob(ctx, j)
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	// It returns the job as stored.
+	if read, err := s.GetJob(ctx, j.ID); err != nil || !reflect.DeepEqual(created, read) {
+		t.Errorf("CreateJob returned %+v, GetJob %+v, %v", created, read, err)
+	}
+	wantErr(t, "duplicate CreateJob", createJobErr(s, j), domain.ErrAlreadyExists)
+	wantErr(t, "CreateJob(unknown worker)", createJobErr(s, newJob(t, 2, workerID(t, 9))), domain.ErrNotFound)
 	orphan := newJob(t, 3, w.ID)
 	orphan.OwnerID = userID(t, 99)
-	wantErr(t, "CreateJob(unknown owner)", s.CreateJob(ctx, orphan), domain.ErrNotFound)
+	wantErr(t, "CreateJob(unknown owner)", createJobErr(s, orphan), domain.ErrNotFound)
 	if _, err := s.GetJob(ctx, orphan.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("a job without owner was stored: %v", err)
 	}
@@ -1056,7 +1072,7 @@ func testJobRemotes(t *testing.T, s Store) {
 	// A missing remote fails the whole insert: no job, no remote rows.
 	bad := newJob(t, 5, w.ID)
 	bad.RemoteIDs = []domain.RemoteID{r1, remoteID(t, 99)}
-	wantErr(t, "CreateJob(unknown remote)", s.CreateJob(ctx, bad), domain.ErrNotFound)
+	wantErr(t, "CreateJob(unknown remote)", createJobErr(s, bad), domain.ErrNotFound)
 	if _, err := s.GetJob(ctx, bad.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("a job with an unknown remote was stored: %v", err)
 	}

@@ -206,7 +206,7 @@ func TestMigrateUsersRemotesDown(t *testing.T) {
 	if err := s.CreateWorker(ctx, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateJob(ctx, newTestJob(w.ID, seedUser(t, s))); err != nil {
+	if _, err := s.CreateJob(ctx, newTestJob(w.ID, seedUser(t, s))); err != nil {
 		t.Fatal(err)
 	}
 	p, closeDB, err := s.migrationProvider()
@@ -370,7 +370,7 @@ func TestMigrateResticDown(t *testing.T) {
 	if err := s.CreateWorker(ctx, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateJob(ctx, newTestJob(w.ID, owner)); err != nil {
+	if _, err := s.CreateJob(ctx, newTestJob(w.ID, owner)); err != nil {
 		t.Fatal(err)
 	}
 	// Version 7 data the down migration drops: a repository with a cached
@@ -560,7 +560,7 @@ func TestMigrateJobHooks(t *testing.T) {
 	}
 	j := newTestJob(w.ID, seedUser(t, s))
 	j.HookRuns = []jobs.HookRun{{Name: "stop-app", Phase: domain.HookBefore, Status: domain.HookSucceeded, Output: "stopped"}}
-	if err := s.CreateJob(ctx, j); err != nil {
+	if _, err := s.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.GetJob(ctx, j.ID); err != nil || len(got.HookRuns) != 1 || got.HookRuns[0] != j.HookRuns[0] {

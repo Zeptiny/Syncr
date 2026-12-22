@@ -160,7 +160,9 @@ var ErrRepositoryDeleting = fmt.Errorf("the repository's data is being deleted: 
 // removed (ErrUnknownWorker otherwise). The concurrency keys are validated
 // (domain.ErrInvalidArgument), sorted and deduplicated. A preset p.ID is
 // used as the job's ID (ErrAlreadyExists if it is taken); p.ScheduleID
-// links the job to the schedule launching it.
+// links the job to the schedule launching it. It returns the job as stored
+// (its CreatedAt is after every unfinished job sharing a key, see
+// Repository.CreateJob).
 func (s *Service) Create(ctx context.Context, actor domain.Actor, p CreateParams) (Job, error) {
 	switch {
 	case p.WorkerID.IsZero():
@@ -229,7 +231,9 @@ func (s *Service) Create(ctx context.Context, actor domain.Actor, p CreateParams
 		RepositoryID: p.RepositoryID, SourceRepositoryID: p.SourceRepositoryID, ConcurrencyKeys: keys,
 		CreatedAt: now, QueuedAt: now, ExitCode: -1, Version: 1,
 	}
-	if err := s.repo.CreateJob(ctx, j); err != nil {
+	// As stored: the store may move CreatedAt behind the jobs that share a
+	// concurrency key.
+	if j, err = s.repo.CreateJob(ctx, j); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return Job{}, fmt.Errorf("create job: %w: %w", ErrUnknownWorker, err)
 		}

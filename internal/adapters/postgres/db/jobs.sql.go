@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createJob = `-- name: CreateJob :execrows
+const createJob = `-- name: CreateJob :one
 INSERT INTO jobs (
     id, worker_id, owner_id, kind, status, definition, search_text, epoch, cancel_requested_at,
     created_at, queued_at, dispatched_at, started_at, finished_at, requeues,
@@ -24,19 +24,25 @@ SELECT
     $1::uuid, $2::uuid, $3::uuid, $4::text,
     $5::text, $6::jsonb, $7::text, $8::text,
     $9::timestamptz,
-    $10::timestamptz, $11::timestamptz,
-    $12::timestamptz, $13::timestamptz,
-    $14::timestamptz, $15::integer,
-    $16::bigint, $17::bigint, $18::bigint,
-    $19::bigint, $20::bigint, $21::bigint,
-    $22::bigint, $23::bigint, $24::bigint,
-    $25::text, $26::text, $27::text[],
-    $28::integer, $29::bytea, $30::bigint,
-    $31::uuid, $32::uuid, $33::uuid,
-    $34::text[], $35::bigint, $36::jsonb
+    GREATEST($10::timestamptz, (
+        SELECT max(o.created_at) + interval '1 microsecond' FROM jobs o
+        WHERE o.status IN ('queued', 'dispatched', 'running') AND cardinality(o.concurrency_keys) > 0
+          AND o.concurrency_keys && $11::text[]
+    )),
+    $12::timestamptz,
+    $13::timestamptz, $14::timestamptz,
+    $15::timestamptz, $16::integer,
+    $17::bigint, $18::bigint, $19::bigint,
+    $20::bigint, $21::bigint, $22::bigint,
+    $23::bigint, $24::bigint, $25::bigint,
+    $26::text, $27::text, $28::text[],
+    $29::integer, $30::bytea, $31::bigint,
+    $32::uuid, $33::uuid, $34::uuid,
+    $11::text[], $35::bigint, $36::jsonb
 WHERE EXISTS (
     SELECT 1 FROM workers WHERE workers.id = $2::uuid AND workers.removed_at IS NULL FOR SHARE
 )
+RETURNING id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id
 `
 
 type CreateJobParams struct {
@@ -50,6 +56,7 @@ type CreateJobParams struct {
 	Epoch              string
 	CancelRequestedAt  pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
+	ConcurrencyKeys    []string
 	QueuedAt           pgtype.Timestamptz
 	DispatchedAt       pgtype.Timestamptz
 	StartedAt          pgtype.Timestamptz
@@ -73,17 +80,23 @@ type CreateJobParams struct {
 	ScheduleID         pgtype.UUID
 	RepositoryID       pgtype.UUID
 	SourceRepositoryID pgtype.UUID
-	ConcurrencyKeys    []string
 	TimeLimitNs        int64
 	HookRuns           []byte
 }
 
-// Inserts only if the worker exists and is not removed. FOR SHARE makes a
-// concurrent RemoveWorker wait until this insert commits, so the removal's
-// job release cannot miss the new job. The job's remotes follow in the same
-// transaction (InsertJobRemote).
-func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (int64, error) {
-	result, err := q.db.Exec(ctx, createJob,
+// Inserts only if the worker exists and is not removed (no row otherwise).
+// FOR SHARE makes a concurrent RemoveWorker wait until this insert commits,
+// so the removal's job release cannot miss the new job. The job's remotes
+// follow in the same transaction (InsertJobRemote).
+//
+// created_at is after that of every unfinished job sharing a concurrency
+// key, whatever the caller's clock says (jobs.Repository.CreateJob): under
+// the locks of LockConcurrencyKeys no sharer can be missed, so the order of
+// the keys (ListJobBlockers) is the order in which the jobs were stored
+// (index jobs_live_concurrency_keys_idx: the predicate repeats the
+// index's). GREATEST ignores the NULL of no sharer.
+func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (Job, error) {
+	row := q.db.QueryRow(ctx, createJob,
 		arg.ID,
 		arg.WorkerID,
 		arg.OwnerID,
@@ -94,6 +107,7 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (int64, er
 		arg.Epoch,
 		arg.CancelRequestedAt,
 		arg.CreatedAt,
+		arg.ConcurrencyKeys,
 		arg.QueuedAt,
 		arg.DispatchedAt,
 		arg.StartedAt,
@@ -117,14 +131,50 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (int64, er
 		arg.ScheduleID,
 		arg.RepositoryID,
 		arg.SourceRepositoryID,
-		arg.ConcurrencyKeys,
 		arg.TimeLimitNs,
 		arg.HookRuns,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.WorkerID,
+		&i.Kind,
+		&i.Status,
+		&i.Epoch,
+		&i.CancelRequestedAt,
+		&i.CreatedAt,
+		&i.QueuedAt,
+		&i.DispatchedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Requeues,
+		&i.StatBytes,
+		&i.StatTotalBytes,
+		&i.StatFiles,
+		&i.StatTotalFiles,
+		&i.StatChecks,
+		&i.StatDeletes,
+		&i.StatRenames,
+		&i.StatErrors,
+		&i.StatElapsedNs,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.Warnings,
+		&i.ExitCode,
+		&i.Output,
+		&i.Version,
+		&i.OwnerID,
+		&i.Definition,
+		&i.SearchText,
+		&i.ScheduleID,
+		&i.NotifiedAt,
+		&i.RepositoryID,
+		&i.ConcurrencyKeys,
+		&i.TimeLimitNs,
+		&i.HookRuns,
+		&i.SourceRepositoryID,
+	)
+	return i, err
 }
 
 const getJob = `-- name: GetJob :one
@@ -572,6 +622,29 @@ func (q *Queries) ListWorkersWaitingOnKeys(ctx context.Context, keys []string) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockConcurrencyKeys = `-- name: LockConcurrencyKeys :exec
+SELECT pg_advisory_xact_lock($1::integer, l.hash)
+FROM (SELECT DISTINCT hashtext(k) AS hash FROM unnest($2::text[]) AS k ORDER BY hash) l
+`
+
+type LockConcurrencyKeysParams struct {
+	Class int32
+	Keys  []string
+}
+
+// Serializes the transactions that create a job with one of keys, until
+// they end: only then may CreateJob read the unfinished jobs that share a
+// key (as its own statement, so its snapshot is taken with the locks held).
+// One lock per key's hash, taken in the order of the hashes, so two
+// creations with several keys cannot deadlock; keys with the same hash
+// only wait for each other. The two-argument form (a class and the hash)
+// never meets the one-argument locks of the migrations, the controller
+// guard and the first user.
+func (q *Queries) LockConcurrencyKeys(ctx context.Context, arg LockConcurrencyKeysParams) error {
+	_, err := q.db.Exec(ctx, lockConcurrencyKeys, arg.Class, arg.Keys)
+	return err
 }
 
 const updateJob = `-- name: UpdateJob :one

@@ -1005,7 +1005,7 @@ func (e *env) deletionJob(r restic.Repo, st domain.JobStatus, jerr jobs.JobError
 	if st.Terminal() {
 		j.FinishedAt = e.clock.Now()
 	}
-	if err := e.store.CreateJob(context.Background(), j); err != nil {
+	if _, err := e.store.CreateJob(context.Background(), j); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -1266,7 +1266,7 @@ func (e *env) endedJob(r restic.Repo, kind string, st domain.JobStatus, finished
 	if ran {
 		j.DispatchedAt, j.StartedAt = finished, finished
 	}
-	if err := e.store.CreateJob(context.Background(), j); err != nil {
+	if _, err := e.store.CreateJob(context.Background(), j); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -1420,7 +1420,7 @@ func TestSnapshotsStaleAfterAFailedDataDeletion(t *testing.T) {
 	j := jobs.Job{ID: r.DeletionJobID, WorkerID: e.worker, OwnerID: r.OwnerID, Kind: restic.KindDeleteData, Status: domain.JobCancelled,
 		Definition: []byte(`{}`), RepositoryID: r.ID, CreatedAt: t0, QueuedAt: t0, DispatchedAt: t0, StartedAt: t0,
 		FinishedAt: t0.Add(-time.Hour), ExitCode: -1, Version: 1, Error: jobs.JobError{Code: "cancelled"}}
-	if err := e.store.CreateJob(ctx, j); err != nil {
+	if _, err := e.store.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := e.svc.FinishDeletions(ctx); err != nil || n != 1 {

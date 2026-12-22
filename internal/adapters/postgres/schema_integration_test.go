@@ -277,7 +277,7 @@ func TestLargeCountersRoundTrip(t *testing.T) {
 	const big = int64(1)<<62 + 12345
 	j := newTestJob(w.ID, owner)
 	j.Stats = jobs.Stats{Bytes: big, TotalBytes: big + 1, Files: 1 << 40, TotalFiles: 1 << 41, Checks: 1 << 33, Elapsed: 100 * time.Hour}
-	if err := s.CreateJob(ctx, j); err != nil {
+	if _, err := s.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.GetJob(ctx, j.ID)
@@ -339,7 +339,7 @@ func TestInvalidValuesAreRejected(t *testing.T) {
 	}
 	j := newTestJob(w.ID, owner)
 	j.Status = "exploded"
-	if err := s.CreateJob(ctx, j); !errors.Is(err, domain.ErrInvalidArgument) {
+	if _, err := s.CreateJob(ctx, j); !errors.Is(err, domain.ErrInvalidArgument) {
 		t.Errorf("CreateJob(bad status) = %v, want ErrInvalidArgument", err)
 	}
 	w2 := newTestWorker()
@@ -360,7 +360,7 @@ func TestToolOutputIsSanitized(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := newTestJob(w.ID, owner)
-	if err := s.CreateJob(ctx, j); err != nil {
+	if _, err := s.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 	j.Status = domain.JobFailed
@@ -388,7 +388,10 @@ func TestCreateJobRacesWithRemoveWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 		errc := make(chan error, 1)
-		go func() { errc <- s.CreateJob(ctx, newTestJob(w.ID, owner)) }()
+		go func() {
+			_, err := s.CreateJob(ctx, newTestJob(w.ID, owner))
+			errc <- err
+		}()
 		if _, err := s.RemoveWorker(ctx, w.ID, testTime()); err != nil {
 			t.Fatal(err)
 		}
@@ -397,7 +400,7 @@ func TestCreateJobRacesWithRemoveWorker(t *testing.T) {
 			t.Fatalf("CreateJob: %v", cerr)
 		}
 		// Once the removal is done, creating must fail.
-		if err := s.CreateJob(ctx, newTestJob(w.ID, owner)); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := s.CreateJob(ctx, newTestJob(w.ID, owner)); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("CreateJob after removal = %v, want ErrNotFound", err)
 		}
 	}

@@ -27,7 +27,7 @@ func TestHealth(t *testing.T) {
 			Definition: []byte(testDefinition), ScheduleID: nightly.ID, CreatedAt: t0, QueuedAt: t0,
 			FinishedAt: finished.Add(time.Duration(i) * time.Minute), ExitCode: -1, Version: 1,
 		}
-		if err := e.store.CreateJob(ctx, j); err != nil {
+		if _, err := e.store.CreateJob(ctx, j); err != nil {
 			t.Fatal(err)
 		}
 	}

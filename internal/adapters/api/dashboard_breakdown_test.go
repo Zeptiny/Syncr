@@ -145,7 +145,7 @@ func TestDashboardRepositoryGrowth(t *testing.T) {
 			Definition: []byte(`{}`), RepositoryID: repo, CreatedAt: finished.Add(-time.Minute), QueuedAt: finished.Add(-time.Minute),
 			StartedAt: finished.Add(-time.Minute), FinishedAt: finished, Output: out, ExitCode: 0, Version: 1,
 		}
-		if err := m.store.CreateJob(ctx, j); err != nil {
+		if _, err := m.store.CreateJob(ctx, j); err != nil {
 			t.Fatal(err)
 		}
 	}
