@@ -54,6 +54,8 @@ type probeRun struct {
 }
 
 // prepare validates the remotes and the location, which must name a remote.
+// The folders it reads of a union's local upstreams must be allowed
+// (Runner.allowed), as for a job; a probe claims nothing.
 func (p *Prober) prepare(probeID string, remotes []*syncrv1.RemoteDefinition, loc *syncrv1.Location) (*probeRun, error) {
 	if loc.GetRemote() == "" {
 		return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INVALID_SPEC, "the location names no remote")
@@ -76,6 +78,12 @@ func (p *Prober) prepare(probeID string, remotes []*syncrv1.RemoteDefinition, lo
 	if err != nil {
 		done()
 		return nil, err
+	}
+	for _, dir := range env.LocalPaths(loc.GetRemote(), loc.GetPath()) {
+		if err := p.r.allowed(dir, true); err != nil {
+			done()
+			return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED, "location: %w", err)
+		}
 	}
 	return &probeRun{dir: dir, env: env, target: target, sc: scrub.New(env.Secrets()), done: done}, nil
 }

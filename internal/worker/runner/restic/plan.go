@@ -68,9 +68,20 @@ type command struct {
 	// all of it (session.unprinted).
 	listing bool
 	// reads are the local paths a backup reads, and target the local
-	// folder a restore writes (engine.checkLocal claims them).
-	reads  []string
-	target string
+	// folder a restore writes, if any (engine.checkLocal claims them, then
+	// checks them again).
+	reads  []localPath
+	target *localPath
+}
+
+// localPath is a local path of a command.
+type localPath struct {
+	// what names it in errors ("backup path").
+	what string
+	// place is the path the spec names, with where it led when the command
+	// was planned: the flags that keep restic out of the worker's own
+	// folders follow from that.
+	place localfs.Place
 }
 
 var (
@@ -145,12 +156,14 @@ func planBackup(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		args = append(args, "--use-fs-snapshot")
 	}
 	paths := make([]string, 0, len(op.GetPaths()))
+	reads := make([]localPath, 0, len(op.GetPaths()))
 	for _, p := range op.GetPaths() {
-		resolved, err := e.resolve("backup path", p)
+		read, err := e.locate("backup path", p)
 		if err != nil {
 			return command{}, err
 		}
-		paths = append(paths, resolved)
+		reads = append(reads, read)
+		paths = append(paths, read.place.Path)
 	}
 	if e.holdsSources(paths) {
 		args = append(args, "--exclude-if-present="+sourcestate.MarkerName)
@@ -162,7 +175,7 @@ func planBackup(e *engine, spec *syncrv1.JobSpec) (command, error) {
 	args = append(args, keepOut...)
 	args = append(args, "--")
 	args = append(args, paths...)
-	return command{repo: op.GetRepository(), verb: "backup", args: args, reads: paths}, nil
+	return command{repo: op.GetRepository(), verb: "backup", args: args, reads: reads}, nil
 }
 
 // backupKeepsOutOfReserved returns the flags that keep a backup of paths
@@ -348,10 +361,11 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		// restic refuses --exclude with --include.
 		return command{}, invalid("a restore of selected items or include patterns cannot have exclude patterns")
 	}
-	target, err := e.resolve("restore target", op.GetTarget())
+	into, err := e.locate("restore target", op.GetTarget())
 	if err != nil {
 		return command{}, err
 	}
+	target := into.place.Path
 	args := []string{"--target=" + target}
 	switch op.GetOverwrite() {
 	case syncrv1.ResticRestoreOverwrite_RESTIC_RESTORE_OVERWRITE_UNSPECIFIED:
@@ -417,7 +431,7 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		positional = id + ":" + pathpkg.Clean(sub)
 	}
 	args = append(args, "--", positional)
-	return command{repo: op.GetRepository(), verb: "restore", args: args, target: target}, nil
+	return command{repo: op.GetRepository(), verb: "restore", args: args, target: &into}, nil
 }
 
 // restoreKeepsOutOfReserved keeps a restore into target, a resolved local
@@ -817,6 +831,38 @@ func (e *engine) resolve(what, path string) (string, error) {
 			"%s %q: path policy returned a non-absolute path", what, path)
 	}
 	return resolved, nil
+}
+
+// locate is resolve for a path the command is planned with: it adds where
+// the path leads now, which recheck compares once the path is claimed.
+func (e *engine) locate(what, path string) (localPath, error) {
+	accepted, err := e.resolve(what, path)
+	if err != nil {
+		return localPath{}, err
+	}
+	place, err := localfs.Locate(accepted)
+	if err != nil {
+		return localPath{}, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED, "%s %q: %w", what, path, err)
+	}
+	return localPath{what: what, place: place}, nil
+}
+
+// recheck checks a claimed path again. Until it was claimed, another job (a
+// restore, a move) could change where the links on it lead: the path policy
+// must still accept it (PATH_NOT_ALLOWED), and it must lead where it did
+// when the command was planned (TEMPORARY: the next run plans anew).
+func (e *engine) recheck(p localPath) error {
+	if _, err := e.resolve(p.what, p.place.Path); err != nil {
+		return err
+	}
+	err := p.place.Check()
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, localfs.ErrMoved):
+		return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_TEMPORARY, "%s: %w; run it again", p.what, err)
+	}
+	return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED, "%s: %w", p.what, err)
 }
 
 // repository returns the value of --repo for loc and whether it is served

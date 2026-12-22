@@ -163,7 +163,7 @@ func bothMethods() *syncrv1.RemoteSourceSupport {
 	return &syncrv1.RemoteSourceSupport{Mirror: true, Mount: true}
 }
 
-func newRSEnv(t *testing.T, support *syncrv1.RemoteSourceSupport) *rsEnv {
+func newRSEnv(t *testing.T, support *syncrv1.RemoteSourceSupport, mutate ...func(*Config)) *rsEnv {
 	t.Helper()
 	sup := &scriptedSupervisor{}
 	sup.script = defaultRun(t)
@@ -172,10 +172,10 @@ func newRSEnv(t *testing.T, support *syncrv1.RemoteSourceSupport) *rsEnv {
 		t.Fatal(err)
 	}
 	mnt := &fakeMounter{}
-	te := newTestEnv(t, func(c *Config) {
+	te := newTestEnv(t, append([]func(*Config){func(c *Config) {
 		c.Supervisor = sup
 		c.RemoteSources = RemoteSources{Store: store, Mounter: mnt, Support: support, MountTimeout: 30 * time.Second}
-	})
+	}}, mutate...)...)
 	return &rsEnv{testEnv: te, sup: sup, store: store, mounter: mnt}
 }
 

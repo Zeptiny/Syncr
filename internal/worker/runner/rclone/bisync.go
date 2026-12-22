@@ -152,6 +152,12 @@ func (b *BisyncRunner) Run(ctx context.Context, job runner.Job, emit runner.Emit
 			return res, err
 		}
 	}
+	// Again, now that no other job can change the links on the sides' paths.
+	for _, side := range [...][2]string{{"path1", path1}, {"path2", path2}} {
+		if err := b.outsideState(side[0], side[1]); err != nil {
+			return res, err
+		}
+	}
 
 	pair, err := b.states.Open(spec.GetStateKey())
 	switch {
