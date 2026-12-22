@@ -123,7 +123,10 @@ SYNCR_TEST_RESTIC=.cache/tools/restic/<version>/<os>-<arch>/restic \
   reaper off (`TESTCONTAINERS_RYUK_DISABLED=true`): the tests remove their
   own containers, and the runner is thrown away.
 - CI runs both flavors: `integration-linux` (with Docker) and
-  `integration-windows` (local-only).
+  `integration-windows` (local-only). The Windows job runs the test binaries
+  through `internal/e2e/testexec` (`go test -exec`), which prints the exit
+  status of one that fails: go test leaves it out, so a binary that dies
+  without a message would not say why.
 
 
 ## Documentation in the UI
@@ -283,7 +286,7 @@ internal/worker/paths/    default data, scratch, cache and tools directories
 internal/worker/config/   worker configuration
 internal/platform/        leaf helpers: config loading, logging, redaction, HTTP server, client IP, rate limits, network policy (netguard), version
 internal/devseed/         demo data for UI development and screenshots (dev.seed, in-memory store only)
-internal/e2e/             link end-to-end tests in one process; e2e/system runs the real binaries
+internal/e2e/             link end-to-end tests in one process; e2e/system runs the real binaries; e2e/testexec reports how a test binary ended (CI on Windows)
 deploy/                   Dockerfiles, the quick-start compose file (with a build-from-source override) and the dev compose stack
 docs/adr/                 architecture decision records
 docs/releases/            release notes per version, the release process and the release candidate checklist
