@@ -1,3 +1,4 @@
+import { Code } from "@connectrpc/connect";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -27,7 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { JobService, WorkerAdminService, type Worker } from "@/gen/syncr/v1/api_pb";
 import { WorkerMode } from "@/gen/syncr/v1/link_pb";
 import { useSession } from "@/hooks/use-session";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, hasCode } from "@/lib/errors";
 import { durationSeconds, formatDateTime, formatLimit, tsDate } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
 import { isTerminal, workerModeLabel } from "@/lib/status";
@@ -177,8 +178,10 @@ export function WorkerDetailPage({ workerId }: { workerId: string }) {
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
 
-  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const w = q.data?.worker;
+  // A failed refetch keeps the page (and its open dialogs), unless the worker is gone.
+  if (q.error && (!w || hasCode(q.error, Code.NotFound)))
+    return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   if (!w) {
     return (
       <div className="flex flex-col gap-4">

@@ -41,7 +41,8 @@ export function EditRemotePage({ remoteId }: { remoteId: string }) {
   const del = useMutation(RemoteService.method.deleteRemote);
   const [deleting, setDeleting] = useState(false);
 
-  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  // A failed refetch keeps the form: what was typed would be lost.
+  if (q.error && !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const remote = q.data?.remote;
   const backend = remote ? backends.get(remote.backendType) : undefined;
   if (!remote || !backend) {

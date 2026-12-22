@@ -41,8 +41,10 @@ export function NewSchedulePage({
   );
   const j = useQuery(JobService.method.getJob, { jobId: job ?? "" }, { enabled: !!job && !from });
 
+  // A failed refetch keeps the form: what was typed would be lost.
   if (from) {
-    if (src.error) return <ErrorState error={src.error} onRetry={() => void src.refetch()} />;
+    if (src.error && !src.data)
+      return <ErrorState error={src.error} onRetry={() => void src.refetch()} />;
     if (!src.data?.schedule) return <Skeleton className="h-96 w-full max-w-5xl" />;
     const s = src.data.schedule;
     return (
@@ -55,7 +57,7 @@ export function NewSchedulePage({
     );
   }
   if (job) {
-    if (j.error) return <ErrorState error={j.error} onRetry={() => void j.refetch()} />;
+    if (j.error && !j.data) return <ErrorState error={j.error} onRetry={() => void j.refetch()} />;
     if (!j.data?.job) return <Skeleton className="h-96 w-full max-w-5xl" />;
     return (
       <ScheduleFormPage

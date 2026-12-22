@@ -32,7 +32,7 @@ export function NewRemotePage({ type }: { type?: string }) {
   const workers = useQuery(WorkerAdminService.method.listWorkers, {});
   const chosen = type ? backends.get(type) : undefined;
 
-  if (backendsQ.error)
+  if (backendsQ.error && !backendsQ.data)
     return <ErrorState error={backendsQ.error} onRetry={() => void backendsQ.refetch()} />;
 
   if (!chosen) {

@@ -1,4 +1,5 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
+import { Code } from "@connectrpc/connect";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -33,6 +34,7 @@ import { DashboardService } from "@/gen/syncr/v1/dashboard_pb";
 import { ScheduleService, type Schedule } from "@/gen/syncr/v1/schedules_pb";
 import { useKeysetPager } from "@/hooks/use-keyset-pager";
 import { cronText } from "@/lib/cron";
+import { hasCode } from "@/lib/errors";
 import { formatDateTime, tsDate } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
 import { errorCodeLabel, eventMeta, pausedReasonLabel } from "@/lib/status";
@@ -187,7 +189,9 @@ export function ScheduleDetailPage({ scheduleId }: { scheduleId: string }) {
     [preview.data],
   );
 
-  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  // A failed refetch keeps the page, unless the schedule is gone.
+  if (q.error && (!s || hasCode(q.error, Code.NotFound)))
+    return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   if (!s) {
     return (
       <div className="flex flex-col gap-4">

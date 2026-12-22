@@ -40,7 +40,8 @@ export function ContactPage({ contactId }: { contactId: string }) {
   );
   const [deleting, setDeleting] = useState(false);
 
-  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  // A failed refetch keeps the form: what was typed would be lost.
+  if (q.error && !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const contact = q.data?.contact;
   const channel = channels.data?.channels.find((c) => c.id === contact?.channelType);
   if (!contact || !channel) {

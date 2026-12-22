@@ -10,7 +10,8 @@ import { ScheduleFormPage } from "./schedule-form-page";
 /** EditSchedulePage fetches a schedule and mounts ScheduleFormPage for editing. */
 export function EditSchedulePage({ scheduleId }: { scheduleId: string }) {
   const q = useQuery(ScheduleService.method.getSchedule, { scheduleId });
-  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  // A failed refetch keeps the form: what was typed would be lost.
+  if (q.error && !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const s = q.data?.schedule;
   if (!s) return <Skeleton className="h-96 w-full max-w-5xl" />;
   return (
