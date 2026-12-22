@@ -130,6 +130,37 @@ func TestMigrateConcurrent(t *testing.T) {
 	}
 }
 
+// TestMigrateRefusesNewerSchema: a database that a newer version migrated
+// is refused with a message that says so, and nothing in it changes.
+func TestMigrateRefusesNewerSchema(t *testing.T) {
+	s := openStore(t, createDB(t, true))
+	ctx := t.Context()
+	newest := allVersions[len(allVersions)-1]
+	if _, err := s.pool.Exec(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)", newest+1); err != nil {
+		t.Fatal(err)
+	}
+	before := appliedVersions(t, s)
+	err := s.Migrate(ctx)
+	if !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("Migrate = %v, want ErrNewerSchema", err)
+	}
+	for _, want := range []string{fmt.Sprintf("version %d,", newest+1), fmt.Sprintf("up to %d;", newest), "docs/upgrade.md"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not say %q: %v", want, err)
+		}
+	}
+	if got := appliedVersions(t, s); !slices.Equal(got, before) {
+		t.Errorf("applied versions = %v, want %v unchanged", got, before)
+	}
+	// Back on the version the binary knows, it migrates (nothing) again.
+	if _, err := s.pool.Exec(ctx, "DELETE FROM goose_db_version WHERE version_id = $1", newest+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Errorf("Migrate at its own version: %v", err)
+	}
+}
+
 // TestMigrateBlocksOnLock checks the advisory lock: while another session
 // holds it, Migrate waits (and gives up with the context), and it proceeds
 // once the lock is released.

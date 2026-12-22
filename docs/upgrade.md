@@ -13,8 +13,12 @@ version: there is no upgrade path from it (see the
 ## 1. The controller
 
 **Back up the database first.** The controller migrates the schema when it
-starts, and a migrated database cannot be used by the older version. With
-the quick start's compose file:
+starts, and a migrated database cannot be used by the older version: to go
+back, restore the backup. A controller that finds a database of a newer
+version stops with *the database belongs to a newer version of Syncr* and
+changes nothing. Versions up to 2.5.0-rc.1 do not check this and start
+anyway; never let one run on a migrated database, because it does not know
+what the newer version stored. With the quick start's compose file:
 
 ```sh
 docker compose exec -T postgres pg_dump -U syncr -d syncr -Fc > syncr-$(date +%F).dump

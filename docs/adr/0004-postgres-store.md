@@ -99,7 +99,12 @@ and the later ones find nothing to do; the lock vanishes with its session if a
 controller dies mid-migration, and the migrations themselves run in
 transactions. Migrations use their own two connections rather than the pool,
 so they cannot be starved by (or deadlock with) request traffic. Callers bound
-the wait with the context.
+the wait with the context. A database whose newest applied migration is newer
+than the newest embedded one is refused (`ErrNewerSchema`), since goose would
+ignore it: an older controller does not know what the newer version stored.
+The controller calls `Migrate` with the controller lock held (ADR 0015), so
+this is checked after a newer controller has stopped, and nothing can migrate
+the database between the check and the older controller's work.
 
 ## Consequences
 

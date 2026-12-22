@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 
@@ -25,14 +26,45 @@ const migrationLockID int64 = 0x53594e4352
 //
 // Migrations only move forward at runtime; the down scripts exist for
 // development and tests (see docs/adr/0004-postgres-store.md).
+//
+// A database that a newer version already migrated further is refused with
+// ErrNewerSchema and left as it is: goose itself ignores versions it does
+// not know, and this version would run on data whose meaning it does not
+// know (e.g. delete a remote that an encrypted remote of the newer version
+// stores its files in). Call Migrate with the controller lock held
+// (AcquireControllerLock), so no newer controller migrates between this
+// check and the controller's work.
 func (s *Store) Migrate(ctx context.Context) error {
 	p, closeDB, err := s.migrationProvider()
 	if err != nil {
 		return err
 	}
 	defer closeDB()
+	if err := checkSchemaVersion(ctx, p); err != nil {
+		return err
+	}
 	if _, err := p.Up(ctx); err != nil {
 		return fmt.Errorf("postgres: migrate up: %w", err)
+	}
+	return nil
+}
+
+// ErrNewerSchema is returned by Migrate for a database that a newer version
+// of the controller has migrated.
+var ErrNewerSchema = errors.New("the database belongs to a newer version of Syncr")
+
+// checkSchemaVersion returns ErrNewerSchema, saying what to do, if the
+// newest migration applied to the database is newer than p's newest.
+func checkSchemaVersion(ctx context.Context, p *goose.Provider) error {
+	applied, err := p.GetDBVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres: read the schema version: %w", err)
+	}
+	sources := p.ListSources() // sorted by version, never empty
+	if newest := sources[len(sources)-1].Version; applied > newest {
+		return fmt.Errorf("postgres: %w: its schema is at version %d, and this version only knows versions up to %d; "+
+			"start the newer version again, or restore the backup made before the upgrade (docs/upgrade.md)",
+			ErrNewerSchema, applied, newest)
 	}
 	return nil
 }
