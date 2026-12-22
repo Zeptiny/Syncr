@@ -13,6 +13,12 @@ export interface JobsSearch {
   repository?: string;
   q?: string;
   period?: "24h" | "7d" | "30d" | "custom";
+  /**
+   * time is what the period is about: when the jobs finished (what the
+   * dashboard counts by; unfinished jobs are left out), or when they were
+   * created if it is unset. It means nothing without a period.
+   */
+  time?: "finished";
   from?: string;
   to?: string;
   all?: boolean;
@@ -23,7 +29,8 @@ export function validateJobsSearch(s: Record<string, unknown>): JobsSearch {
   const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
   const date = (v: unknown) =>
     typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
-  const period = str(s.period);
+  const p = str(s.period);
+  const period = p === "24h" || p === "7d" || p === "30d" || p === "custom" ? p : undefined;
   return {
     status: str(s.status),
     worker: str(s.worker),
@@ -32,10 +39,8 @@ export function validateJobsSearch(s: Record<string, unknown>): JobsSearch {
     kind: str(s.kind),
     repository: str(s.repository),
     q: str(s.q),
-    period:
-      period === "24h" || period === "7d" || period === "30d" || period === "custom"
-        ? period
-        : undefined,
+    period,
+    time: period && s.time === "finished" ? "finished" : undefined,
     from: date(s.from),
     to: date(s.to),
     all: s.all === true || s.all === "true" ? true : undefined,

@@ -199,8 +199,12 @@ describe("DashboardPage", () => {
     expect(params(transfer).get("status")).toBe(
       [JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.INTERRUPTED, JobStatus.CANCELLED].join(","),
     );
+    // They are counted by when they finished, not by when they were created.
+    expect(params(transfer).get("period")).toBe("24h");
+    expect(params(transfer).get("time")).toBe("finished");
     // A cause opens every failed and interrupted job of its kind, and says so.
     const failed = screen.getByText("Execution failed").closest("a");
+    expect(params(failed).get("time")).toBe("finished");
     expect(params(failed).get("status")).toBe(`${JobStatus.FAILED},${JobStatus.INTERRUPTED}`);
     expect(params(failed).get("kind")).toBe("rclone_transfer");
     expect(failed).toHaveAttribute(

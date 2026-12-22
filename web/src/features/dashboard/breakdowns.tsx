@@ -150,9 +150,10 @@ export function ActivityGroups({
               to="/jobs"
               search={{
                 ...(by === "kind" ? { kind: g.key } : { worker: g.key }),
-                // Only the finished jobs, as the row counts them.
+                // Only the finished jobs, by when they finished, as the row counts them.
                 status: finishedParam,
                 period,
+                time: "finished",
                 all: allUsers || undefined,
               }}
               className="flex flex-col gap-1.5 px-5 py-2.5 hover:bg-accent/50"
@@ -236,7 +237,13 @@ export function FailureReasons({
           <li key={r.code}>
             <Link
               to="/jobs"
-              search={{ status: failedParam, kind: single, period, all: allUsers || undefined }}
+              search={{
+                status: failedParam,
+                kind: single,
+                period,
+                time: "finished",
+                all: allUsers || undefined,
+              }}
               className="flex flex-col gap-1.5 px-5 py-2.5 hover:bg-accent/50"
               // The jobs list cannot filter by cause: say what the link opens.
               aria-label={`${errorCodeLabel(r.code)}: ${formatCount(n)} jobs. ${opens}`}

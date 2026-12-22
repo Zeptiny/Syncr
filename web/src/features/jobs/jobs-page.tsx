@@ -15,7 +15,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectSeparator,
   SelectTrigger,
   SelectValue,
@@ -29,7 +31,10 @@ import { UserService } from "@/gen/syncr/v1/users_pb";
 import { useKeysetPager } from "@/hooks/use-keyset-pager";
 import { useNow } from "@/hooks/use-now";
 import { useSession } from "@/hooks/use-session";
+import { finishedSince } from "@/lib/periods";
 import { isTerminal, jobKinds, jobStatuses, jobStatusMeta, kindLabel } from "@/lib/status";
+import { browserTimeZone } from "@/lib/timezones";
+import { cn } from "@/lib/utils";
 
 import { JobsTable } from "./jobs-table";
 import type { JobsSearch } from "./search";
@@ -45,8 +50,15 @@ function parseStatuses(s: string | undefined): JobStatus[] {
     .filter((n) => jobStatuses.includes(n));
 }
 
+/**
+ * range is the time the period covers. Of the jobs' finish times it is the
+ * dashboard's: whole hours or days (finishedSince), so a row of the
+ * dashboard opens the jobs it counts.
+ */
 function range(search: JobsSearch, now: number): { after?: Date; before?: Date } {
   if (search.period && search.period !== "custom") {
+    if (search.time === "finished")
+      return { after: new Date(finishedSince(search.period, now, browserTimeZone())) };
     return { after: new Date(now - periods[search.period] * 86_400_000) };
   }
   if (search.period === "custom") {
@@ -55,6 +67,77 @@ function range(search: JobsSearch, now: number): { after?: Date; before?: Date }
     return { after, before };
   }
   return {};
+}
+
+/** periodLabels name the choices of the period filter. */
+const periodLabels = [
+  ["24h", "Last 24 hours"],
+  ["7d", "Last 7 days"],
+  ["30d", "Last 30 days"],
+  ["custom", "Custom range"],
+] as const;
+
+/** FINISHED marks the period filter's choices that are about the finish time. */
+const FINISHED = "finished:";
+
+/**
+ * PeriodFilter chooses a period, of when the jobs were created or of when
+ * they finished; the choices of finish times say so once chosen too.
+ */
+function PeriodFilter({
+  search,
+  onChange,
+}: {
+  search: JobsSearch;
+  onChange: (v: Pick<JobsSearch, "period" | "time">) => void;
+}) {
+  const finished = search.time === "finished";
+  return (
+    <Select
+      value={search.period ? `${finished ? FINISHED : ""}${search.period}` : ANY}
+      onValueChange={(v) => {
+        if (v === ANY) return onChange({ period: undefined, time: undefined });
+        const byFinish = v.startsWith(FINISHED);
+        const period = byFinish ? v.slice(FINISHED.length) : v;
+        onChange({
+          period: period as JobsSearch["period"],
+          time: byFinish ? "finished" : undefined,
+        });
+      }}
+    >
+      <SelectTrigger
+        className={cn(
+          "w-[calc(50%-0.25rem)] bg-card",
+          // The longer names of finish times fit too.
+          finished ? "sm:w-52" : "sm:w-40",
+        )}
+        aria-label="Period"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ANY}>Any time</SelectItem>
+        <SelectSeparator />
+        <SelectGroup>
+          <SelectLabel>When they were created</SelectLabel>
+          {periodLabels.map(([key, label]) => (
+            <SelectItem key={key} value={key}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+        <SelectSeparator />
+        <SelectGroup>
+          <SelectLabel>When they finished</SelectLabel>
+          {periodLabels.map(([key, label]) => (
+            <SelectItem key={key} value={FINISHED + key}>
+              Finished, {label.charAt(0).toLowerCase() + label.slice(1)}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
 }
 
 function StatusFilter({
@@ -127,6 +210,9 @@ export function JobsPage({ search }: { search: JobsSearch }) {
   const schedules = useQuery(ScheduleService.method.listSchedules, {});
   const repositories = useQuery(ResticService.method.listRepositories, {});
   const users = useQuery(UserService.method.listUsers, {}, { enabled: allUsers });
+  const finished = search.time === "finished";
+  const since = after ? timestampFromDate(after) : undefined;
+  const until = before ? timestampFromDate(before) : undefined;
   const q = useQuery(
     JobService.method.listJobs,
     {
@@ -137,8 +223,9 @@ export function JobsPage({ search }: { search: JobsSearch }) {
       repositoryId: search.repository ?? "",
       kinds: search.kind ? [search.kind] : [],
       query: search.q ?? "",
-      createdAfter: after ? timestampFromDate(after) : undefined,
-      createdBefore: before ? timestampFromDate(before) : undefined,
+      ...(finished
+        ? { finishedAfter: since, finishedBefore: until }
+        : { createdAfter: since, createdBefore: until }),
       allUsers,
       pageSize: 25,
       pageToken: pager.token,
@@ -288,33 +375,15 @@ export function JobsPage({ search }: { search: JobsSearch }) {
             ))}
           </SelectContent>
         </Select>
-        <Select
-          value={search.period ?? ANY}
-          onValueChange={(v) =>
-            setSearch({
-              period: v === ANY ? undefined : (v as JobsSearch["period"]),
-              from: undefined,
-              to: undefined,
-            })
-          }
-        >
-          <SelectTrigger className="w-[calc(50%-0.25rem)] bg-card sm:w-40" aria-label="Created">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ANY}>Any time</SelectItem>
-            <SelectSeparator />
-            <SelectItem value="24h">Last 24 hours</SelectItem>
-            <SelectItem value="7d">Last 7 days</SelectItem>
-            <SelectItem value="30d">Last 30 days</SelectItem>
-            <SelectItem value="custom">Custom range</SelectItem>
-          </SelectContent>
-        </Select>
+        <PeriodFilter
+          search={search}
+          onChange={(v) => setSearch({ ...v, from: undefined, to: undefined })}
+        />
         {search.period === "custom" && (
           <div className="flex items-center gap-1.5">
             <Input
               type="date"
-              aria-label="Created from"
+              aria-label={finished ? "Finished from" : "Created from"}
               className="w-40 bg-card"
               value={search.from ?? ""}
               max={search.to}
@@ -323,7 +392,7 @@ export function JobsPage({ search }: { search: JobsSearch }) {
             <span className="text-muted-foreground">to</span>
             <Input
               type="date"
-              aria-label="Created until"
+              aria-label={finished ? "Finished until" : "Created until"}
               className="w-40 bg-card"
               value={search.to ?? ""}
               min={search.from}
