@@ -150,10 +150,17 @@ func CheckFields(fields []Field, v Values) []domain.FieldError {
 	return errs
 }
 
+// MaxValueBytes bounds one field's value. The longest real ones are keys
+// and lists of host keys, a few KiB each.
+const MaxValueBytes = 64 << 10
+
 // CheckValue checks a non-empty value against f's kind; it returns a
 // message for display (without the value) or "". Kinds other than the value
 // kinds are only checked for NUL bytes.
 func CheckValue(f Field, value string) string {
+	if len(value) > MaxValueBytes {
+		return fmt.Sprintf("must be at most %d KiB", MaxValueBytes/1024)
+	}
 	if strings.ContainsRune(value, 0) {
 		return "must not contain NUL bytes"
 	}

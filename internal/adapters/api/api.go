@@ -47,10 +47,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"runtime"
+	"runtime/debug"
 	"time"
 
 	"connectrpc.com/connect"
@@ -389,9 +392,16 @@ func healthz(w http.ResponseWriter, _ *http.Request) {
 }
 
 // recoverHandler logs a handler panic and turns it into an Internal error.
+// The value of a panic may quote what the handler worked on, secrets
+// included, so it is logged only when it is the runtime's own (an index out
+// of range, a nil pointer), and otherwise by its type, with the stack.
 func recoverHandler(logger *slog.Logger) func(context.Context, connect.Spec, http.Header, any) error {
 	return func(ctx context.Context, spec connect.Spec, _ http.Header, recovered any) error {
-		logger.ErrorContext(ctx, "api handler panicked", "procedure", spec.Procedure, "panic", recovered)
+		what := fmt.Sprintf("a value of type %T", recovered)
+		if rerr, ok := recovered.(runtime.Error); ok {
+			what = rerr.Error()
+		}
+		logger.ErrorContext(ctx, "api handler panicked", "procedure", spec.Procedure, "panic", what, "stack", string(debug.Stack()))
 		return connect.NewError(connect.CodeInternal, nil)
 	}
 }

@@ -819,6 +819,76 @@ func TestPermanentErrorIsDead(t *testing.T) {
 	}
 }
 
+// Attempts run in their own goroutines, where a panic would end the
+// controller, and again after each restart.
+func TestAPanicInAChannelIsAPermanentFailure(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.contact(e.alice, "ops", true, domain.EventFailed)
+	e.job(e.alice, domain.JobFailed, domain.ScheduleID{})
+	e.plan()
+	e.ch.setOutcome(func(int, notify.Message) error { panic("cannot parse " + secretURL) })
+	if n := e.deliver(); n != 1 {
+		t.Fatalf("DeliverDue = %d", n)
+	}
+	d := e.only()
+	if d.Status != notifications.StatusDead || !strings.Contains(d.LastError, "internal error") {
+		t.Errorf("after a panic: %+v", d)
+	}
+	if logs := e.logs.String(); !strings.Contains(logs, "panicked") || strings.Contains(logs, "secret-hook-token") {
+		t.Errorf("the log misses the panic or contains the contact's secret: %s", logs)
+	}
+}
+
+// A secret that is no valid UTF-8 once decoded ended the controller.
+func TestSecretWithEscapesIsDelivered(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	if _, err := e.contacts.Create(context.Background(), e.alice, contacts.Input{
+		Name: "escaped", Type: "fake", Enabled: true, JobEvents: domain.EventSet{domain.EventFailed},
+		Secrets: map[string]string{"url": "https://hooks.example/hook/%FF%FE%FD%FC"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.job(e.alice, domain.JobFailed, domain.ScheduleID{})
+	e.plan()
+	e.deliver()
+	if d := e.only(); d.Status != notifications.StatusDelivered {
+		t.Errorf("delivery = %+v", d)
+	}
+}
+
+// A message that reached some recipients is delivered: another attempt
+// would repeat it to them. What went wrong stays visible.
+func TestPartialDeliveryIsDeliveredWithItsReason(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"public", notify.Public(notify.Partial(550, "sent to 1 of 2 recipients; the server refused gone@example.com (550)")),
+			"sent to 1 of 2 recipients; the server refused gone@example.com (550)"},
+		{"not public", notify.Partial(550, "some detail"), notify.GenericPartialReason},
+	} {
+		e := newEnv(t)
+		e.admins.set(false, nil)
+		e.contact(e.alice, "ops", true, domain.EventFailed)
+		e.job(e.alice, domain.JobFailed, domain.ScheduleID{})
+		e.plan()
+		e.ch.setOutcome(func(int, notify.Message) error { return tc.err })
+		e.deliver()
+		d := e.only()
+		if d.Status != notifications.StatusDelivered || d.LastError != tc.want || d.DeliveredAt.IsZero() {
+			t.Errorf("%s: delivery = %+v", tc.name, d)
+		}
+		e.clock.Advance(24 * time.Hour)
+		if e.deliver() != 0 || len(e.ch.messages()) != 1 {
+			t.Errorf("%s: a partial delivery was sent again", tc.name)
+		}
+	}
+}
+
 func TestMaxAttemptsIsDead(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, withConfig(func(c *notifications.Config) { c.MaxAttempts = 3 }))

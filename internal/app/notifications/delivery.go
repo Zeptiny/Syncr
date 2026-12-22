@@ -60,7 +60,8 @@ type Delivery struct {
 	LastAttemptAt time.Time
 	DeliveredAt   time.Time
 	// LastError is the sanitized reason of the last failed attempt
-	// (notify.SendError.Reason); never contains secrets.
+	// (notify.SendError.Reason), or, of a delivered one, which recipients
+	// were refused; never contains secrets.
 	LastError string
 	CreatedAt time.Time
 }

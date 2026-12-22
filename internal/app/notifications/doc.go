@@ -40,7 +40,8 @@
 //
 // # Delivery outcomes
 //
-//   - Accepted by the channel: delivered (LastError cleared).
+//   - Accepted by the channel: delivered (LastError cleared, or, after a
+//     Partial *notify.SendError, naming the recipients that were refused).
 //   - A permanent *notify.SendError, credentials that cannot be decrypted,
 //     an unknown channel type or an unreadable payload: dead at once.
 //   - Anything else is temporary: pending again after the backoff, or dead

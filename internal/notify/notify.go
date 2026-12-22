@@ -29,7 +29,8 @@ type Channel interface {
 	// and must not fail on an invalid configuration.
 	Summary(cfg descriptor.Values) string
 	// Send delivers msg with a valid configuration. It returns nil once the
-	// target accepted the message, or a *SendError. It honors ctx: a
+	// target accepted the message, or a *SendError (a Partial one when only
+	// some recipients were accepted). It honors ctx: a
 	// cancelled or expired context ends the attempt with an error.
 	Send(ctx context.Context, cfg descriptor.Values, msg Message) error
 }

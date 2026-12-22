@@ -51,6 +51,53 @@ func TestRedactorJSONAndHTMLEscapes(t *testing.T) {
 	}
 }
 
+// TestRedactorSecretsThatDecodeToInvalidUTF8: a secret may hold "%FF" or
+// a "%" before two hex digits by accident. Its decoded form is no valid
+// UTF-8, which a regular expression refuses.
+func TestRedactorSecretsThatDecodeToInvalidUTF8(t *testing.T) {
+	for _, tt := range []struct {
+		name, secret string
+		leaks        []string
+	}{
+		{"URL", "https://hooks.example.com/hook/%FF%FE%FD%FC", []string{"/hook/%FF%FE%FD%FC"}},
+		{"password", "my-50%ABsolute-password", []string{
+			"my-50%ABsolute-password",
+			"my-50\xabsolute-password",   // decoded
+			"my-50\uFFFDsolute-password", // decoded, then made valid
+			"my-50solute-password",       // decoded, then cut
+		}},
+		{"raw bytes", "to\xffken-\xfe-abcdef", []string{"ken-", "-abcdef"}},
+	} {
+		r := notify.NewRedactor(descriptor.Values{Secrets: map[string]string{"s": tt.secret}})
+		for _, leak := range tt.leaks {
+			in := "the server said: " + leak + " is wrong"
+			for _, out := range []string{r.Redact(in), string(r.RedactBytes([]byte(in)))} {
+				if strings.Contains(out, "solute-password") || strings.Contains(out, "%FF%FE") || strings.Contains(out, "abcdef") || strings.Contains(out, "ken-") {
+					t.Errorf("%s: redacting %q left %q", tt.name, in, out)
+				}
+				if !strings.HasPrefix(out, "the server said: ") || !strings.HasSuffix(out, " is wrong") {
+					t.Errorf("%s: redacting %q took too much: %q", tt.name, in, out)
+				}
+			}
+		}
+	}
+}
+
+// TestRedactorTooLargeRedactsEverything: secrets that make no usable
+// expression must neither end the program nor go through.
+func TestRedactorTooLargeRedactsEverything(t *testing.T) {
+	r := notify.NewRedactor(descriptor.Values{Secrets: map[string]string{"url": "https://h.example/" + strings.Repeat("aB3/", 225<<10)}})
+	if got := r.Redact("status 500: aB3/aB3/"); got != notify.RedactedMark {
+		t.Errorf("Redact = %q", got)
+	}
+	if got := string(r.RedactBytes([]byte("aB3/"))); got != notify.RedactedMark {
+		t.Errorf("RedactBytes = %q", got)
+	}
+	if got := r.Redact(""); got != "" {
+		t.Errorf("Redact of nothing = %q", got)
+	}
+}
+
 func TestRedactorExtraAndNil(t *testing.T) {
 	r := notify.NewRedactor(descriptor.Values{}, "syncr-mailer", "")
 	if got := r.Redact("535 user syncr-mailer rejected"); strings.Contains(got, "syncr-mailer") {

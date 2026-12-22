@@ -282,10 +282,32 @@ func (c *Channel) Send(ctx context.Context, cfg descriptor.Values, msg notify.Me
 	if err != nil {
 		return notify.Public(notify.Permanent(0, "the message cannot be encoded"))
 	}
-	if err := c.send(ctx, p, data); err != nil {
+	refused, err := c.send(ctx, p, data)
+	if err != nil {
 		return classify(err, redactor(cfg, p))
 	}
+	if len(refused) > 0 {
+		return partial(refused, len(p.to))
+	}
 	return nil
+}
+
+// refusal is a recipient that the server did not accept.
+type refusal struct {
+	address string
+	err     *textproto.Error
+}
+
+// partial reports that the server took the message for total minus
+// len(refused) recipients. It names the others with the server's codes, not
+// its texts: the addresses are the contact's own, so every user may see it.
+func partial(refused []refusal, total int) error {
+	names := make([]string, len(refused))
+	for i, r := range refused {
+		names[i] = fmt.Sprintf("%s (%d)", r.address, r.err.Code)
+	}
+	return notify.Public(notify.Partial(refused[0].err.Code, fmt.Sprintf("sent to %d of %d recipients; %s refused %s",
+		total-len(refused), total, what, strings.Join(names, ", "))))
 }
 
 // errNoSTARTTLS and errNoAuth are configuration problems found on the
@@ -295,10 +317,16 @@ var (
 	errNoAuth     = errors.New("no supported AUTH mechanism")
 )
 
-func (c *Channel) send(ctx context.Context, p config, data []byte) error {
+// codeClosing is the reply of a server that ends the connection.
+const codeClosing = 421
+
+// send delivers data to p's recipients. One refused address does not keep
+// the message from the others: send returns those the server refused, and an
+// error if it took the message for none.
+func (c *Channel) send(ctx context.Context, p config, data []byte) ([]refusal, error) {
 	conn, err := c.dial(ctx, "tcp", net.JoinHostPort(p.host, strconv.Itoa(p.port)))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
@@ -308,21 +336,21 @@ func (c *Channel) send(ctx context.Context, p config, data []byte) error {
 	}
 	if err := conn.SetDeadline(deadline); err != nil {
 		_ = conn.Close()
-		return err
+		return nil, err
 	}
 	tlsCfg := &tls.Config{ServerName: p.host, MinVersion: tls.VersionTLS12, RootCAs: c.rootCAs}
 	if p.security == SecurityTLS {
 		tc := tls.Client(conn, tlsCfg)
 		if err := tc.HandshakeContext(ctx); err != nil {
 			_ = conn.Close()
-			return err
+			return nil, err
 		}
 		conn = tc
 	}
 	cl, err := smtp.NewClient(conn, p.host)
 	if err != nil {
 		_ = conn.Close()
-		return err
+		return nil, err
 	}
 	defer func() { _ = cl.Close() }()
 	helo := p.helo
@@ -330,14 +358,14 @@ func (c *Channel) send(ctx context.Context, p config, data []byte) error {
 		helo = c.helo
 	}
 	if err := cl.Hello(helo); err != nil {
-		return err
+		return nil, err
 	}
 	if p.security == SecuritySTARTTLS {
 		if ok, _ := cl.Extension("STARTTLS"); !ok {
-			return errNoSTARTTLS
+			return nil, errNoSTARTTLS
 		}
 		if err := cl.StartTLS(tlsCfg); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if p.username != "" {
@@ -349,33 +377,50 @@ func (c *Channel) send(ctx context.Context, p config, data []byte) error {
 		case slices.Contains(fields, "LOGIN"):
 			a = &loginAuth{username: p.username, password: p.password}
 		default:
-			return errNoAuth
+			return nil, errNoAuth
 		}
 		if err := cl.Auth(a); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := cl.Mail(p.from.Address); err != nil {
-		return err
+		return nil, err
 	}
+	var refused []refusal
 	for _, to := range p.to {
-		if err := cl.Rcpt(to.Address); err != nil {
-			return err
+		err := cl.Rcpt(to.Address)
+		var tp *textproto.Error
+		switch {
+		case err == nil:
+		case errors.As(err, &tp) && tp.Code != codeClosing:
+			refused = append(refused, refusal{address: to.Address, err: tp})
+		default:
+			return nil, err // the connection is of no more use
 		}
+	}
+	if len(refused) == len(p.to) {
+		// Nobody would get it. It is worth another attempt if that could
+		// change for one of them.
+		for _, r := range refused {
+			if r.err.Code < 500 {
+				return nil, r.err
+			}
+		}
+		return nil, refused[0].err
 	}
 	w, err := cl.Data()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := w.Write(data); err != nil {
-		return err
+		return nil, err
 	}
 	if err := w.Close(); err != nil {
-		return err
+		return nil, err
 	}
 	// The message is accepted; a failing QUIT does not change that.
 	_ = cl.Quit()
-	return nil
+	return refused, nil
 }
 
 // classify maps a send failure to a *notify.SendError. A server's reply is

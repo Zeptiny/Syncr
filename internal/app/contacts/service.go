@@ -359,6 +359,9 @@ func (s *Service) SendTest(ctx context.Context, actor domain.Actor, id domain.Co
 			// any user scan the networks the controller can reach.
 			// Administrators control the network policy and see it.
 			res.Reason, res.Status, res.Latency = notify.GenericReason, 0, 0
+			if detail.partial {
+				res.Reason = notify.GenericPartialReason
+			}
 		}
 		s.log.InfoContext(ctx, "test notification sent", "contact_id", optID(id), "owner_id", actor.UserID.String(),
 			"channel_type", ch.ID(), "ok", false, "status", detail.status, "reason", detail.reason)
@@ -419,7 +422,7 @@ func failure(err error, timedOut bool, timeout time.Duration) failed {
 		if reason == "" {
 			reason = "the target rejected the notification"
 		}
-		return failed{reason: reason, status: serr.Status, public: serr.Public}
+		return failed{reason: reason, status: serr.Status, public: serr.Public, partial: serr.Partial}
 	}
 	if timedOut {
 		return failed{reason: fmt.Sprintf("no answer within %s", timeout)}
@@ -428,11 +431,13 @@ func failure(err error, timedOut bool, timeout time.Duration) failed {
 }
 
 // failed is a failed send as administrators see it. public says that
-// everybody may be shown it (notify.SendError.Public).
+// everybody may be shown it (notify.SendError.Public), partial that some
+// recipients got the message (notify.SendError.Partial).
 type failed struct {
-	reason string
-	status int
-	public bool
+	reason  string
+	status  int
+	public  bool
+	partial bool
 }
 
 // Usable returns the names of ids, which must all be contacts of owner:

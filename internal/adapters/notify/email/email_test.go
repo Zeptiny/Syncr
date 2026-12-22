@@ -91,6 +91,8 @@ type mailbox struct {
 	mu      sync.Mutex
 	mechs   []string
 	rcptErr error
+	// refuse holds the reply to single recipients.
+	refuse  map[string]error
 	dataErr error
 	auths   []string // "MECH user password"
 	// authMessage, if set, is the text of a failed authentication (servers
@@ -154,6 +156,9 @@ func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 	s.box.mu.Lock()
 	err := s.box.rcptErr
+	if e := s.box.refuse[to]; e != nil {
+		err = e
+	}
 	s.box.mu.Unlock()
 	if err != nil {
 		return err
@@ -415,6 +420,56 @@ func TestFailures(t *testing.T) {
 		}
 		if n := len(tt.box.received()); n != 0 {
 			t.Errorf("%s: %d messages delivered", tt.name, n)
+		}
+	}
+}
+
+// TestSomeRecipientsRefused: an address the server refuses does not keep
+// the message from the others, and is reported.
+func TestSomeRecipientsRefused(t *testing.T) {
+	t.Parallel()
+	ca := newCA(t)
+	gone := &smtp.SMTPError{Code: 550, EnhancedCode: smtp.EnhancedCode{5, 1, 1}, Message: "No such user"}
+	busy := &smtp.SMTPError{Code: 450, EnhancedCode: smtp.EnhancedCode{4, 2, 0}, Message: "Greylisted"}
+	const first, second = "admin@example.com", "ops@example.com"
+	tests := []struct {
+		name    string
+		refuse  map[string]error
+		to      []string // who gets it
+		partial bool
+		status  int
+		reason  string
+	}{
+		{"first refused", map[string]error{first: gone}, []string{second}, true, 550, "sent to 1 of 2 recipients; the SMTP server refused admin@example.com (550)"},
+		{"second refused", map[string]error{second: gone}, []string{first}, true, 550, "refused ops@example.com (550)"},
+		{"second busy", map[string]error{second: busy}, []string{first}, true, 450, "refused ops@example.com (450)"},
+		{"all refused", map[string]error{first: gone, second: gone}, nil, false, 550, "No such user"},
+		{"all refused, one for now", map[string]error{first: gone, second: busy}, nil, false, 450, "Greylisted"},
+	}
+	for _, tt := range tests {
+		box := &mailbox{refuse: tt.refuse}
+		port := startServer(t, ca, box, true, false)
+		err := send(t, newChannel(ca), conf(port, email.SecuritySTARTTLS, false), notifytest.SampleMessage())
+		var serr *notify.SendError
+		if !errors.As(err, &serr) {
+			t.Errorf("%s: %v", tt.name, err)
+			continue
+		}
+		if serr.Partial != tt.partial || serr.Public != tt.partial || serr.Status != tt.status || !strings.Contains(serr.Reason, tt.reason) {
+			t.Errorf("%s: %+v", tt.name, serr)
+		}
+		if permanent := !tt.partial && tt.status >= 500; serr.Permanent != permanent {
+			t.Errorf("%s: Permanent = %v", tt.name, serr.Permanent)
+		}
+		got := box.received()
+		if len(tt.to) == 0 {
+			if len(got) != 0 {
+				t.Errorf("%s: %d messages delivered", tt.name, len(got))
+			}
+			continue
+		}
+		if len(got) != 1 || strings.Join(got[0].to, ",") != strings.Join(tt.to, ",") {
+			t.Errorf("%s: delivered %+v, want one message to %v", tt.name, got, tt.to)
 		}
 	}
 }

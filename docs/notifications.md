@@ -96,8 +96,13 @@ The server's certificate is verified against the host name, with TLS 1.2 or
 later. Each message is `multipart/alternative` (plain text and HTML) with
 `Message-ID: <delivery-id@syncr>`, `Auto-Submitted: auto-generated` and
 `X-Syncr-Event: <event>`, so mail rules can filter it. An SMTP 5xx reply
-(unknown recipient, authentication failed) fails permanently; 4xx replies
-and network errors are retried.
+(authentication failed, no recipient accepted) fails permanently; 4xx
+replies and network errors are retried.
+
+If the server refuses only some of the addresses, the others still get the
+message. The delivery counts as delivered and is not sent again, and its
+**Last error** names the refused addresses with the server's reply codes.
+**Send test** reports them too.
 
 ## Webhook
 

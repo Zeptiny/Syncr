@@ -19,6 +19,10 @@ type SendError struct {
 	// Permanent failures are not retried (e.g. the target rejected the
 	// configuration); temporary ones are.
 	Permanent bool
+	// Partial: the target accepted the message for some of its recipients,
+	// and Reason names those it refused. The notification counts as
+	// delivered and is never retried, which would repeat it to the others.
+	Partial bool
 	// RetryAfter is how long the target asked the sender to wait before
 	// the next attempt (e.g. HTTP 429 Retry-After); zero if it did not.
 	RetryAfter time.Duration
@@ -42,12 +46,18 @@ type SendError struct {
 // for a failure that is not Public.
 const GenericReason = "the notification could not be delivered to the destination; an administrator can see the details in the controller's log"
 
+// GenericPartialReason is GenericReason for a Partial failure.
+const GenericPartialReason = "the notification did not reach every recipient; an administrator can see the details in the controller's log"
+
 // Visible returns the status and reason to show a user: the failure's own
 // for administrators and for Public failures, a status-less GenericReason
 // otherwise.
 func (e *SendError) Visible(admin bool) (status int, reason string) {
 	if admin || e.Public {
 		return e.Status, e.Reason
+	}
+	if e.Partial {
+		return 0, GenericPartialReason
 	}
 	return 0, GenericReason
 }
@@ -67,7 +77,10 @@ func Public(err error) error {
 // Error describes the failure.
 func (e *SendError) Error() string {
 	kind := "temporary"
-	if e.Permanent {
+	switch {
+	case e.Partial:
+		kind = "partial"
+	case e.Permanent:
 		kind = "permanent"
 	}
 	if e.Status != 0 {
@@ -87,6 +100,12 @@ func Permanent(status int, reason string) error {
 // is sanitized.
 func Temporary(status int, reason string, retryAfter time.Duration) error {
 	return &SendError{Status: status, Reason: SanitizeReason(reason), RetryAfter: max(retryAfter, 0)}
+}
+
+// Partial returns a *SendError for a message that the target accepted for
+// some recipients only (see SendError.Partial); reason is sanitized.
+func Partial(status int, reason string) error {
+	return &SendError{Partial: true, Status: status, Reason: SanitizeReason(reason)}
 }
 
 // SanitizeReason makes s safe to show and store as a SendError.Reason: URLs
