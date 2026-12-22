@@ -5,15 +5,14 @@ import (
 	"context"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/gen/go/syncr/v1/syncrv1connect"
+	"github.com/Zeptiny/Syncr/internal/app/dashboard"
 	"github.com/Zeptiny/Syncr/internal/app/jobs"
-	"github.com/Zeptiny/Syncr/internal/app/schedules"
 	"github.com/Zeptiny/Syncr/internal/app/workers"
 	"github.com/Zeptiny/Syncr/internal/domain"
 	"github.com/Zeptiny/Syncr/internal/jobkind"
@@ -24,17 +23,14 @@ const (
 	dashboardUpcoming       = 8
 	dashboardRecentFailures = 5
 	dashboardRecentMissed   = 5
-	dashboardFailureReasons = 8
 	// dashboardBackups bounds the backup jobs read for the repositories'
 	// growth (newest first), in pages of dashboardBackupPage.
 	dashboardBackups    = 2000
 	dashboardBackupPage = 500
-	// maxTimezoneLen bounds GetDashboardRequest.timezone.
-	maxTimezoneLen = 64
 )
 
-// dashboardHandler implements syncr.v1.DashboardService, composed from the
-// jobs, workers and schedules use cases (no use case of its own).
+// dashboardHandler implements syncr.v1.DashboardService, translating between
+// wire messages and the aggregation logic in internal/app/dashboard.
 type dashboardHandler struct {
 	syncrv1connect.UnimplementedDashboardServiceHandler
 
@@ -72,45 +68,35 @@ func (h *dashboardHandler) clock() time.Time {
 	return time.Now()
 }
 
-// dashboardRange is the time range and bucketing of a request.
-type dashboardRange struct {
-	from, until time.Time
-	unit        jobs.BucketUnit
-}
-
-// rangeFor returns the range of r ending at now in loc: DAY is the current
-// hour and the 23 before it, WEEK and MONTH the current local day and the
-// 6 or 29 before it. The first bucket starts at from and the last one
-// (the current hour or day) is partial.
-func rangeFor(r syncrv1.DashboardRange, now time.Time, loc *time.Location) dashboardRange {
-	lt := now.In(loc)
+func dashboardRangeFromProto(r syncrv1.DashboardRange) dashboard.Range {
 	switch r {
-	case syncrv1.DashboardRange_DASHBOARD_RANGE_WEEK, syncrv1.DashboardRange_DASHBOARD_RANGE_MONTH:
-		days := 7
-		if r == syncrv1.DashboardRange_DASHBOARD_RANGE_MONTH {
-			days = 30
-		}
-		y, m, d := lt.Date()
-		return dashboardRange{from: time.Date(y, m, d-(days-1), 0, 0, 0, 0, loc).UTC(), until: now.UTC(), unit: jobs.BucketDay}
+	case syncrv1.DashboardRange_DASHBOARD_RANGE_WEEK:
+		return dashboard.RangeWeek
+	case syncrv1.DashboardRange_DASHBOARD_RANGE_MONTH:
+		return dashboard.RangeMonth
 	default:
-		hour := lt.Add(-(time.Duration(lt.Minute())*time.Minute + time.Duration(lt.Second())*time.Second + time.Duration(lt.Nanosecond())))
-		return dashboardRange{from: hour.Add(-23 * time.Hour).UTC(), until: now.UTC(), unit: jobs.BucketHour}
+		return dashboard.RangeDay
 	}
 }
 
-// parseTimezone loads the request's IANA zone; empty means UTC.
-func parseTimezone(name string) (*time.Location, error) {
-	if name == "" || name == "UTC" {
-		return time.UTC, nil
+func toDashboardBuckets(in []jobs.ActivityBucket) []dashboard.Bucket {
+	out := make([]dashboard.Bucket, len(in))
+	for i, b := range in {
+		out[i] = dashboard.Bucket{
+			Start:           b.Start,
+			Succeeded:       b.Succeeded,
+			Failed:          b.Failed,
+			Interrupted:     b.Interrupted,
+			Cancelled:       b.Cancelled,
+			Bytes:           b.Bytes,
+			Files:           b.Files,
+			Started:         b.Started,
+			RunTimeMicros:   b.RunTimeMicros,
+			Dispatched:      b.Dispatched,
+			QueueWaitMicros: b.QueueWaitMicros,
+		}
 	}
-	if len(name) > maxTimezoneLen || name == "Local" || strings.ContainsAny(name, `\`) || strings.HasPrefix(name, "/") {
-		return nil, invalidField("timezone", "is not a known IANA time zone")
-	}
-	loc, err := time.LoadLocation(name)
-	if err != nil {
-		return nil, invalidField("timezone", "is not a known IANA time zone")
-	}
-	return loc, nil
+	return out
 }
 
 // GetDashboard returns the caller's dashboard. Job statistics, unfinished
@@ -118,15 +104,15 @@ func parseTimezone(name string) (*time.Location, error) {
 // all_users; schedules are always the caller's own; workers are shared.
 func (h *dashboardHandler) GetDashboard(ctx context.Context, req *connect.Request[syncrv1.GetDashboardRequest]) (*connect.Response[syncrv1.GetDashboardResponse], error) {
 	actor, _ := ActorFrom(ctx)
-	loc, err := parseTimezone(req.Msg.GetTimezone())
+	loc, err := dashboard.ParseTimezone(req.Msg.GetTimezone())
 	if err != nil {
-		return nil, err
+		return nil, h.fail(ctx, err)
 	}
 	allUsers := req.Msg.GetAllUsers() && actor.IsAdmin()
-	rng := rangeFor(req.Msg.GetRange(), h.clock(), loc)
+	rng := dashboard.RangeFor(dashboardRangeFromProto(req.Msg.GetRange()), h.clock(), loc)
 
 	buckets, err := h.activity.Activity(ctx, actor, jobs.ActivityFilter{
-		From: rng.from, Until: rng.until, Unit: rng.unit, Location: loc, AllUsers: allUsers,
+		From: rng.From, Until: rng.Until, Unit: jobs.BucketUnit(rng.Unit), Location: loc, AllUsers: allUsers,
 	})
 	if err != nil {
 		return nil, h.fail(ctx, err)
@@ -135,15 +121,16 @@ func (h *dashboardHandler) GetDashboard(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
-	missed, err := h.schedules.CountMissed(ctx, actor, rng.from, rng.until)
+	missed, err := h.schedules.CountMissed(ctx, actor, rng.From, rng.Until)
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
+	dashBuckets := toDashboardBuckets(buckets)
 	resp := &syncrv1.GetDashboardResponse{
-		From:       ts(rng.from),
-		Until:      ts(rng.until),
-		BucketUnit: string(rng.unit),
-		Totals:     totalsToProto(buckets, unfinished, missed),
+		From:       ts(rng.From),
+		Until:      ts(rng.Until),
+		BucketUnit: string(rng.Unit),
+		Totals:     totalsToProto(dashboard.ComputeTotals(dashBuckets, unfinished, missed)),
 		Activity:   make([]*syncrv1.ActivityBucket, 0, len(buckets)),
 	}
 	for _, b := range buckets {
@@ -159,8 +146,9 @@ func (h *dashboardHandler) GetDashboard(ctx context.Context, req *connect.Reques
 		return nil, h.fail(ctx, err)
 	}
 	ws := slices.DeleteFunc(slices.Clone(all), workers.Worker.Removed)
-	resp.Workers = h.workerHealth(ws)
-	totals, err := h.activity.Totals(ctx, actor, jobs.TotalsFilter{From: rng.from, Until: rng.until, AllUsers: allUsers})
+	cands := h.workerCandidates(ws)
+	resp.Workers = h.workerHealth(ws, cands)
+	totals, err := h.activity.Totals(ctx, actor, jobs.TotalsFilter{From: rng.From, Until: rng.Until, AllUsers: allUsers})
 	if err != nil {
 		return nil, h.fail(ctx, err)
 	}
@@ -171,7 +159,7 @@ func (h *dashboardHandler) GetDashboard(ctx context.Context, req *connect.Reques
 	if resp.Repositories, err = h.repositoryGrowth(ctx, actor, rng, buckets); err != nil {
 		return nil, h.fail(ctx, err)
 	}
-	if resp.Upcoming, err = h.upcoming(ctx, actor, ws); err != nil {
+	if resp.Upcoming, err = h.upcoming(ctx, actor, cands); err != nil {
 		return nil, h.fail(ctx, err)
 	}
 	if resp.RecentFailures, err = h.recentFailures(ctx, actor, allUsers); err != nil {
@@ -188,58 +176,52 @@ func (h *dashboardHandler) GetDashboard(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(resp), nil
 }
 
-// totalsToProto sums the buckets and adds the jobs active now and the
-// missed runs.
-func totalsToProto(buckets []jobs.ActivityBucket, unfinished map[domain.JobStatus]int64, missed int64) *syncrv1.JobTotals {
-	t := &syncrv1.JobTotals{
-		Running:    unfinished[domain.JobRunning],
-		Queued:     unfinished[domain.JobQueued] + unfinished[domain.JobDispatched],
-		MissedRuns: missed,
+func totalsToProto(t dashboard.Totals) *syncrv1.JobTotals {
+	return &syncrv1.JobTotals{
+		Succeeded:   t.Succeeded,
+		Failed:      t.Failed,
+		Interrupted: t.Interrupted,
+		Cancelled:   t.Cancelled,
+		Running:     t.Running,
+		Queued:      t.Queued,
+		MissedRuns:  t.MissedRuns,
+		Bytes:       t.Bytes,
+		Files:       t.Files,
+		Started:     t.Started,
+		Dispatched:  t.Dispatched,
+		RunTime:     durMicros(t.RunTimeMicros),
+		QueueWait:   durMicros(t.QueueWaitMicros),
+		SuccessRate: t.SuccessRate,
 	}
-	for _, b := range buckets {
-		t.Succeeded += b.Succeeded
-		t.Failed += b.Failed
-		t.Interrupted += b.Interrupted
-		t.Cancelled += b.Cancelled
-		t.Bytes += b.Bytes
-		t.Files += b.Files
-	}
-	var run, wait int64
-	for _, b := range buckets {
-		t.Started += b.Started
-		t.Dispatched += b.Dispatched
-		run += b.RunTimeMicros
-		wait += b.QueueWaitMicros
-	}
-	t.RunTime, t.QueueWait = durMicros(run), durMicros(wait)
-	if done := t.Succeeded + t.Failed + t.Interrupted; done > 0 {
-		t.SuccessRate = float64(t.Succeeded) / float64(done)
-	}
-	return t
 }
 
-// workerHealth counts the workers by status; ws is sorted by name.
-func (h *dashboardHandler) workerHealth(ws []workers.Worker) *syncrv1.WorkerHealth {
-	out := &syncrv1.WorkerHealth{Workers: make([]*syncrv1.Worker, 0, len(ws))}
-	for _, w := range ws {
-		st := h.workers.Status(w)
-		switch st {
-		case domain.WorkerOnline:
-			out.Online++
-		case domain.WorkerOffline:
-			out.Offline++
-		default:
-			out.Pending++
+func (h *dashboardHandler) workerCandidates(ws []workers.Worker) []dashboard.WorkerCandidate {
+	out := make([]dashboard.WorkerCandidate, len(ws))
+	for i, w := range ws {
+		out[i] = dashboard.WorkerCandidate{
+			ID: w.ID, Name: w.Name, Labels: w.Labels, Status: h.workers.Status(w),
 		}
-		out.Workers = append(out.Workers, workerToProto(w, st, h.version))
 	}
 	return out
 }
 
-// upcoming returns the caller's next runs with their target worker: the
-// worker itself, or for a label the first online worker with it (by name),
-// else the first with it.
-func (h *dashboardHandler) upcoming(ctx context.Context, actor domain.Actor, ws []workers.Worker) ([]*syncrv1.UpcomingRun, error) {
+// workerHealth counts the workers by status; ws is sorted by name.
+func (h *dashboardHandler) workerHealth(ws []workers.Worker, cands []dashboard.WorkerCandidate) *syncrv1.WorkerHealth {
+	counts := dashboard.CountWorkers(cands)
+	out := &syncrv1.WorkerHealth{
+		Online:  counts.Online,
+		Offline: counts.Offline,
+		Pending: counts.Pending,
+		Workers: make([]*syncrv1.Worker, 0, len(ws)),
+	}
+	for i, w := range ws {
+		out.Workers = append(out.Workers, workerToProto(w, cands[i].Status, h.version))
+	}
+	return out
+}
+
+// upcoming returns the caller's next runs with their target worker.
+func (h *dashboardHandler) upcoming(ctx context.Context, actor domain.Actor, cands []dashboard.WorkerCandidate) ([]*syncrv1.UpcomingRun, error) {
 	ups, err := h.schedules.Upcoming(ctx, actor, dashboardUpcoming)
 	if err != nil {
 		return nil, err
@@ -252,37 +234,13 @@ func (h *dashboardHandler) upcoming(ctx context.Context, actor domain.Actor, ws 
 			At:           ts(u.At),
 			Target:       scheduleTargetToProto(u.Target),
 		}
-		if w, ok := h.targetWorker(u.Target, ws); ok {
+		if w, ok := dashboard.PickTargetWorker(u.Target.WorkerID, u.Target.Label, cands); ok {
 			msg.WorkerName = w.Name
-			msg.WorkerStatus = workerStatusToProto(h.workers.Status(w))
+			msg.WorkerStatus = workerStatusToProto(w.Status)
 		}
 		out = append(out, msg)
 	}
 	return out, nil
-}
-
-func (h *dashboardHandler) targetWorker(t schedules.Target, ws []workers.Worker) (workers.Worker, bool) {
-	var found *workers.Worker
-	for i := range ws {
-		w := &ws[i]
-		switch {
-		case !t.WorkerID.IsZero():
-			if w.ID == t.WorkerID {
-				return *w, true
-			}
-		case t.Label != "" && slices.Contains(w.Labels, t.Label):
-			if h.workers.Status(*w) == domain.WorkerOnline {
-				return *w, true
-			}
-			if found == nil {
-				found = w
-			}
-		}
-	}
-	if found == nil {
-		return workers.Worker{}, false
-	}
-	return *found, true
 }
 
 // recentFailures returns the latest failed or interrupted jobs, with their

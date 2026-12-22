@@ -398,7 +398,7 @@ func resticLayout(root string) []demoFile {
 // demoRemoteRoots are the roots rclone joins to a path on the demo remotes
 // (the bucket, the SFTP folder), longest first.
 func demoRemoteRoots() []string {
-	return []string{gcsRoot, "home/backups", "syncr-offsite", "alice-backup", azureRoot, oldFTPRoot, sharedBucket, "archive", nasShareRoot}
+	return []string{gcsRoot, driveRoot, "home/backups", "syncr-offsite", "alice-backup", azureRoot, oldFTPRoot, sharedBucket, "archive", nasShareRoot}
 }
 
 // remoteRel returns a location's path relative to its demo remote's root.

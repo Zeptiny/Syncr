@@ -25,7 +25,13 @@ import { StatCard, StatGrid } from "@/components/app/stat-card";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { JobService, JobStatus, WorkerAdminService, type Job } from "@/gen/syncr/v1/api_pb";
+import {
+  JobService,
+  JobStatus,
+  WorkerAdminService,
+  type Job,
+  type Worker,
+} from "@/gen/syncr/v1/api_pb";
 import { JobErrorCode, ResticRemoteSourceMethod } from "@/gen/syncr/v1/link_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
 import { UserService } from "@/gen/syncr/v1/users_pb";
@@ -54,7 +60,6 @@ import { invalidateService } from "@/lib/invalidate";
 import { isResticKind, isTerminal, kindLabel, transferModeLabel } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
-import { recoveryOf, suggestsRepairIndex } from "../repositories/maintenance";
 import {
   bisyncOf,
   bisyncOptionSummary,
@@ -80,7 +85,6 @@ import {
   type EndpointLabel,
 } from "./model";
 import { remoteSourceOf } from "./remote-source";
-import { ResticRecovery } from "./restic-recovery";
 import { useResticRefreshOnEnd } from "./restic-refresh";
 
 /** currentRate smooths the throughput over the last few samples. */
@@ -257,8 +261,23 @@ function Timeline({ job }: { job: Job }) {
   );
 }
 
+/** JobRecoverySlotProps is passed to route-composed recovery actions on a job page. */
+export interface JobRecoverySlotProps {
+  job: Job;
+  canRun: boolean;
+  workers?: Worker[];
+}
+
 /** JobDetailPage follows one job live, with its chart, stats and outcome. */
-export function JobDetailPage({ jobId }: { jobId: string }) {
+export function JobDetailPage({
+  jobId,
+  errorRecovery,
+  checkRecovery,
+}: {
+  jobId: string;
+  errorRecovery?: (props: JobRecoverySlotProps) => React.ReactNode;
+  checkRecovery?: (props: JobRecoverySlotProps) => React.ReactNode;
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user, isAdmin } = useSession();
@@ -350,8 +369,6 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
   const timedOut = job.error?.code === JobErrorCode.TIME_LIMIT;
   const hookFailed = job.error?.code === JobErrorCode.HOOK_FAILED;
   const hooks = hookSummary(hooksState(job.definition));
-  // What the job's repository needs now: its locks removed, its index repaired.
-  const recovery = recoveryOf(job);
   const counters = hasCounters(job.kind);
 
   const runAgain = async () => {
@@ -566,14 +583,7 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
                 {job.error.message}
               </p>
               <BisyncRecovery job={job} canRun={!foreign} workers={workers.data?.workers} />
-              {recovery && (
-                <ResticRecovery
-                  job={job}
-                  action={recovery}
-                  canRun={!foreign}
-                  workers={workers.data?.workers}
-                />
-              )}
+              {errorRecovery?.({ job, canRun: !foreign, workers: workers.data?.workers })}
             </div>
           </div>
         )}
@@ -595,16 +605,7 @@ export function JobDetailPage({ jobId }: { jobId: string }) {
 
         <JobOutputCards
           job={job}
-          checkAction={
-            suggestsRepairIndex(job) ? (
-              <ResticRecovery
-                job={job}
-                action="repair"
-                canRun={!foreign}
-                workers={workers.data?.workers}
-              />
-            ) : undefined
-          }
+          checkAction={checkRecovery?.({ job, canRun: !foreign, workers: workers.data?.workers })}
         />
         <HookRunsPanel job={job} />
 

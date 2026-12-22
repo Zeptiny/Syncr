@@ -58,21 +58,32 @@ func Pick(cands []Candidate, op string) (Candidate, error) {
 	return pick(cands, func(c Candidate) bool { return c.canProbe(op) }, "can run this request")
 }
 
-// PickFor is Pick for a probe whose remotes need link features of the
-// worker (jobkind.RemoteFeatures, e.g. an encrypted remote's): eligible
-// workers also report every feature of required. When workers could run
-// op but none reports them, the error wraps ErrNoWorker and says that the
-// workers must be upgraded. Without required it is Pick.
+// PickFor is Pick for a probe that needs link features of the worker:
+// those its remotes need (jobkind.RemoteFeatures, e.g. an encrypted
+// remote's) and those of the request itself (an init that copies chunker
+// parameters needs link.FeatureResticCopy). Eligible workers also report
+// every feature of required. When workers could run op but none reports
+// them, the error wraps ErrNoWorker, names the features and says that the
+// workers must be upgraded; it does not say what needs them, which the
+// caller knows. Without required it is Pick.
 func PickFor(cands []Candidate, op string, required []string) (Candidate, error) {
 	if len(required) == 0 {
 		return Pick(cands, op)
 	}
 	probing := slices.ContainsFunc(cands, func(c Candidate) bool { return c.canProbe(op) })
 	if probing && !slices.ContainsFunc(cands, func(c Candidate) bool { return c.canProbe(op) && c.hasFeatures(required) }) {
-		return Candidate{}, fmt.Errorf("%w: no worker can use these remotes yet (they need the feature %s); the workers must be upgraded",
-			ErrNoWorker, quoted(required))
+		return Candidate{}, fmt.Errorf("%w: no worker has the %s %s that this request needs yet; the workers must be upgraded",
+			ErrNoWorker, plural(len(required), "feature", "features"), quoted(required))
 	}
-	return pick(cands, func(c Candidate) bool { return c.canProbe(op) && c.hasFeatures(required) }, "can use these remotes")
+	return pick(cands, func(c Candidate) bool { return c.canProbe(op) && c.hasFeatures(required) }, "can run this request")
+}
+
+// plural returns one if n is 1, many otherwise.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // quoted lists names as `"a"` or `"a", "b"`.

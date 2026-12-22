@@ -46,7 +46,7 @@ func TestCryptProbesPickByFeature(t *testing.T) {
 
 	// Only an outdated worker: the probe is not sent.
 	_, err := e.svc.ListRemoteFiles(ctx, alice, vault, "", domain.WorkerID{}, false)
-	if !errors.Is(err, probe.ErrNoWorker) || !strings.Contains(err.Error(), `no worker can use these remotes yet (they need the feature "rclone.crypt"); the workers must be upgraded`) {
+	if !errors.Is(err, probe.ErrNoWorker) || !strings.Contains(err.Error(), `no worker has the feature "rclone.crypt" that this request needs yet; the workers must be upgraded`) {
 		t.Errorf("ListRemoteFiles(crypt, outdated workers) = %v", err)
 	}
 	if e.transport.count() != 0 {
@@ -117,8 +117,8 @@ func TestPickFor(t *testing.T) {
 		cands []probe.Candidate
 		msg   string
 	}{
-		"only outdated":              {[]probe.Candidate{old}, "the workers must be upgraded"},
-		"the current one is offline": {[]probe.Candidate{old, offCur}, "are offline, and the online ones must be upgraded"},
+		"only outdated":              {[]probe.Candidate{old}, `no worker has the feature "rclone.crypt" that this request needs yet; the workers must be upgraded`},
+		"the current one is offline": {[]probe.Candidate{old, offCur}, "the workers that can run this request are offline, and the online ones must be upgraded"},
 		"none can probe at all":      {[]probe.Candidate{cand("x", domain.WorkerOnline, nil)}, "upgrade a worker"},
 		"none":                       {nil, "there are no workers"},
 	} {
@@ -126,6 +126,11 @@ func TestPickFor(t *testing.T) {
 		if !errors.Is(err, probe.ErrNoWorker) || !strings.Contains(err.Error(), tt.msg) {
 			t.Errorf("%s: PickFor = %v, want %q", name, err, tt.msg)
 		}
+	}
+	// Several features are all named.
+	_, err := probe.PickFor([]probe.Candidate{cur}, "list_remote", []string{link.FeatureRcloneCrypt, link.FeatureResticCopy})
+	if want := `no worker has the features "rclone.crypt", "restic.copy" that this request needs yet`; !errors.Is(err, probe.ErrNoWorker) || !strings.Contains(err.Error(), want) {
+		t.Errorf("PickFor(two features) = %v, want %q", err, want)
 	}
 	if err := probe.CheckExplicitFor(old, true, "list_remote", need); !errors.Is(err, domain.ErrFailedPrecondition) {
 		t.Errorf("CheckExplicitFor(outdated) = %v", err)

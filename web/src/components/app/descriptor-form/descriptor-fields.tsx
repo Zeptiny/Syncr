@@ -39,6 +39,11 @@ export interface DescriptorFieldsProps {
    * above it (it can never be shown or changed later).
    */
   storedOptions?: Record<string, string>;
+  /**
+   * keptSecrets are optional secrets that a stored remote keeps or
+   * replaces but never clears (the ones a sign-in fills, which go together).
+   */
+  keptSecrets?: string[];
   /** openAdvanced opens the advanced section (e.g. after a server error there). */
   openAdvanced?: boolean;
   onOpenAdvancedChange?: (open: boolean) => void;
@@ -88,6 +93,7 @@ export function DescriptorFields({
   renderField,
   generators = {},
   storedOptions,
+  keptSecrets = [],
   openAdvanced,
   onOpenAdvancedChange,
 }: DescriptorFieldsProps) {
@@ -133,6 +139,7 @@ export function DescriptorFields({
           generate={generators[f.name] ?? (f.fixed && !editing ? () => randomSecret() : undefined)}
           hideHelp={isWarned}
           describedBy={isWarned ? warningId : undefined}
+          clearable={!f.required && !keptSecrets.includes(f.name)}
         />
       );
     }

@@ -153,3 +153,59 @@ func TestKeyEncoderIsUnambiguous(t *testing.T) {
 		t.Error("location key without the prefix")
 	}
 }
+
+// TestBisyncStateKeyFollowsTheAccount: a remote that signs in to an
+// account (drive) gets a new state key when it signs in to another account
+// or with another OAuth client, keeps it while rclone refreshes the access
+// token, and never puts the secrets in the hashed input.
+func TestBisyncStateKeyFollowsTheAccount(t *testing.T) {
+	t.Parallel()
+	id := testRemoteID(10)
+	tok := func(access, refresh string) string {
+		return `{"access_token":"` + access + `","token_type":"Bearer","refresh_token":"` + refresh + `"}`
+	}
+	key := func(clientID, token string) (string, []byte) {
+		t.Helper()
+		remotes := map[domain.RemoteID]Remote{id: {ID: id, Rclone: backend.Rclone{
+			Backend: "drive",
+			Options: map[string]string{"scope": "drive.file"},
+			Secrets: map[string]string{"client_id": clientID, "client_secret": "CLIENT-SECRET-VALUE", "token": token},
+		}}}
+		jd := &syncrv1.JobDefinition{Operation: &syncrv1.JobDefinition_RcloneBisync{RcloneBisync: &syncrv1.RcloneBisyncDefinition{
+			Path1: &syncrv1.JobLocation{Path: "/srv/shared"}, Path2: &syncrv1.JobLocation{RemoteId: id.String(), Path: "shared"},
+		}}}
+		refs, _ := Bisync{}.Check(jd)
+		rs, err := newSpecRemotes(refs.RemoteIDs, remotes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sides := [2]bisyncSide{{loc: &syncrv1.Location{Path: "/srv/shared"}}, {loc: &syncrv1.Location{Remote: "r1", Path: "shared"}, remote: id}}
+		in, err := rs.bisyncStateInput(sides)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := rs.bisyncStateKey(sides)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k, in
+	}
+	base, in := key("CLIENT-A", tok("ACCESS-1", "REFRESH-A"))
+	for _, s := range []string{"CLIENT-A", "ACCESS-1", "REFRESH-A", "CLIENT-SECRET-VALUE"} {
+		if bytes.Contains(in, []byte(s)) {
+			t.Errorf("the hashed input contains the secret %q:\n%s", s, in)
+		}
+	}
+	if !bytes.Contains(in, []byte("7:account,64:")) {
+		t.Errorf("the hashed input lacks the account digest:\n%s", in)
+	}
+	if k, _ := key("CLIENT-A", tok("ACCESS-2", "REFRESH-A")); k != base {
+		t.Error("a refreshed access token changed the key")
+	}
+	if k, _ := key("CLIENT-A", tok("ACCESS-1", "REFRESH-B")); k == base {
+		t.Error("another account kept the key")
+	}
+	if k, _ := key("CLIENT-B", tok("ACCESS-1", "REFRESH-A")); k == base {
+		t.Error("another OAuth client kept the key")
+	}
+}

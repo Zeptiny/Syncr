@@ -6,13 +6,9 @@ import { WorkerSchema } from "@/gen/syncr/v1/api_pb";
 import { ProbeEntrySchema, ProbeEntryType, ResticRemoteSourceMethod } from "@/gen/syncr/v1/link_pb";
 import { FEATURE_REMOTE_SOURCE } from "@/lib/workers";
 
-import {
-  draftRunJob,
-  draftSchedule,
-  readJobDraft,
-  remoteBackupDraft,
-  type DraftTarget,
-} from "./job-drafts";
+import { draftRunJob, readJobDraft } from "../jobs/drafts";
+import { draftSchedule } from "../schedules/model";
+import { remoteBackupDraft, type DraftTarget } from "./job-drafts";
 
 const item = (path: string, dir = true): SelectedItem => ({
   path,

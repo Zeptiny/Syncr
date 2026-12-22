@@ -4,6 +4,8 @@ package postgres
 
 import (
 	"errors"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -170,10 +172,69 @@ func TestDashboardQueriesUsePartialIndexes(t *testing.T) {
 	}
 }
 
-// explain returns the plan of query. noSeqScan makes sequential scans
-// unattractive, so that on an empty table the plan shows whether an index
-// is usable at all.
-func explain(t *testing.T, s *Store, query string, noSeqScan bool) string {
+// TestJobTotalsUsesIndexOnlyScan proves that jobs_totals_idx holds every
+// column the metrics query reads (queries/activity.sql:JobTotals, as sqlc
+// generated it): a user's scrape is served by an Index Only Scan of it,
+// without the jobs' rows. Any new column JobTotals reads must join the
+// index's INCLUDE list, or this plan turns into an Index Scan. (An admin's
+// all-users scrape reads the same columns; on a small table the planner
+// may still prefer a sequential scan for it, so that plan is not asserted.)
+func TestJobTotalsUsesIndexOnlyScan(t *testing.T) {
+	s := newMigratedStore(t)
+	ctx := t.Context()
+	owner, other := seedUser(t, s), seedUser(t, s)
+	w := newTestWorker()
+	if err := s.CreateWorker(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	// Many finished jobs of another user, a few of the scraping one.
+	for _, batch := range []struct {
+		owner domain.UserID
+		n     int
+	}{{other, 5000}, {owner, 50}} {
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO jobs (id, worker_id, owner_id, kind, status, definition, created_at, queued_at, dispatched_at, started_at, finished_at)
+			SELECT gen_random_uuid(), $2, $1, 'rclone_transfer', 'succeeded', '{"rclone_transfer":{}}',
+			       now() - interval '2 minutes', now() - interval '2 minutes', now() - interval '90 seconds', now() - interval '1 minute', now()
+			FROM generate_series(1, $3::int)`,
+			pgID(batch.owner), pgID(w.ID), batch.n,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// VACUUM populates the visibility map so Postgres can choose an Index Only Scan.
+	if _, err := s.pool.Exec(ctx, "VACUUM ANALYZE jobs"); err != nil {
+		t.Fatal(err)
+	}
+	// The query the store runs (sqlc's generated text), not a copy: a
+	// change to queries/activity.sql reaches this test after make generate.
+	// All time, one owner: a user's scrape of /metrics.
+	query := generatedQuery(t, "db/activity.sql.go", "jobTotals")
+	plan := explain(t, s, query, false, []int64{1_000_000, 10_000_000}, nil, nil, pgID(owner))
+	if !strings.Contains(plan, "Index Only Scan using jobs_totals_idx") {
+		t.Errorf("JobTotals plan did not use an Index Only Scan on jobs_totals_idx:\n%s", plan)
+	}
+}
+
+// generatedQuery returns the SQL of the sqlc-generated constant name in
+// file (relative to this package).
+func generatedQuery(t *testing.T, file, name string) string {
+	t.Helper()
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile("(?s)const " + regexp.QuoteMeta(name) + " = `(.*?)`").FindSubmatch(src)
+	if m == nil {
+		t.Fatalf("%s: no constant %s", file, name)
+	}
+	return string(m[1])
+}
+
+// explain returns the plan of query with args. noSeqScan makes sequential
+// scans unattractive, so that on an empty table the plan shows whether an
+// index is usable at all.
+func explain(t *testing.T, s *Store, query string, noSeqScan bool, args ...any) string {
 	t.Helper()
 	ctx := t.Context()
 	conn, err := s.pool.Acquire(ctx)
@@ -186,7 +247,7 @@ func explain(t *testing.T, s *Store, query string, noSeqScan bool) string {
 			t.Fatal(err)
 		}
 	}
-	rows, err := conn.Query(ctx, "EXPLAIN "+query)
+	rows, err := conn.Query(ctx, "EXPLAIN "+query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}

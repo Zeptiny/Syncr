@@ -28,7 +28,7 @@ import {
   type CompareState,
 } from "./bisync-definition";
 import { noChecksumError, noChecksumLookup, noChecksumNames } from "./checksums";
-import { NoChecksumNote } from "./no-checksum-note";
+import { ChecksumNote, NoChecksumNote } from "./no-checksum-note";
 import { FilterRuleList } from "./pattern-list";
 import { NumberInput, QuantityInput, Toggle } from "./transfer-editor";
 import { byteUnits } from "./units";
@@ -279,8 +279,11 @@ export function BisyncEditor({
               </p>
             ) : (
               <p id={id("compare-help")} className="text-xs leading-5 text-muted-foreground">
-                Size and modification time is the default. A checksum is exact but slower, and both
-                sides need a hash in common.
+                Size and modification time is the default.{" "}
+                <ChecksumNote>
+                  Adding the checksum is slower, and checksums are compared only where both files
+                  have one of the same kind.
+                </ChecksumNote>
               </p>
             )}
           </fieldset>

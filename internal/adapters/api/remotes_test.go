@@ -138,7 +138,7 @@ func TestListBackends(t *testing.T) {
 		ids = append(ids, b.GetId())
 		byID[b.GetId()] = b
 	}
-	if want := []string{"s3", "azureblob", "b2", "crypt", "ftp", "gcs", "local", "sftp", "smb", "union", "webdav"}; !slices.Equal(ids, want) {
+	if want := []string{"s3", "azureblob", "b2", "crypt", "ftp", "gcs", "drive", "local", "sftp", "smb", "union", "webdav"}; !slices.Equal(ids, want) {
 		t.Errorf("backends = %v, want %v (by label)", ids, want)
 	}
 	field := func(b, name string) *syncrv1.BackendField {

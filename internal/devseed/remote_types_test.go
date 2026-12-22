@@ -34,9 +34,11 @@ func TestSeedRemoteTypes(t *testing.T) {
 		"Old FTP":       {"ftp", []string{"pass"}, []string{"2019", "2020", "2021", "readme.txt"}},
 		"Azure archive": {"azureblob", []string{"key"}, []string{"office", "scans"}},
 		"GCS backups":   {"gcs", []string{"service_account_credentials"}, []string{"restic"}},
+		"Drive photos":  {"drive", []string{"client_id", "client_secret", "token"}, []string{"2024", "2025"}},
 	}
 	resolved, err := e.deps.Remotes.Resolve(ctx, s.Admin.UserID, []domain.RemoteID{
 		s.Remotes["NAS share"], s.Remotes["Old FTP"], s.Remotes["Azure archive"], s.Remotes["GCS backups"],
+		s.Remotes["Drive photos"],
 	})
 	if err != nil {
 		t.Fatal(err)

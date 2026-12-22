@@ -9,7 +9,7 @@
 # reverse proxy. deploy/docker-compose.yml runs it with Postgres.
 
 # Keep equal to the toolchain line in go.mod.
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 # Keep in sync with web/.nvmrc and node-version in .github/workflows/ci.yml.
 ARG NODE_VERSION=26
 

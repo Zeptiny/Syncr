@@ -16,6 +16,7 @@ type backendHandler struct {
 	syncrv1connect.UnimplementedBackendServiceHandler
 
 	backends *backend.Registry
+	signIn   SignInService
 }
 
 var _ syncrv1connect.BackendServiceHandler = (*backendHandler)(nil)
@@ -27,12 +28,14 @@ func (h *backendHandler) ListBackends(context.Context, *connect.Request[syncrv1.
 	types := h.backends.Types()
 	out := &syncrv1.ListBackendsResponse{Backends: make([]*syncrv1.Backend, 0, len(types))}
 	for _, t := range types {
-		out.Backends = append(out.Backends, backendToProto(t))
+		out.Backends = append(out.Backends, backendToProto(t, h.signIn))
 	}
 	return connect.NewResponse(out), nil
 }
 
-func backendToProto(t backend.Type) *syncrv1.Backend {
+// backendToProto converts t; signIn (may be nil) says whether signing in
+// to its account is available.
+func backendToProto(t backend.Type, signIn SignInService) *syncrv1.Backend {
 	caps := t.Capabilities()
 	fields := t.Fields()
 	out := &syncrv1.Backend{
@@ -47,6 +50,14 @@ func backendToProto(t backend.Type) *syncrv1.Backend {
 	}
 	for _, f := range fields {
 		out.Fields = append(out.Fields, fieldToProto(f.Descriptor()))
+	}
+	if o, ok := backend.OAuthOf(t); ok {
+		out.SignIn = &syncrv1.BackendSignIn{
+			Provider:     o.Provider,
+			SecretFields: o.SecretFields(),
+			ScopeField:   o.ScopeField,
+			Available:    signIn != nil && signIn.Available(t.ID()),
+		}
 	}
 	return out
 }

@@ -1,11 +1,17 @@
 // The docs manifest and what the viewer derives from it. This module and
 // everything that imports it load with the docs routes, never with the app.
-import manifest, { type DocContent, type DocHtml } from "virtual:syncr-docs/manifest";
+import manifest, {
+  type DocContent,
+  type DocHeading,
+  type DocHtml,
+  type DocNavItem,
+} from "virtual:syncr-docs/manifest";
 
 import type { DocPage } from "./docs.gen";
 import { isSafeRef } from "./version";
 
 export { manifest };
+export type { DocContent, DocHeading, DocHtml, DocNavItem };
 
 /**
  * pinRef replaces the GitHub ref token in rendered HTML or a URL with ref,

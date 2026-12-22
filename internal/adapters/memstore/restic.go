@@ -430,29 +430,36 @@ func clipRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
-// ReplaceSnapshots implements restic.Repository.
-func (s *Store) ReplaceSnapshots(_ context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark) error {
+// ReplaceSnapshots implements restic.Repository. now is read under the
+// store's lock.
+func (s *Store) ReplaceSnapshots(_ context.Context, id domain.ResticRepoID, snaps []restic.Snapshot, truncated bool, refreshedAt time.Time, mark restic.ChangeMark, now func() time.Time) (bool, error) {
+	if now == nil {
+		return false, fmt.Errorf("snapshots of repository %s: %w: no clock", id, domain.ErrInvalidArgument)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.repos[id]
 	if !ok || row.repo.Deleted() {
-		return fmt.Errorf("repository %s: %w", id, domain.ErrNotFound)
+		return false, fmt.Errorf("repository %s: %w", id, domain.ErrNotFound)
 	}
 	seen := make(map[string]bool, len(snaps))
 	for _, sn := range snaps {
 		switch {
 		case !isHex64(sn.ID):
-			return fmt.Errorf("snapshot of repository %s: %w: the ID is not 64 hex digits", id, domain.ErrInvalidArgument)
+			return false, fmt.Errorf("snapshot of repository %s: %w: the ID is not 64 hex digits", id, domain.ErrInvalidArgument)
 		case seen[sn.ID]:
-			return fmt.Errorf("snapshot %s of repository %s: %w", sn.ID, id, domain.ErrAlreadyExists)
+			return false, fmt.Errorf("snapshot %s of repository %s: %w", sn.ID, id, domain.ErrAlreadyExists)
 		}
 		seen[sn.ID] = true
+	}
+	if restic.NewerStored(row.refreshedAt, refreshedAt, now()) {
+		return false, nil // a later listing is stored: it stays
 	}
 	row.snaps = cloneSnapshots(snaps)
 	slices.SortFunc(row.snaps, compareSnapshots)
 	row.refreshedAt, row.truncated, row.mark = refreshedAt, truncated, mark
 	s.repos[id] = row
-	return nil
+	return true, nil
 }
 
 // ListSnapshots implements restic.Repository.
@@ -469,15 +476,19 @@ func (s *Store) ListSnapshots(_ context.Context, id domain.ResticRepoID) (restic
 	}, nil
 }
 
-// SetRepoStats implements restic.Repository.
-func (s *Store) SetRepoStats(_ context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark) error {
+// SetRepoStats implements restic.Repository. now is read under the
+// store's lock.
+func (s *Store) SetRepoStats(_ context.Context, id domain.ResticRepoID, stats restic.StatsSnapshot, refreshedAt time.Time, mark restic.ChangeMark, now func() time.Time) error {
+	if now == nil {
+		return fmt.Errorf("stats of repository %s: %w: no clock", id, domain.ErrInvalidArgument)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.repos[id]
 	if !ok || row.repo.Deleted() {
 		return fmt.Errorf("repository %s: %w", id, domain.ErrNotFound)
 	}
-	if row.statsRefreshedAt.After(refreshedAt) {
+	if restic.NewerStored(row.statsRefreshedAt, refreshedAt, now()) {
 		return nil // a later measurement is stored: it stays
 	}
 	if stats.RawSizeBytes < 0 || stats.UncompressedSizeBytes < 0 || stats.BlobCount < 0 {

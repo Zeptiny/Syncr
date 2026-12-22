@@ -53,6 +53,9 @@ type Deps struct {
 	IDs     IDGenerator
 	// Backends are the backend types remotes can have.
 	Backends *backend.Registry
+	// OAuth hands over sign-ins (Input.OAuthGrant); nil refuses every
+	// grant.
+	OAuth OAuthGrants
 	// Logger defaults to discarding. The service never logs an Input or a
 	// configuration value.
 	Logger *slog.Logger
@@ -66,6 +69,7 @@ type Service struct {
 	clock    Clock
 	ids      IDGenerator
 	backends *backend.Registry
+	oauth    OAuthGrants
 	log      *slog.Logger
 	cfg      Config
 }
@@ -85,7 +89,7 @@ func New(d Deps, cfg Config) (*Service, error) {
 	}
 	return &Service{
 		repo: d.Remotes, cipher: d.Cipher, clock: d.Clock, ids: d.IDs,
-		backends: d.Backends, log: log, cfg: cfg,
+		backends: d.Backends, oauth: d.OAuth, log: log, cfg: cfg,
 	}, nil
 }
 
@@ -111,6 +115,11 @@ func (s *Service) Create(ctx context.Context, actor domain.Actor, in Input) (Rem
 		return Remote{}, fmt.Errorf("create remote: %w", v.Err())
 	}
 
+	grant, err := s.applyOAuth(&v, actor.UserID, typ, &in, nil, true)
+	if err != nil {
+		return Remote{}, fmt.Errorf("create remote: %w", err)
+	}
+	defer s.releaseGrant(grant)
 	id := s.ids.NewRemoteID()
 	cfg := backend.Config{Options: nonEmpty(in.Options), Secrets: nonEmpty(in.Secrets)}
 	addConfigErrors(&v, typ.Validate(cfg))
@@ -137,6 +146,7 @@ func (s *Service) Create(ctx context.Context, actor domain.Actor, in Input) (Rem
 	if err := s.repo.CreateRemote(ctx, r); err != nil {
 		return Remote{}, fmt.Errorf("create remote: %w", err)
 	}
+	s.forgetGrant(grant)
 	s.log.InfoContext(ctx, "remote created", "remote_id", id.String(), "owner_id", actor.UserID.String(), "backend_type", r.Type)
 	return r, nil
 }
@@ -207,6 +217,11 @@ func (s *Service) Update(ctx context.Context, actor domain.Actor, id domain.Remo
 		v.Add("type", "cannot be changed")
 	}
 
+	grant, err := s.applyOAuth(&v, actor.UserID, typ, &in, cur.Options, true)
+	if err != nil {
+		return Remote{}, fmt.Errorf("update remote %s: %w", id, err)
+	}
+	defer s.releaseGrant(grant)
 	secrets, err := s.mergeSecrets(&v, typ, cur, in)
 	if err != nil {
 		return Remote{}, fmt.Errorf("update remote %s: %w", id, err)
@@ -236,6 +251,7 @@ func (s *Service) Update(ctx context.Context, actor domain.Actor, id domain.Remo
 	if err != nil {
 		return Remote{}, fmt.Errorf("update remote %s: %w", id, err)
 	}
+	s.forgetGrant(grant)
 	s.log.InfoContext(ctx, "remote updated", "remote_id", id.String(), "version", stored.Version)
 	return stored, nil
 }
@@ -304,35 +320,52 @@ func (s *Service) Infos(ctx context.Context, owner domain.UserID, ids []domain.R
 	if err != nil {
 		return nil, fmt.Errorf("remote infos: %w", err)
 	}
-	var memberIDs []domain.RemoteID
+	var nestedIDs []domain.RemoteID
 	for _, r := range rs {
 		for _, m := range r.Members {
-			if !slices.Contains(memberIDs, m.RemoteID) {
-				memberIDs = append(memberIDs, m.RemoteID)
+			if !slices.Contains(nestedIDs, m.RemoteID) {
+				nestedIDs = append(nestedIDs, m.RemoteID)
 			}
 		}
+		if !r.Wrapped.RemoteID.IsZero() && !slices.Contains(nestedIDs, r.Wrapped.RemoteID) {
+			nestedIDs = append(nestedIDs, r.Wrapped.RemoteID)
+		}
 	}
-	// The members' types only: a union's members are live remotes of its
-	// owner (the store refuses deleting a member), and they are not part of
-	// the result.
-	memberTypes := map[domain.RemoteID]string{}
-	if len(memberIDs) > 0 {
-		ms, err := s.repo.GetRemotes(ctx, memberIDs)
+	// The nested remotes' types only: a union's members and a wrapper's
+	// wrapped remote are live remotes of the owner (the store refuses
+	// deleting one in use), and they are not part of the returned map.
+	nestedTypes := map[domain.RemoteID]string{}
+	if len(nestedIDs) > 0 {
+		ms, err := s.repo.GetRemotes(ctx, nestedIDs)
 		if err != nil {
 			return nil, fmt.Errorf("remote infos: %w", err)
 		}
 		for _, m := range ms {
-			memberTypes[m.ID] = m.Type
+			nestedTypes[m.ID] = m.Type
 		}
 	}
 	out := make(map[domain.RemoteID]Info, len(rs))
 	for id, r := range rs {
-		info := Info{Type: r.Type, Wrapped: r.Wrapped}
+		types := []string{}
+		addType := func(t string) {
+			if t != "" && !slices.Contains(types, t) {
+				types = append(types, t)
+			}
+		}
+		addType(r.Type)
+		for _, m := range r.Members {
+			addType(nestedTypes[m.RemoteID])
+		}
+		if !r.Wrapped.RemoteID.IsZero() {
+			addType(nestedTypes[r.Wrapped.RemoteID])
+		}
+		slices.Sort(types)
+		info := Info{Type: r.Type, BackendTypes: types, Wrapped: r.Wrapped}
 		if typ, ok := s.backends.Get(r.Type); ok {
 			info.Capabilities = typ.Capabilities()
 		}
 		info.Capabilities.NoChecksum = info.Capabilities.NoChecksum || slices.ContainsFunc(r.Members, func(m Member) bool {
-			mt, ok := s.backends.Get(memberTypes[m.RemoteID])
+			mt, ok := s.backends.Get(nestedTypes[m.RemoteID])
 			return ok && mt.Capabilities().NoChecksum
 		})
 		out[id] = info
@@ -495,6 +528,9 @@ func (s *Service) Draft(ctx context.Context, actor domain.Actor, id domain.Remot
 		if !ok {
 			return nil, domain.RemoteID{}, fmt.Errorf("%s: %w", op, v.Err())
 		}
+		if _, err := s.applyOAuth(&v, actor.UserID, typ, &in, nil, false); err != nil {
+			return nil, domain.RemoteID{}, fmt.Errorf("%s: %w", op, err)
+		}
 		id = s.ids.NewRemoteID()
 		secrets = nonEmpty(in.Secrets)
 	} else {
@@ -508,6 +544,9 @@ func (s *Service) Draft(ctx context.Context, actor domain.Actor, id domain.Remot
 		}
 		if in.Type != "" && in.Type != cur.Type {
 			v.Add("type", "cannot be changed")
+		}
+		if _, err := s.applyOAuth(&v, actor.UserID, typ, &in, cur.Options, false); err != nil {
+			return nil, domain.RemoteID{}, fmt.Errorf("%s %s: %w", op, id, err)
 		}
 		if secrets, err = s.mergeSecrets(&v, typ, cur, in); err != nil {
 			return nil, domain.RemoteID{}, fmt.Errorf("%s %s: %w: its credentials cannot be read: %w", op, id, domain.ErrFailedPrecondition, err)

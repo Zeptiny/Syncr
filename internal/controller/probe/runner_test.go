@@ -143,7 +143,10 @@ func TestVerifyInitCopyingChunkerParameters(t *testing.T) {
 	only.workers.add("archive", domain.WorkerOnline, older)
 	target = restic.Target{RemoteID: only.remotes.s3("offsite"), Path: "copy", Password: repoPassword,
 		From: &restic.Target{RepositoryID: domain.NewResticRepoID(), RemoteID: only.remotes.s3("nas"), Path: "restic", Password: sourcePassword}}
-	if _, err := only.runner.Verify(ctx, alice.UserID, target, true); !errors.Is(err, probe.ErrNoWorker) || !strings.Contains(err.Error(), link.FeatureResticCopy) {
+	// The remotes do not need it: the message names the feature, not them.
+	_, err = only.runner.Verify(ctx, alice.UserID, target, true)
+	if !errors.Is(err, probe.ErrNoWorker) || !strings.Contains(err.Error(), `no worker has the feature "restic.copy" that this request needs yet; the workers must be upgraded`) ||
+		strings.Contains(err.Error(), "remotes") {
 		t.Errorf("Verify(no worker with restic.copy) = %v", err)
 	}
 	if n := len(only.transport.ops()); n != 0 {

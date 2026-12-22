@@ -190,7 +190,10 @@ type Backend struct {
 	// The configuration fields, in form order.
 	Fields []*BackendField `protobuf:"bytes,4,rep,name=fields,proto3" json:"fields,omitempty"`
 	// What remotes of this type can be used for.
-	Capabilities  *BackendCapabilities `protobuf:"bytes,5,opt,name=capabilities,proto3" json:"capabilities,omitempty"`
+	Capabilities *BackendCapabilities `protobuf:"bytes,5,opt,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// Set for a type whose credentials come from signing in to an account
+	// (Google Drive): the form shows a sign-in instead of its secret fields.
+	SignIn        *BackendSignIn `protobuf:"bytes,6,opt,name=sign_in,json=signIn,proto3" json:"sign_in,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -260,6 +263,92 @@ func (x *Backend) GetCapabilities() *BackendCapabilities {
 	return nil
 }
 
+func (x *Backend) GetSignIn() *BackendSignIn {
+	if x != nil {
+		return x.SignIn
+	}
+	return nil
+}
+
+// BackendSignIn describes how a backend type signs in to an account with
+// OAuth 2.0 (RemoteService.StartRemoteSignIn).
+type BackendSignIn struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The account provider, e.g. "google".
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	// The secret fields the sign-in sets (the client ID, the client secret
+	// and the token): the form shows them only under Advanced options,
+	// optional.
+	SecretFields []string `protobuf:"bytes,2,rep,name=secret_fields,json=secretFields,proto3" json:"secret_fields,omitempty"`
+	// The enum option field that picks the access the sign-in asks for;
+	// changing it needs a new sign-in.
+	ScopeField string `protobuf:"bytes,3,opt,name=scope_field,json=scopeField,proto3" json:"scope_field,omitempty"`
+	// Whether this controller has an OAuth client for the provider. When
+	// false, StartRemoteSignIn fails with FAILED_PRECONDITION and the form
+	// tells the user to ask the administrator to configure one.
+	Available     bool `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackendSignIn) Reset() {
+	*x = BackendSignIn{}
+	mi := &file_syncr_v1_remotes_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackendSignIn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackendSignIn) ProtoMessage() {}
+
+func (x *BackendSignIn) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_remotes_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackendSignIn.ProtoReflect.Descriptor instead.
+func (*BackendSignIn) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *BackendSignIn) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *BackendSignIn) GetSecretFields() []string {
+	if x != nil {
+		return x.SecretFields
+	}
+	return nil
+}
+
+func (x *BackendSignIn) GetScopeField() string {
+	if x != nil {
+		return x.ScopeField
+	}
+	return ""
+}
+
+func (x *BackendSignIn) GetAvailable() bool {
+	if x != nil {
+		return x.Available
+	}
+	return false
+}
+
 // BackendField describes one configuration field of a backend type. It also
 // describes the configuration fields of notification channel types
 // (ChannelType.fields in notify.proto), where "RemoteInput" reads as
@@ -301,7 +390,7 @@ type BackendField struct {
 
 func (x *BackendField) Reset() {
 	*x = BackendField{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[3]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -313,7 +402,7 @@ func (x *BackendField) String() string {
 func (*BackendField) ProtoMessage() {}
 
 func (x *BackendField) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[3]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -326,7 +415,7 @@ func (x *BackendField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackendField.ProtoReflect.Descriptor instead.
 func (*BackendField) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{3}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *BackendField) GetName() string {
@@ -419,7 +508,7 @@ type FieldChoice struct {
 
 func (x *FieldChoice) Reset() {
 	*x = FieldChoice{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[4]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -431,7 +520,7 @@ func (x *FieldChoice) String() string {
 func (*FieldChoice) ProtoMessage() {}
 
 func (x *FieldChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[4]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -444,7 +533,7 @@ func (x *FieldChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldChoice.ProtoReflect.Descriptor instead.
 func (*FieldChoice) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{4}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *FieldChoice) GetValue() string {
@@ -489,7 +578,7 @@ type BackendCapabilities struct {
 
 func (x *BackendCapabilities) Reset() {
 	*x = BackendCapabilities{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[5]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -501,7 +590,7 @@ func (x *BackendCapabilities) String() string {
 func (*BackendCapabilities) ProtoMessage() {}
 
 func (x *BackendCapabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[5]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -514,7 +603,7 @@ func (x *BackendCapabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackendCapabilities.ProtoReflect.Descriptor instead.
 func (*BackendCapabilities) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{5}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BackendCapabilities) GetLocal() bool {
@@ -559,6 +648,226 @@ func (x *BackendCapabilities) GetNoChecksum() bool {
 	return false
 }
 
+type StartRemoteSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A backend type with Backend.sign_in.
+	BackendType string `protobuf:"bytes,1,opt,name=backend_type,json=backendType,proto3" json:"backend_type,omitempty"`
+	// The scope option's value (Backend.sign_in.scope_field); empty for its
+	// default.
+	Scope         string `protobuf:"bytes,2,opt,name=scope,proto3" json:"scope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartRemoteSignInRequest) Reset() {
+	*x = StartRemoteSignInRequest{}
+	mi := &file_syncr_v1_remotes_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartRemoteSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartRemoteSignInRequest) ProtoMessage() {}
+
+func (x *StartRemoteSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_remotes_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartRemoteSignInRequest.ProtoReflect.Descriptor instead.
+func (*StartRemoteSignInRequest) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *StartRemoteSignInRequest) GetBackendType() string {
+	if x != nil {
+		return x.BackendType
+	}
+	return ""
+}
+
+func (x *StartRemoteSignInRequest) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+type StartRemoteSignInResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The provider's address to open.
+	AuthorizationUrl string `protobuf:"bytes,1,opt,name=authorization_url,json=authorizationUrl,proto3" json:"authorization_url,omitempty"`
+	// Identifies the sign-in; the sign-in page reports its grant with it.
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// Where the provider sends the browser afterwards. When it is not the
+	// controller's own sign-in page, the user copies that address into
+	// CompleteRemoteSignIn.
+	RedirectUrl   string `protobuf:"bytes,3,opt,name=redirect_url,json=redirectUrl,proto3" json:"redirect_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartRemoteSignInResponse) Reset() {
+	*x = StartRemoteSignInResponse{}
+	mi := &file_syncr_v1_remotes_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartRemoteSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartRemoteSignInResponse) ProtoMessage() {}
+
+func (x *StartRemoteSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_remotes_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartRemoteSignInResponse.ProtoReflect.Descriptor instead.
+func (*StartRemoteSignInResponse) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *StartRemoteSignInResponse) GetAuthorizationUrl() string {
+	if x != nil {
+		return x.AuthorizationUrl
+	}
+	return ""
+}
+
+func (x *StartRemoteSignInResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *StartRemoteSignInResponse) GetRedirectUrl() string {
+	if x != nil {
+		return x.RedirectUrl
+	}
+	return ""
+}
+
+type CompleteRemoteSignInRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The whole address the provider sent the browser to (with its state and
+	// code).
+	CallbackUrl   string `protobuf:"bytes,1,opt,name=callback_url,json=callbackUrl,proto3" json:"callback_url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteRemoteSignInRequest) Reset() {
+	*x = CompleteRemoteSignInRequest{}
+	mi := &file_syncr_v1_remotes_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteRemoteSignInRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteRemoteSignInRequest) ProtoMessage() {}
+
+func (x *CompleteRemoteSignInRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_remotes_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteRemoteSignInRequest.ProtoReflect.Descriptor instead.
+func (*CompleteRemoteSignInRequest) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *CompleteRemoteSignInRequest) GetCallbackUrl() string {
+	if x != nil {
+		return x.CallbackUrl
+	}
+	return ""
+}
+
+type CompleteRemoteSignInResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The grant, for RemoteInput.oauth_grant.
+	OauthGrant string `protobuf:"bytes,1,opt,name=oauth_grant,json=oauthGrant,proto3" json:"oauth_grant,omitempty"`
+	// The sign-in's state (StartRemoteSignInResponse.state).
+	State         string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteRemoteSignInResponse) Reset() {
+	*x = CompleteRemoteSignInResponse{}
+	mi := &file_syncr_v1_remotes_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteRemoteSignInResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteRemoteSignInResponse) ProtoMessage() {}
+
+func (x *CompleteRemoteSignInResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_syncr_v1_remotes_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteRemoteSignInResponse.ProtoReflect.Descriptor instead.
+func (*CompleteRemoteSignInResponse) Descriptor() ([]byte, []int) {
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CompleteRemoteSignInResponse) GetOauthGrant() string {
+	if x != nil {
+		return x.OauthGrant
+	}
+	return ""
+}
+
+func (x *CompleteRemoteSignInResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
 // Remote is a configured remote. Secret values are never returned.
 type Remote struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -593,7 +902,7 @@ type Remote struct {
 
 func (x *Remote) Reset() {
 	*x = Remote{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[6]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -605,7 +914,7 @@ func (x *Remote) String() string {
 func (*Remote) ProtoMessage() {}
 
 func (x *Remote) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[6]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -618,7 +927,7 @@ func (x *Remote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Remote.ProtoReflect.Descriptor instead.
 func (*Remote) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{6}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Remote) GetId() string {
@@ -727,14 +1036,23 @@ type RemoteInput struct {
 	// BackendCapabilities.wrapper, and must be unset otherwise. Unlike the
 	// fixed fields it may change on update (e.g. to follow data that was
 	// moved to another folder).
-	Wrapped       *WrappedRemote `protobuf:"bytes,7,opt,name=wrapped,proto3" json:"wrapped,omitempty"`
+	Wrapped *WrappedRemote `protobuf:"bytes,7,opt,name=wrapped,proto3" json:"wrapped,omitempty"`
+	// A finished sign-in (CompleteRemoteSignIn, or the controller's sign-in
+	// page) for a type with Backend.sign_in: its secrets replace the type's
+	// sign-in secret fields, and its access must be the scope option's.
+	// Needed to create such a remote unless every sign-in secret is typed
+	// (an OAuth client of the caller's own). On update it reconnects the
+	// remote; without it the scope option cannot change (unless a new token
+	// is typed). Only the user who signed in can use it, within 30 minutes,
+	// once. INVALID_ARGUMENT for other types.
+	OauthGrant    string `protobuf:"bytes,8,opt,name=oauth_grant,json=oauthGrant,proto3" json:"oauth_grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RemoteInput) Reset() {
 	*x = RemoteInput{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[7]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -746,7 +1064,7 @@ func (x *RemoteInput) String() string {
 func (*RemoteInput) ProtoMessage() {}
 
 func (x *RemoteInput) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[7]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -759,7 +1077,7 @@ func (x *RemoteInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteInput.ProtoReflect.Descriptor instead.
 func (*RemoteInput) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{7}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RemoteInput) GetName() string {
@@ -811,6 +1129,13 @@ func (x *RemoteInput) GetWrapped() *WrappedRemote {
 	return nil
 }
 
+func (x *RemoteInput) GetOauthGrant() string {
+	if x != nil {
+		return x.OauthGrant
+	}
+	return ""
+}
+
 // WrappedRemote is where a wrapper remote (an encrypted remote) stores its
 // data: a folder of one other remote.
 type WrappedRemote struct {
@@ -826,7 +1151,7 @@ type WrappedRemote struct {
 
 func (x *WrappedRemote) Reset() {
 	*x = WrappedRemote{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[8]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -838,7 +1163,7 @@ func (x *WrappedRemote) String() string {
 func (*WrappedRemote) ProtoMessage() {}
 
 func (x *WrappedRemote) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[8]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -851,7 +1176,7 @@ func (x *WrappedRemote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WrappedRemote.ProtoReflect.Descriptor instead.
 func (*WrappedRemote) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{8}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WrappedRemote) GetRemoteId() string {
@@ -883,7 +1208,7 @@ type UnionMember struct {
 
 func (x *UnionMember) Reset() {
 	*x = UnionMember{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[9]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -895,7 +1220,7 @@ func (x *UnionMember) String() string {
 func (*UnionMember) ProtoMessage() {}
 
 func (x *UnionMember) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[9]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -908,7 +1233,7 @@ func (x *UnionMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnionMember.ProtoReflect.Descriptor instead.
 func (*UnionMember) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{9}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *UnionMember) GetRemoteId() string {
@@ -943,7 +1268,7 @@ type ListRemotesRequest struct {
 
 func (x *ListRemotesRequest) Reset() {
 	*x = ListRemotesRequest{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[10]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -955,7 +1280,7 @@ func (x *ListRemotesRequest) String() string {
 func (*ListRemotesRequest) ProtoMessage() {}
 
 func (x *ListRemotesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[10]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -968,7 +1293,7 @@ func (x *ListRemotesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRemotesRequest.ProtoReflect.Descriptor instead.
 func (*ListRemotesRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{10}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListRemotesRequest) GetBackendType() string {
@@ -988,7 +1313,7 @@ type ListRemotesResponse struct {
 
 func (x *ListRemotesResponse) Reset() {
 	*x = ListRemotesResponse{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[11]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1000,7 +1325,7 @@ func (x *ListRemotesResponse) String() string {
 func (*ListRemotesResponse) ProtoMessage() {}
 
 func (x *ListRemotesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[11]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1013,7 +1338,7 @@ func (x *ListRemotesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRemotesResponse.ProtoReflect.Descriptor instead.
 func (*ListRemotesResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{11}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListRemotesResponse) GetRemotes() []*Remote {
@@ -1033,7 +1358,7 @@ type GetRemoteRequest struct {
 
 func (x *GetRemoteRequest) Reset() {
 	*x = GetRemoteRequest{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[12]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1045,7 +1370,7 @@ func (x *GetRemoteRequest) String() string {
 func (*GetRemoteRequest) ProtoMessage() {}
 
 func (x *GetRemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[12]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1058,7 +1383,7 @@ func (x *GetRemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRemoteRequest.ProtoReflect.Descriptor instead.
 func (*GetRemoteRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{12}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetRemoteRequest) GetRemoteId() string {
@@ -1078,7 +1403,7 @@ type GetRemoteResponse struct {
 
 func (x *GetRemoteResponse) Reset() {
 	*x = GetRemoteResponse{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[13]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +1415,7 @@ func (x *GetRemoteResponse) String() string {
 func (*GetRemoteResponse) ProtoMessage() {}
 
 func (x *GetRemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[13]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +1428,7 @@ func (x *GetRemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRemoteResponse.ProtoReflect.Descriptor instead.
 func (*GetRemoteResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{13}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetRemoteResponse) GetRemote() *Remote {
@@ -1123,7 +1448,7 @@ type CreateRemoteRequest struct {
 
 func (x *CreateRemoteRequest) Reset() {
 	*x = CreateRemoteRequest{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[14]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1135,7 +1460,7 @@ func (x *CreateRemoteRequest) String() string {
 func (*CreateRemoteRequest) ProtoMessage() {}
 
 func (x *CreateRemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[14]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1148,7 +1473,7 @@ func (x *CreateRemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRemoteRequest.ProtoReflect.Descriptor instead.
 func (*CreateRemoteRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{14}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CreateRemoteRequest) GetInput() *RemoteInput {
@@ -1168,7 +1493,7 @@ type CreateRemoteResponse struct {
 
 func (x *CreateRemoteResponse) Reset() {
 	*x = CreateRemoteResponse{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[15]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1180,7 +1505,7 @@ func (x *CreateRemoteResponse) String() string {
 func (*CreateRemoteResponse) ProtoMessage() {}
 
 func (x *CreateRemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[15]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1193,7 +1518,7 @@ func (x *CreateRemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRemoteResponse.ProtoReflect.Descriptor instead.
 func (*CreateRemoteResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{15}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CreateRemoteResponse) GetRemote() *Remote {
@@ -1217,7 +1542,7 @@ type UpdateRemoteRequest struct {
 
 func (x *UpdateRemoteRequest) Reset() {
 	*x = UpdateRemoteRequest{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[16]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1229,7 +1554,7 @@ func (x *UpdateRemoteRequest) String() string {
 func (*UpdateRemoteRequest) ProtoMessage() {}
 
 func (x *UpdateRemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[16]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1242,7 +1567,7 @@ func (x *UpdateRemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRemoteRequest.ProtoReflect.Descriptor instead.
 func (*UpdateRemoteRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{16}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *UpdateRemoteRequest) GetRemoteId() string {
@@ -1276,7 +1601,7 @@ type UpdateRemoteResponse struct {
 
 func (x *UpdateRemoteResponse) Reset() {
 	*x = UpdateRemoteResponse{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[17]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1288,7 +1613,7 @@ func (x *UpdateRemoteResponse) String() string {
 func (*UpdateRemoteResponse) ProtoMessage() {}
 
 func (x *UpdateRemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[17]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1301,7 +1626,7 @@ func (x *UpdateRemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRemoteResponse.ProtoReflect.Descriptor instead.
 func (*UpdateRemoteResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{17}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *UpdateRemoteResponse) GetRemote() *Remote {
@@ -1321,7 +1646,7 @@ type DeleteRemoteRequest struct {
 
 func (x *DeleteRemoteRequest) Reset() {
 	*x = DeleteRemoteRequest{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[18]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1658,7 @@ func (x *DeleteRemoteRequest) String() string {
 func (*DeleteRemoteRequest) ProtoMessage() {}
 
 func (x *DeleteRemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[18]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1671,7 @@ func (x *DeleteRemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRemoteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRemoteRequest) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{18}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *DeleteRemoteRequest) GetRemoteId() string {
@@ -1365,7 +1690,7 @@ type DeleteRemoteResponse struct {
 
 func (x *DeleteRemoteResponse) Reset() {
 	*x = DeleteRemoteResponse{}
-	mi := &file_syncr_v1_remotes_proto_msgTypes[19]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1377,7 +1702,7 @@ func (x *DeleteRemoteResponse) String() string {
 func (*DeleteRemoteResponse) ProtoMessage() {}
 
 func (x *DeleteRemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_syncr_v1_remotes_proto_msgTypes[19]
+	mi := &file_syncr_v1_remotes_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1390,7 +1715,7 @@ func (x *DeleteRemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRemoteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteRemoteResponse) Descriptor() ([]byte, []int) {
-	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{19}
+	return file_syncr_v1_remotes_proto_rawDescGZIP(), []int{24}
 }
 
 var File_syncr_v1_remotes_proto protoreflect.FileDescriptor
@@ -1400,13 +1725,20 @@ const file_syncr_v1_remotes_proto_rawDesc = "" +
 	"\x16syncr/v1/remotes.proto\x12\bsyncr.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x13syncr/v1/link.proto\"\x15\n" +
 	"\x13ListBackendsRequest\"E\n" +
 	"\x14ListBackendsResponse\x12-\n" +
-	"\bbackends\x18\x01 \x03(\v2\x11.syncr.v1.BackendR\bbackends\"\xca\x01\n" +
+	"\bbackends\x18\x01 \x03(\v2\x11.syncr.v1.BackendR\bbackends\"\xfc\x01\n" +
 	"\aBackend\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12.\n" +
 	"\x06fields\x18\x04 \x03(\v2\x16.syncr.v1.BackendFieldR\x06fields\x12A\n" +
-	"\fcapabilities\x18\x05 \x01(\v2\x1d.syncr.v1.BackendCapabilitiesR\fcapabilitiesJ\x04\b\x06\x10\x10\"\xd9\x02\n" +
+	"\fcapabilities\x18\x05 \x01(\v2\x1d.syncr.v1.BackendCapabilitiesR\fcapabilities\x120\n" +
+	"\asign_in\x18\x06 \x01(\v2\x17.syncr.v1.BackendSignInR\x06signInJ\x04\b\a\x10\x10\"\x95\x01\n" +
+	"\rBackendSignIn\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12#\n" +
+	"\rsecret_fields\x18\x02 \x03(\tR\fsecretFields\x12\x1f\n" +
+	"\vscope_field\x18\x03 \x01(\tR\n" +
+	"scopeField\x12\x1c\n" +
+	"\tavailable\x18\x04 \x01(\bR\tavailableJ\x04\b\x05\x10\v\"\xd9\x02\n" +
 	"\fBackendField\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
@@ -1430,7 +1762,20 @@ const file_syncr_v1_remotes_proto_rawDesc = "" +
 	"\x11restic_repository\x18\x04 \x01(\bR\x10resticRepository\x12\x18\n" +
 	"\awrapper\x18\x05 \x01(\bR\awrapper\x12\x1f\n" +
 	"\vno_checksum\x18\x06 \x01(\bR\n" +
-	"noChecksumJ\x04\b\a\x10\x10\"\xa4\x04\n" +
+	"noChecksumJ\x04\b\a\x10\x10\"S\n" +
+	"\x18StartRemoteSignInRequest\x12!\n" +
+	"\fbackend_type\x18\x01 \x01(\tR\vbackendType\x12\x14\n" +
+	"\x05scope\x18\x02 \x01(\tR\x05scope\"\x81\x01\n" +
+	"\x19StartRemoteSignInResponse\x12+\n" +
+	"\x11authorization_url\x18\x01 \x01(\tR\x10authorizationUrl\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12!\n" +
+	"\fredirect_url\x18\x03 \x01(\tR\vredirectUrl\"@\n" +
+	"\x1bCompleteRemoteSignInRequest\x12!\n" +
+	"\fcallback_url\x18\x01 \x01(\tR\vcallbackUrl\"U\n" +
+	"\x1cCompleteRemoteSignInResponse\x12\x1f\n" +
+	"\voauth_grant\x18\x01 \x01(\tR\n" +
+	"oauthGrant\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\"\xa4\x04\n" +
 	"\x06Remote\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12!\n" +
@@ -1451,7 +1796,7 @@ const file_syncr_v1_remotes_proto_rawDesc = "" +
 	"wrapped_by\x18\f \x03(\tR\twrappedBy\x1a:\n" +
 	"\fOptionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\r\x10\x14\"\xc7\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\r\x10\x14\"\xe8\x03\n" +
 	"\vRemoteInput\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
 	"\fbackend_type\x18\x02 \x01(\tR\vbackendType\x12<\n" +
@@ -1459,13 +1804,15 @@ const file_syncr_v1_remotes_proto_rawDesc = "" +
 	"\asecrets\x18\x04 \x03(\v2\".syncr.v1.RemoteInput.SecretsEntryR\asecrets\x12#\n" +
 	"\rclear_secrets\x18\x05 \x03(\tR\fclearSecrets\x12/\n" +
 	"\amembers\x18\x06 \x03(\v2\x15.syncr.v1.UnionMemberR\amembers\x121\n" +
-	"\awrapped\x18\a \x01(\v2\x17.syncr.v1.WrappedRemoteR\awrapped\x1a:\n" +
+	"\awrapped\x18\a \x01(\v2\x17.syncr.v1.WrappedRemoteR\awrapped\x12\x1f\n" +
+	"\voauth_grant\x18\b \x01(\tR\n" +
+	"oauthGrant\x1a:\n" +
 	"\fOptionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a:\n" +
 	"\fSecretsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\b\x10\x10\"F\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\t\x10\x10\"F\n" +
 	"\rWrappedRemote\x12\x1b\n" +
 	"\tremote_id\x18\x01 \x01(\tR\bremoteId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04pathJ\x04\b\x03\x10\n" +
@@ -1506,13 +1853,15 @@ const file_syncr_v1_remotes_proto_rawDesc = "" +
 	"\x12FIELD_KIND_MEMBERS\x10\x06\x12\x16\n" +
 	"\x12FIELD_KIND_WRAPPED\x10\a2d\n" +
 	"\x0eBackendService\x12R\n" +
-	"\fListBackends\x12\x1d.syncr.v1.ListBackendsRequest\x1a\x1e.syncr.v1.ListBackendsResponse\"\x03\x90\x02\x012\xa1\x03\n" +
+	"\fListBackends\x12\x1d.syncr.v1.ListBackendsRequest\x1a\x1e.syncr.v1.ListBackendsResponse\"\x03\x90\x02\x012\xea\x04\n" +
 	"\rRemoteService\x12O\n" +
 	"\vListRemotes\x12\x1c.syncr.v1.ListRemotesRequest\x1a\x1d.syncr.v1.ListRemotesResponse\"\x03\x90\x02\x01\x12I\n" +
 	"\tGetRemote\x12\x1a.syncr.v1.GetRemoteRequest\x1a\x1b.syncr.v1.GetRemoteResponse\"\x03\x90\x02\x01\x12O\n" +
 	"\fCreateRemote\x12\x1d.syncr.v1.CreateRemoteRequest\x1a\x1e.syncr.v1.CreateRemoteResponse\"\x00\x12O\n" +
 	"\fUpdateRemote\x12\x1d.syncr.v1.UpdateRemoteRequest\x1a\x1e.syncr.v1.UpdateRemoteResponse\"\x00\x12R\n" +
-	"\fDeleteRemote\x12\x1d.syncr.v1.DeleteRemoteRequest\x1a\x1e.syncr.v1.DeleteRemoteResponse\"\x03\x90\x02\x02B\x8f\x01\n" +
+	"\fDeleteRemote\x12\x1d.syncr.v1.DeleteRemoteRequest\x1a\x1e.syncr.v1.DeleteRemoteResponse\"\x03\x90\x02\x02\x12^\n" +
+	"\x11StartRemoteSignIn\x12\".syncr.v1.StartRemoteSignInRequest\x1a#.syncr.v1.StartRemoteSignInResponse\"\x00\x12g\n" +
+	"\x14CompleteRemoteSignIn\x12%.syncr.v1.CompleteRemoteSignInRequest\x1a&.syncr.v1.CompleteRemoteSignInResponse\"\x00B\x8f\x01\n" +
 	"\fcom.syncr.v1B\fRemotesProtoP\x01Z0github.com/Zeptiny/Syncr/gen/go/syncr/v1;syncrv1\xa2\x02\x03SXX\xaa\x02\bSyncr.V1\xca\x02\bSyncr\\V1\xe2\x02\x14Syncr\\V1\\GPBMetadata\xea\x02\tSyncr::V1b\x06proto3"
 
 var (
@@ -1528,74 +1877,84 @@ func file_syncr_v1_remotes_proto_rawDescGZIP() []byte {
 }
 
 var file_syncr_v1_remotes_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_syncr_v1_remotes_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_syncr_v1_remotes_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_syncr_v1_remotes_proto_goTypes = []any{
-	(FieldKind)(0),                // 0: syncr.v1.FieldKind
-	(*ListBackendsRequest)(nil),   // 1: syncr.v1.ListBackendsRequest
-	(*ListBackendsResponse)(nil),  // 2: syncr.v1.ListBackendsResponse
-	(*Backend)(nil),               // 3: syncr.v1.Backend
-	(*BackendField)(nil),          // 4: syncr.v1.BackendField
-	(*FieldChoice)(nil),           // 5: syncr.v1.FieldChoice
-	(*BackendCapabilities)(nil),   // 6: syncr.v1.BackendCapabilities
-	(*Remote)(nil),                // 7: syncr.v1.Remote
-	(*RemoteInput)(nil),           // 8: syncr.v1.RemoteInput
-	(*WrappedRemote)(nil),         // 9: syncr.v1.WrappedRemote
-	(*UnionMember)(nil),           // 10: syncr.v1.UnionMember
-	(*ListRemotesRequest)(nil),    // 11: syncr.v1.ListRemotesRequest
-	(*ListRemotesResponse)(nil),   // 12: syncr.v1.ListRemotesResponse
-	(*GetRemoteRequest)(nil),      // 13: syncr.v1.GetRemoteRequest
-	(*GetRemoteResponse)(nil),     // 14: syncr.v1.GetRemoteResponse
-	(*CreateRemoteRequest)(nil),   // 15: syncr.v1.CreateRemoteRequest
-	(*CreateRemoteResponse)(nil),  // 16: syncr.v1.CreateRemoteResponse
-	(*UpdateRemoteRequest)(nil),   // 17: syncr.v1.UpdateRemoteRequest
-	(*UpdateRemoteResponse)(nil),  // 18: syncr.v1.UpdateRemoteResponse
-	(*DeleteRemoteRequest)(nil),   // 19: syncr.v1.DeleteRemoteRequest
-	(*DeleteRemoteResponse)(nil),  // 20: syncr.v1.DeleteRemoteResponse
-	nil,                           // 21: syncr.v1.Remote.OptionsEntry
-	nil,                           // 22: syncr.v1.RemoteInput.OptionsEntry
-	nil,                           // 23: syncr.v1.RemoteInput.SecretsEntry
-	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
-	(UnionUpstreamMode)(0),        // 25: syncr.v1.UnionUpstreamMode
+	(FieldKind)(0),                       // 0: syncr.v1.FieldKind
+	(*ListBackendsRequest)(nil),          // 1: syncr.v1.ListBackendsRequest
+	(*ListBackendsResponse)(nil),         // 2: syncr.v1.ListBackendsResponse
+	(*Backend)(nil),                      // 3: syncr.v1.Backend
+	(*BackendSignIn)(nil),                // 4: syncr.v1.BackendSignIn
+	(*BackendField)(nil),                 // 5: syncr.v1.BackendField
+	(*FieldChoice)(nil),                  // 6: syncr.v1.FieldChoice
+	(*BackendCapabilities)(nil),          // 7: syncr.v1.BackendCapabilities
+	(*StartRemoteSignInRequest)(nil),     // 8: syncr.v1.StartRemoteSignInRequest
+	(*StartRemoteSignInResponse)(nil),    // 9: syncr.v1.StartRemoteSignInResponse
+	(*CompleteRemoteSignInRequest)(nil),  // 10: syncr.v1.CompleteRemoteSignInRequest
+	(*CompleteRemoteSignInResponse)(nil), // 11: syncr.v1.CompleteRemoteSignInResponse
+	(*Remote)(nil),                       // 12: syncr.v1.Remote
+	(*RemoteInput)(nil),                  // 13: syncr.v1.RemoteInput
+	(*WrappedRemote)(nil),                // 14: syncr.v1.WrappedRemote
+	(*UnionMember)(nil),                  // 15: syncr.v1.UnionMember
+	(*ListRemotesRequest)(nil),           // 16: syncr.v1.ListRemotesRequest
+	(*ListRemotesResponse)(nil),          // 17: syncr.v1.ListRemotesResponse
+	(*GetRemoteRequest)(nil),             // 18: syncr.v1.GetRemoteRequest
+	(*GetRemoteResponse)(nil),            // 19: syncr.v1.GetRemoteResponse
+	(*CreateRemoteRequest)(nil),          // 20: syncr.v1.CreateRemoteRequest
+	(*CreateRemoteResponse)(nil),         // 21: syncr.v1.CreateRemoteResponse
+	(*UpdateRemoteRequest)(nil),          // 22: syncr.v1.UpdateRemoteRequest
+	(*UpdateRemoteResponse)(nil),         // 23: syncr.v1.UpdateRemoteResponse
+	(*DeleteRemoteRequest)(nil),          // 24: syncr.v1.DeleteRemoteRequest
+	(*DeleteRemoteResponse)(nil),         // 25: syncr.v1.DeleteRemoteResponse
+	nil,                                  // 26: syncr.v1.Remote.OptionsEntry
+	nil,                                  // 27: syncr.v1.RemoteInput.OptionsEntry
+	nil,                                  // 28: syncr.v1.RemoteInput.SecretsEntry
+	(*timestamppb.Timestamp)(nil),        // 29: google.protobuf.Timestamp
+	(UnionUpstreamMode)(0),               // 30: syncr.v1.UnionUpstreamMode
 }
 var file_syncr_v1_remotes_proto_depIdxs = []int32{
 	3,  // 0: syncr.v1.ListBackendsResponse.backends:type_name -> syncr.v1.Backend
-	4,  // 1: syncr.v1.Backend.fields:type_name -> syncr.v1.BackendField
-	6,  // 2: syncr.v1.Backend.capabilities:type_name -> syncr.v1.BackendCapabilities
-	0,  // 3: syncr.v1.BackendField.kind:type_name -> syncr.v1.FieldKind
-	5,  // 4: syncr.v1.BackendField.choices:type_name -> syncr.v1.FieldChoice
-	21, // 5: syncr.v1.Remote.options:type_name -> syncr.v1.Remote.OptionsEntry
-	10, // 6: syncr.v1.Remote.members:type_name -> syncr.v1.UnionMember
-	24, // 7: syncr.v1.Remote.created_at:type_name -> google.protobuf.Timestamp
-	24, // 8: syncr.v1.Remote.updated_at:type_name -> google.protobuf.Timestamp
-	9,  // 9: syncr.v1.Remote.wrapped:type_name -> syncr.v1.WrappedRemote
-	22, // 10: syncr.v1.RemoteInput.options:type_name -> syncr.v1.RemoteInput.OptionsEntry
-	23, // 11: syncr.v1.RemoteInput.secrets:type_name -> syncr.v1.RemoteInput.SecretsEntry
-	10, // 12: syncr.v1.RemoteInput.members:type_name -> syncr.v1.UnionMember
-	9,  // 13: syncr.v1.RemoteInput.wrapped:type_name -> syncr.v1.WrappedRemote
-	25, // 14: syncr.v1.UnionMember.mode:type_name -> syncr.v1.UnionUpstreamMode
-	7,  // 15: syncr.v1.ListRemotesResponse.remotes:type_name -> syncr.v1.Remote
-	7,  // 16: syncr.v1.GetRemoteResponse.remote:type_name -> syncr.v1.Remote
-	8,  // 17: syncr.v1.CreateRemoteRequest.input:type_name -> syncr.v1.RemoteInput
-	7,  // 18: syncr.v1.CreateRemoteResponse.remote:type_name -> syncr.v1.Remote
-	8,  // 19: syncr.v1.UpdateRemoteRequest.input:type_name -> syncr.v1.RemoteInput
-	7,  // 20: syncr.v1.UpdateRemoteResponse.remote:type_name -> syncr.v1.Remote
-	1,  // 21: syncr.v1.BackendService.ListBackends:input_type -> syncr.v1.ListBackendsRequest
-	11, // 22: syncr.v1.RemoteService.ListRemotes:input_type -> syncr.v1.ListRemotesRequest
-	13, // 23: syncr.v1.RemoteService.GetRemote:input_type -> syncr.v1.GetRemoteRequest
-	15, // 24: syncr.v1.RemoteService.CreateRemote:input_type -> syncr.v1.CreateRemoteRequest
-	17, // 25: syncr.v1.RemoteService.UpdateRemote:input_type -> syncr.v1.UpdateRemoteRequest
-	19, // 26: syncr.v1.RemoteService.DeleteRemote:input_type -> syncr.v1.DeleteRemoteRequest
-	2,  // 27: syncr.v1.BackendService.ListBackends:output_type -> syncr.v1.ListBackendsResponse
-	12, // 28: syncr.v1.RemoteService.ListRemotes:output_type -> syncr.v1.ListRemotesResponse
-	14, // 29: syncr.v1.RemoteService.GetRemote:output_type -> syncr.v1.GetRemoteResponse
-	16, // 30: syncr.v1.RemoteService.CreateRemote:output_type -> syncr.v1.CreateRemoteResponse
-	18, // 31: syncr.v1.RemoteService.UpdateRemote:output_type -> syncr.v1.UpdateRemoteResponse
-	20, // 32: syncr.v1.RemoteService.DeleteRemote:output_type -> syncr.v1.DeleteRemoteResponse
-	27, // [27:33] is the sub-list for method output_type
-	21, // [21:27] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	5,  // 1: syncr.v1.Backend.fields:type_name -> syncr.v1.BackendField
+	7,  // 2: syncr.v1.Backend.capabilities:type_name -> syncr.v1.BackendCapabilities
+	4,  // 3: syncr.v1.Backend.sign_in:type_name -> syncr.v1.BackendSignIn
+	0,  // 4: syncr.v1.BackendField.kind:type_name -> syncr.v1.FieldKind
+	6,  // 5: syncr.v1.BackendField.choices:type_name -> syncr.v1.FieldChoice
+	26, // 6: syncr.v1.Remote.options:type_name -> syncr.v1.Remote.OptionsEntry
+	15, // 7: syncr.v1.Remote.members:type_name -> syncr.v1.UnionMember
+	29, // 8: syncr.v1.Remote.created_at:type_name -> google.protobuf.Timestamp
+	29, // 9: syncr.v1.Remote.updated_at:type_name -> google.protobuf.Timestamp
+	14, // 10: syncr.v1.Remote.wrapped:type_name -> syncr.v1.WrappedRemote
+	27, // 11: syncr.v1.RemoteInput.options:type_name -> syncr.v1.RemoteInput.OptionsEntry
+	28, // 12: syncr.v1.RemoteInput.secrets:type_name -> syncr.v1.RemoteInput.SecretsEntry
+	15, // 13: syncr.v1.RemoteInput.members:type_name -> syncr.v1.UnionMember
+	14, // 14: syncr.v1.RemoteInput.wrapped:type_name -> syncr.v1.WrappedRemote
+	30, // 15: syncr.v1.UnionMember.mode:type_name -> syncr.v1.UnionUpstreamMode
+	12, // 16: syncr.v1.ListRemotesResponse.remotes:type_name -> syncr.v1.Remote
+	12, // 17: syncr.v1.GetRemoteResponse.remote:type_name -> syncr.v1.Remote
+	13, // 18: syncr.v1.CreateRemoteRequest.input:type_name -> syncr.v1.RemoteInput
+	12, // 19: syncr.v1.CreateRemoteResponse.remote:type_name -> syncr.v1.Remote
+	13, // 20: syncr.v1.UpdateRemoteRequest.input:type_name -> syncr.v1.RemoteInput
+	12, // 21: syncr.v1.UpdateRemoteResponse.remote:type_name -> syncr.v1.Remote
+	1,  // 22: syncr.v1.BackendService.ListBackends:input_type -> syncr.v1.ListBackendsRequest
+	16, // 23: syncr.v1.RemoteService.ListRemotes:input_type -> syncr.v1.ListRemotesRequest
+	18, // 24: syncr.v1.RemoteService.GetRemote:input_type -> syncr.v1.GetRemoteRequest
+	20, // 25: syncr.v1.RemoteService.CreateRemote:input_type -> syncr.v1.CreateRemoteRequest
+	22, // 26: syncr.v1.RemoteService.UpdateRemote:input_type -> syncr.v1.UpdateRemoteRequest
+	24, // 27: syncr.v1.RemoteService.DeleteRemote:input_type -> syncr.v1.DeleteRemoteRequest
+	8,  // 28: syncr.v1.RemoteService.StartRemoteSignIn:input_type -> syncr.v1.StartRemoteSignInRequest
+	10, // 29: syncr.v1.RemoteService.CompleteRemoteSignIn:input_type -> syncr.v1.CompleteRemoteSignInRequest
+	2,  // 30: syncr.v1.BackendService.ListBackends:output_type -> syncr.v1.ListBackendsResponse
+	17, // 31: syncr.v1.RemoteService.ListRemotes:output_type -> syncr.v1.ListRemotesResponse
+	19, // 32: syncr.v1.RemoteService.GetRemote:output_type -> syncr.v1.GetRemoteResponse
+	21, // 33: syncr.v1.RemoteService.CreateRemote:output_type -> syncr.v1.CreateRemoteResponse
+	23, // 34: syncr.v1.RemoteService.UpdateRemote:output_type -> syncr.v1.UpdateRemoteResponse
+	25, // 35: syncr.v1.RemoteService.DeleteRemote:output_type -> syncr.v1.DeleteRemoteResponse
+	9,  // 36: syncr.v1.RemoteService.StartRemoteSignIn:output_type -> syncr.v1.StartRemoteSignInResponse
+	11, // 37: syncr.v1.RemoteService.CompleteRemoteSignIn:output_type -> syncr.v1.CompleteRemoteSignInResponse
+	30, // [30:38] is the sub-list for method output_type
+	22, // [22:30] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_syncr_v1_remotes_proto_init() }
@@ -1610,7 +1969,7 @@ func file_syncr_v1_remotes_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_syncr_v1_remotes_proto_rawDesc), len(file_syncr_v1_remotes_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   23,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

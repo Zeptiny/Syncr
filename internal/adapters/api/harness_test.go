@@ -202,6 +202,15 @@ func newEnvServer(t *testing.T, configure func(*http.Server), mutate ...func(*De
 	if configure != nil {
 		configure(e.srv.Config)
 	}
+	// Runs after e.srv.Close (cleanups run last in, first out), when every
+	// handler has returned. A handler panic is a bug in the test or the
+	// code; a recovered nil dereference can also corrupt memory on
+	// windows/amd64 (golang/go#81238, #59), so it fails on every OS.
+	t.Cleanup(func() {
+		if logs := e.logs.String(); strings.Contains(logs, "api handler panicked") {
+			t.Errorf("a handler panicked (recoverHandler); logs:\n%s", logs)
+		}
+	})
 	e.srv.Start()
 	t.Cleanup(e.srv.Close)
 	e.worker = e.addWorker()

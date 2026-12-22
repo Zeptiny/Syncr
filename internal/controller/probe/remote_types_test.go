@@ -63,6 +63,7 @@ func TestRemoteTypesProbesPickByFeature(t *testing.T) {
 	var cases []tcase
 	for id, feature := range map[string]string{
 		"smb": link.FeatureRcloneSMB, "ftp": link.FeatureRcloneFTP, "azureblob": link.FeatureRcloneAzureBlob, "gcs": link.FeatureRcloneGCS,
+		"drive": link.FeatureRcloneDrive,
 	} {
 		cases = append(cases, tcase{id, func(f *fakeRemotes) domain.RemoteID { return f.typed(t, id) }, feature})
 	}

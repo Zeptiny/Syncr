@@ -30,8 +30,8 @@ import { invalidateService } from "@/lib/invalidate";
 import { pathCrumbs } from "@/lib/paths";
 import { isOnline } from "@/lib/workers";
 
+import { makeJobDraft } from "../jobs/drafts";
 import { DestinationPicker } from "./destination-picker";
-import { makeJobDraft } from "./job-drafts";
 import {
   conflictOptions,
   moveText,

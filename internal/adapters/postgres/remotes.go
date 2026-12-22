@@ -12,7 +12,6 @@ import (
 
 	"github.com/Zeptiny/Syncr/internal/adapters/postgres/db"
 	"github.com/Zeptiny/Syncr/internal/app/remotes"
-	"github.com/Zeptiny/Syncr/internal/backend"
 	"github.com/Zeptiny/Syncr/internal/domain"
 )
 
@@ -322,7 +321,7 @@ func remoteFrom(row db.Remote, members []db.UnionMember) (remotes.Remote, error)
 		if err := decodeID(&id, m.MemberRemoteID); err != nil {
 			return remotes.Remote{}, err
 		}
-		r.Members = append(r.Members, remotes.Member{RemoteID: id, Path: m.Path, Mode: backend.UnionMode(m.Mode)})
+		r.Members = append(r.Members, remotes.Member{RemoteID: id, Path: m.Path, Mode: remotes.UnionMode(m.Mode)})
 	}
 	return r, nil
 }

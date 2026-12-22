@@ -25,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import type { ResticDiffChange } from "@/gen/syncr/v1/link_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
+import { useBackendMap, useBackends } from "@/hooks/use-backends";
 import { fieldViolations } from "@/lib/errors";
 import { formatBytes, formatCount } from "@/lib/format";
 import { scanErrorText } from "@/lib/scans";
@@ -96,15 +97,20 @@ export function ComparePage({
     workerId: "",
   });
   const workers = useQuery(WorkerAdminService.method.listWorkers, {});
+  // Whether a worker's disk holds the repository (then a worker must be
+  // chosen) is known once the backend descriptors are: nothing runs before.
+  const backendsQ = useBackends();
+  const backends = useBackendMap();
   const repo = repoQ.data?.repository;
-  const local = isLocalRepository(repo);
+  const local = isLocalRepository(repo, backends);
   const list = snaps.data?.snapshots ?? [];
   const toSnap = to ? findSnapshot(list, to) : undefined;
   // Without "from", the previous snapshot of the newer one's host and paths.
   const fromId = from ?? (toSnap ? previousInGroup(list, toSnap)?.id : undefined);
   const fromSnap = fromId ? findSnapshot(list, fromId) : undefined;
   const requested = useRunRequested();
-  const ready = !!repo && !!fromId && !!to && fromId !== to && (!local || !!worker);
+  const ready =
+    !!repo && !!fromId && !!to && fromId !== to && (!!worker || (!!backendsQ.data && !local));
   const diff = useQuery(
     ResticService.method.compareSnapshots,
     {
@@ -135,7 +141,9 @@ export function ComparePage({
   const current: CompareSearch = { from: fromId, to, path, worker };
 
   if (repoQ.error) return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
-  if (!repo)
+  if (backendsQ.error)
+    return <ErrorState error={backendsQ.error} onRetry={() => void backendsQ.refetch()} />;
+  if (!repo || !backendsQ.data)
     return (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-8 w-72" />

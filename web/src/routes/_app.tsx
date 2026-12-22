@@ -2,6 +2,7 @@ import { createFileRoute, Outlet } from "@tanstack/react-router";
 
 import { AppShell } from "@/components/app/app-shell";
 import { requireSession } from "@/features/auth/guard";
+import { WhatsNewNotice } from "@/features/docs/whats-new";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context, location }) => ({
@@ -12,7 +13,7 @@ export const Route = createFileRoute("/_app")({
 
 function Layout() {
   return (
-    <AppShell>
+    <AppShell notice={<WhatsNewNotice />}>
       <Outlet />
     </AppShell>
   );

@@ -24,6 +24,7 @@ type remoteHandler struct {
 
 	remotes  RemoteService
 	backends *backend.Registry
+	signIn   SignInService
 	errs     errorMapper
 }
 
@@ -210,6 +211,7 @@ func remoteInputFromProto(in *syncrv1.RemoteInput) (remotes.Input, error) {
 		Options:      maps.Clone(in.GetOptions()),
 		Secrets:      maps.Clone(in.GetSecrets()),
 		ClearSecrets: slices.Clone(in.GetClearSecrets()),
+		OAuthGrant:   in.GetOauthGrant(),
 	}
 	var v domain.Validation
 	for i, m := range in.GetMembers() {

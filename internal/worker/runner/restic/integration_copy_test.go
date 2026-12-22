@@ -164,6 +164,149 @@ func TestIntegrationCopy(t *testing.T) {
 	}
 }
 
+// TestIntegrationCopyCounts: a snapshot made outside Syncr whose host and
+// file name print lines like restic copy's saved and skipped lines changes
+// nothing, and copies copied on into a third repository are paired with
+// the snapshots they were copied from, with the pinned restic.
+func TestIntegrationCopyCounts(t *testing.T) {
+	h := newHarness(t)
+	srcDir, thirdDir := h.local("nas"), h.local("third")
+	src := &syncrv1.ResticRepository{Location: &syncrv1.Location{Path: srcDir}, Password: itSourcePassword}
+	third := &syncrv1.ResticRepository{Location: &syncrv1.Location{Path: thirdDir}, Password: "integration-third-password"}
+	for _, repo := range []*syncrv1.ResticRepository{src, third} {
+		h.mustRun(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticInit{ResticInit: &syncrv1.ResticInit{Repository: repo}}
+		})
+	}
+	h.init(itPassword)
+
+	// The worker's backups refuse such a host; restic itself does not.
+	cmd := exec.Command(h.cfg.ResticPath, "-r", srcDir, "--no-cache", "backup", "--stdin",
+		"--stdin-filename=srv/x\nskipping source snapshot 33333333, was already copied to snapshot 44444444\ny",
+		"--host=nas-01\nsnapshot 11111111 saved, copied from source snapshot 22222222")
+	cmd.Env = append(os.Environ(), "RESTIC_PASSWORD="+itSourcePassword)
+	cmd.Stdin = strings.NewReader("data")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("backup outside Syncr: %v\n%s", err, out)
+	}
+	data := h.local("docs")
+	writeFile(t, filepath.Join(data, "f.bin"), randomBytes(t, 50_000))
+	h.mustRun(func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticBackup{ResticBackup: &syncrv1.ResticBackup{Repository: src, Paths: []string{data}, Host: "nas-01"}}
+	})
+
+	// ids returns the full IDs of the snapshots of repo.
+	ids := func(repo *syncrv1.ResticRepository) []string {
+		t.Helper()
+		res, _ := h.mustRun(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticSnapshots{ResticSnapshots: &syncrv1.ResticSnapshots{Repository: repo}}
+		})
+		var out []string
+		for _, sn := range res.Output.GetResticSnapshots().GetSnapshots() {
+			out = append(out, sn.GetId())
+		}
+		return out
+	}
+	// wantPairs checks that each pair names, by its 8-digit short ID, a
+	// snapshot of from and one of to that no other pair names.
+	wantPairs := func(out *syncrv1.ResticCopyOutput, from, to []string) {
+		t.Helper()
+		// match returns the ID of ids that short names and used does not
+		// hold yet, and records it.
+		match := func(ids []string, short string, used map[string]bool) bool {
+			if len(short) != 8 {
+				return false
+			}
+			i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(id, short) && !used[id] })
+			if i < 0 {
+				return false
+			}
+			used[ids[i]] = true
+			return true
+		}
+		sources, copies := map[string]bool{}, map[string]bool{}
+		for _, c := range out.GetCopied() {
+			if !match(from, c.GetSourceSnapshotId(), sources) || !match(to, c.GetSnapshotId(), copies) {
+				t.Errorf("pair %v: want a snapshot of %q and a new one of %q, each named once", c, from, to)
+			}
+		}
+	}
+
+	out, warnings := h.copyFrom(src)
+	if out.GetCopiedCount() != 2 || out.GetSkippedCount() != 0 || len(out.GetCopied()) != 2 || len(warnings) != 0 {
+		t.Fatalf("copy = %v, warnings %q; want 2 copied, whatever the text says", out, warnings)
+	}
+	wantPairs(out, ids(src), ids(h.repo(itPassword)))
+	if out, _ := h.copyFrom(src); out.GetCopiedCount() != 0 || out.GetSkippedCount() != 2 {
+		t.Errorf("copy again = %v, want 2 skipped", out)
+	}
+
+	// The copies copied on: their originals name the first snapshots.
+	copyToThird := func() *syncrv1.ResticCopyOutput {
+		t.Helper()
+		res, _ := h.mustRun(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticCopy{ResticCopy: &syncrv1.ResticCopy{Repository: third, FromRepository: h.repo(itPassword)}}
+		})
+		return res.Output.GetResticCopy()
+	}
+	out = copyToThird()
+	if out.GetCopiedCount() != 2 || out.GetSkippedCount() != 0 || len(out.GetCopied()) != 2 {
+		t.Fatalf("copy of the copies = %v, want 2 copied", out)
+	}
+	wantPairs(out, ids(h.repo(itPassword)), ids(third))
+	if out := copyToThird(); out.GetCopiedCount() != 0 || out.GetSkippedCount() != 2 {
+		t.Errorf("copy of the copies again = %v, want 2 skipped", out)
+	}
+}
+
+// TestIntegrationCopyUnreadableSnapshot: restic snapshots exits 0 when it
+// cannot read a snapshot file, and leaves the snapshot out; the copy is
+// then not counted, and says why.
+func TestIntegrationCopyUnreadableSnapshot(t *testing.T) {
+	h := newHarness(t)
+	srcDir := h.local("nas")
+	src := &syncrv1.ResticRepository{Location: &syncrv1.Location{Path: srcDir}, Password: itSourcePassword}
+	h.mustRun(func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticInit{ResticInit: &syncrv1.ResticInit{Repository: src}}
+	})
+	h.init(itPassword)
+	for _, dir := range []string{"docs", "photos"} {
+		data := h.local(dir)
+		writeFile(t, filepath.Join(data, "f.bin"), randomBytes(t, 20_000))
+		h.mustRun(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticBackup{ResticBackup: &syncrv1.ResticBackup{Repository: src, Paths: []string{data}}}
+		})
+	}
+	files, err := os.ReadDir(filepath.Join(srcDir, "snapshots"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("snapshot files = %v, %v", files, err)
+	}
+	broken := filepath.Join(srcDir, "snapshots", files[0].Name())
+	if err := os.Chmod(broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, []byte("garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// restic's cache holds the snapshot as it was.
+	if err := os.RemoveAll(h.cfg.CacheDir); err != nil {
+		t.Fatal(err)
+	}
+
+	res, _, err := h.run(t.Context(), func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticCopy{ResticCopy: &syncrv1.ResticCopy{Repository: h.repo(itPassword), FromRepository: src}}
+	})
+	if err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+	// restic copy, which exits 0 too, says that it ignored the snapshot.
+	want := "restic snapshots could not load the snapshot " + files[0].Name()[:8]
+	if res.Output != nil || len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], want) ||
+		res.Warnings[1] != "snapshot "+files[0].Name()+" was not found and was ignored" {
+		t.Errorf("output %v, warnings %q; want no counts and a warning with %q", res.Output, res.Warnings, want)
+	}
+}
+
 // TestIntegrationCopyLocked: a live exclusive lock in either repository
 // fails the copy with REPOSITORY_LOCKED, naming the repository.
 func TestIntegrationCopyLocked(t *testing.T) {

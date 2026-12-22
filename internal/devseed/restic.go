@@ -48,18 +48,21 @@ func (s *Seed) seedRepositories(ctx context.Context, now time.Time) error {
 			continue
 		}
 		// The change mark is set once the history exists (markSnapshotCaches).
-		if err := s.d.Store.ReplaceSnapshots(ctx, id, d.sourceTagged(s.Remotes).snapshots(now), false, now.Add(-d.refreshedAgo), restic.ChangeMark{}); err != nil {
+		if _, err := s.d.Store.ReplaceSnapshots(ctx, id, d.sourceTagged(s.Remotes).snapshots(now), false, now.Add(-d.refreshedAgo), restic.ChangeMark{}, stopped(now)); err != nil {
 			return fmt.Errorf("repository %q: snapshots: %w", d.name, err)
 		}
 	}
 	return nil
 }
 
+// stopped returns a clock that always reads now, the seed's time.
+func stopped(now time.Time) func() time.Time { return func() time.Time { return now } }
+
 // markSnapshotCaches stores each demo snapshot cache again with the change
 // mark a refresh at its time would have read: the history's jobs that
 // ended before it count, so only the ones that ended after it make the
 // cache out of date.
-func (s *Seed) markSnapshotCaches(ctx context.Context, _ time.Time) error {
+func (s *Seed) markSnapshotCaches(ctx context.Context, now time.Time) error {
 	for _, d := range demoRepos() {
 		id, ok := s.Repositories[d.name]
 		if !ok || !d.hasSnapshots() {
@@ -80,7 +83,8 @@ func (s *Seed) markSnapshotCaches(ctx context.Context, _ time.Time) error {
 		if err != nil {
 			return fmt.Errorf("repository %q: %w", d.name, err)
 		}
-		if err := s.d.Store.ReplaceSnapshots(ctx, id, list.Snapshots, list.Truncated, list.RefreshedAt, mark); err != nil {
+		// At the stored refresh time, so it replaces the cache.
+		if _, err := s.d.Store.ReplaceSnapshots(ctx, id, list.Snapshots, list.Truncated, list.RefreshedAt, mark, stopped(now)); err != nil {
 			return fmt.Errorf("repository %q: snapshots: %w", d.name, err)
 		}
 	}
@@ -107,7 +111,7 @@ func (s *Seed) seedRepoStats(ctx context.Context, now time.Time) error {
 		stats := restic.StatsSnapshot{
 			RawSizeBytes: st.GetTotalSizeBytes(), UncompressedSizeBytes: st.GetTotalUncompressedBytes(), BlobCount: st.GetTotalBlobCount(),
 		}
-		if err := s.d.Store.SetRepoStats(ctx, id, stats, at, mark); err != nil {
+		if err := s.d.Store.SetRepoStats(ctx, id, stats, at, mark, stopped(now)); err != nil {
 			return fmt.Errorf("repository %q: size: %w", d.name, err)
 		}
 	}

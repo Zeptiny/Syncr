@@ -22,6 +22,7 @@ to keep it, leave the field empty.
 | [Encrypted (crypt)](encrypted-remotes.md) | encryption on the worker, into another remote | **no** | no | no | 2.3.0 or later |
 | [FTP / FTPS](#ftp--ftps) | FTP servers, with or without TLS | **no** | yes | yes | 2.3.0 or later |
 | [Google Cloud Storage](#google-cloud-storage) | GCS buckets, with a service account key | yes (MD5) | yes | yes | 2.3.0 or later |
+| [Google Drive](#google-drive) | a Google Drive, signed in with a Google account | yes (MD5) | yes | yes | [see below](#older-workers) |
 | [Local directory](#local-directory) | a folder on the worker that runs the job | yes | yes | yes | all |
 | [SFTP](#sftp) | any server reachable over SSH | yes | yes | yes | all |
 | [SMB (Windows share)](#smb-windows-share) | Windows shares, Samba, NAS boxes | **no** | yes | yes | 2.3.0 or later |
@@ -313,6 +314,131 @@ Cloud Storage remote is refused.
 
 Google Cloud Storage keeps MD5 checksums.
 
+### Google Drive
+
+A Google Drive (My Drive or a shared drive), **signed in with a Google
+account**: the form has a **Sign in with Google** button instead of a
+password. It needs a Google OAuth client set up once by the controller's
+administrator ([below](#setting-up-google-sign-in)); without one, the
+button says that signing in is not set up and you can still
+[bring your own client](#your-own-oauth-client).
+
+| Field | What to enter |
+|---|---|
+| **Sign in with Google** | Opens Google's sign-in in a new window. Pick the account and allow access; the window closes and the form says **Signed in**. Save the remote to keep the sign-in. On an existing remote the button reads **Sign in again**: use it to switch accounts or after the access was removed. |
+| **Access** | **Only the files and folders Syncr creates** (recommended): Syncr sees nothing else in the Drive, and Google needs no review of the client. **Every file in the Drive**: needed to back up or copy files that other apps put there. Changing it needs signing in again. |
+| **Folder** | A folder of My Drive (or of the shared drive) that every path of this remote is under, such as `Backups/syncr`. Empty: the top of the Drive. |
+| **Root folder ID** (Advanced) | A folder's ID (the last part of its address in Drive) to use as the top instead. With **Only the files Syncr creates**, only a folder Syncr created works. |
+| **Shared drive ID** (Advanced) | A shared drive to use instead of My Drive. |
+| **Move deleted files to the trash** (Advanced) | **On by default:** files a sync or a prune deletes go to the Drive's trash (where they still count against the storage quota until it is emptied). Off: deleted for good. |
+| **Skip Google Docs** (Advanced) | Leave Docs, Sheets and Slides out. Otherwise they are copied as Office files (they have no size or checksum in Drive, so every sync copies them again). |
+| **OAuth client ID**, **OAuth client secret**, **OAuth token (JSON)** (Advanced) | Filled in by signing in, and never shown. Only for [your own OAuth client](#your-own-oauth-client). |
+
+If the sign-in window ends on an error page instead of closing (the
+browser could not reach the controller at the redirect URL, for example
+when you use Syncr through an SSH tunnel or another address than the one
+registered), copy that page's address from the window's address bar and
+paste it under **The window did not close?**: Syncr finishes the sign-in
+from it. A sign-in must be finished within 10 minutes, and saved with the
+remote within 30.
+
+**What Syncr stores.** Signing in stores, encrypted like any secret, the
+controller's client ID and secret and the account's token (with its
+refresh token) in the remote; the worker hands them to rclone, which
+renews the short-lived access token itself on each run. Signing in again
+replaces the token, also for the same account (and changing **Access**
+needs signing in again). Two-way syncs on the remote then start over: their
+next run is a resync, which copies back files deleted on one side since
+the last run. Backups of a folder of the remote that mirror it download
+the folder again. To take Syncr's access away, remove it in the Google
+account (**Security, Your connections to third-party apps & services**):
+jobs on the remote then fail until someone signs in again.
+
+Good to know:
+
+- With **Only the files and folders Syncr creates**, "files Syncr
+  creates" means files created through the controller's OAuth client
+  (Google counts them per Google Cloud project). Files you upload to the
+  same folder from the Drive website stay invisible to Syncr, and a new
+  OAuth client from another project does not see the files the old one
+  created: keep the client, or sign in with **Every file in the Drive**.
+- Google keeps at most 100 sign-ins (refresh tokens) per account and
+  client; the 101st silently ends the oldest. Every **Sign in with
+  Google** is one, also **Sign in again**, so signing in more than 100
+  times with one account stops the remotes signed in first until they
+  sign in again.
+- Drive allows about 750 GB of uploads per account and day; past it,
+  uploads fail until the next day.
+- Drive keeps MD5 checksums for ordinary files (not for Google Docs).
+
+#### Setting up Google sign-in
+
+Once per controller, in the [Google Cloud console](https://console.cloud.google.com/),
+with a Google account that may create projects (any personal account can):
+
+1. **Create a project** (or pick one), for example `syncr`.
+2. **APIs & Services, Library:** enable the **Google Drive API**.
+3. **Google Auth Platform** (formerly *OAuth consent screen*): get
+   started, give the app a name such as *Syncr* and a support e-mail,
+   and choose the audience: **External**, or **Internal** for a Google
+   Workspace organisation whose users are the only ones to sign in
+   (an internal app needs no publishing or verification and shows no
+   warning). For an external app, open **Audience** and **Publish app**
+   to put it **In production**. A client left in
+   *Testing* works only for the test users you list, and Google ends
+   their sign-ins after 7 days, so every Drive remote would need signing
+   in again each week.
+4. **Data access:** add the scope `.../auth/drive.file`. Add
+   `.../auth/drive` too only if users should be able to choose **Every
+   file in the Drive**; it is a *restricted* scope: until Google has
+   verified the app (which for this scope includes a paid security
+   assessment), users see a warning that the app is not verified, and an
+   unverified app can be used by at most 100 accounts. `drive.file` needs
+   no verification.
+5. **Clients, Create client:** application type **Web application**.
+   Under **Authorized redirect URIs**, add the controller's public URL
+   followed by `/oauth/callback`, such as
+   `https://syncr.example.com/oauth/callback`. Google accepts `http://`
+   only for `localhost`, and refuses a bare IP address (such as
+   `https://192.168.1.10/...`) and a host name without a public top-level
+   domain (such as `syncr.lan` or `nas.local`). If the controller has no
+   such address, see [without a public address](#without-a-public-address).
+6. Copy the client ID and secret into the controller's configuration
+   ([`oauth.google`](configuration.md#signing-in-to-remotes)) and restart
+   it.
+
+Open Syncr at the same address as the redirect URI (the same scheme,
+host and port) when you sign in: the sign-in window ends on that
+address and reports to the remote form only in the same browser at the
+same address. Otherwise the window says that no Syncr page answered:
+copy its address into **The window did not close?** in the form.
+
+#### Without a public address
+
+Register `http://localhost:8080/oauth/callback` (any port) as the
+redirect URI and set the same address as `oauth.google.redirect_url`.
+After the Google page, the sign-in window opens that address, which fails
+to load unless the controller happens to run there: copy the address from
+the window's address bar into **The window did not close?** in the remote
+form and choose **Finish sign-in**. The address holds a one-time code that
+only works for the sign-in that you started, for 10 minutes.
+
+#### Your own OAuth client
+
+Without the administrator's client, or to use another one, fill in the
+three Advanced fields yourself: the ID and secret of an OAuth client of
+your own (type **Desktop app** works), and in **OAuth token (JSON)** the
+token that `rclone authorize drive "<client ID>" "<client secret>"`
+prints on a computer with a browser (the JSON object between the arrows).
+That token grants **Every file in the Drive**; set **Access** to match.
+Signing in with the button later replaces all three.
+
+**What Syncr accepts.** The token must be one JSON object with a refresh
+token. The worker refuses Drive remotes that set rclone's own options for
+other token or authorization endpoints, client credentials, a service
+account or impersonation, so a remote cannot make the worker sign in
+anywhere but at Google, or as anyone but the account it names.
+
 ## Checksums
 
 A transfer can decide what changed by checksum, and a two-way sync can add
@@ -331,8 +457,8 @@ compares checksums is refused when it is saved.
 
 ![A copy from the SMB share "NAS share": checksum comparison is not offered](screenshots/remote-types/06-transfer-no-checksum.png)
 
-Types that do keep checksums do not all keep the same kind: S3 and Azure
-and Google Cloud Storage keep MD5, B2 SHA-1. A comparison by checksum
+Types that do keep checksums do not all keep the same kind: S3, Azure,
+Google Cloud Storage and Google Drive keep MD5, B2 SHA-1. A comparison by checksum
 uses one only when **both files have a checksum of the same kind**;
 otherwise a copy, sync or move compares the two files **by size only**.
 That is the case:
@@ -370,6 +496,10 @@ and:
 - folder listings, **Test remote** and folder sizes of such a remote pick
   only upgraded workers; with none online, they say the workers must be
   upgraded.
+
+Google Drive works the same way with the feature `rclone.backend.drive`,
+which workers report from the release that adds the type: older workers
+cannot run jobs on Drive remotes.
 
 Upgrade them with the command on the worker's page
 ([upgrading](upgrade.md)). Remotes of the other types work on every 2.x

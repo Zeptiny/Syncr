@@ -588,6 +588,16 @@ func TestResticDay2DescribeAndSummarize(t *testing.T) {
 			out:  &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticCopy{ResticCopy: &syncrv1.ResticCopyOutput{SkippedCount: 2}}},
 			want: []jobkind.Detail{{"Copied", "0 snapshots"}, {"Skipped", "2 snapshots"}},
 		},
+		{
+			// A failed copy's kept output never counts skips: none is shown.
+			name: "copy that kept what it saved",
+			kind: "restic_copy",
+			def:  copyDef(),
+			out: &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticCopy{ResticCopy: &syncrv1.ResticCopyOutput{
+				Copied: []*syncrv1.ResticCopiedSnapshot{{SourceSnapshotId: "721cdc09", SnapshotId: "bebc8295"}, {SourceSnapshotId: "5d2f0b1c", SnapshotId: "9a8e7f60"}}, CopiedCount: 2,
+			}}},
+			want: []jobkind.Detail{{"Copied", "2 snapshots"}},
+		},
 	}
 	for _, tt := range summarizeTests {
 		t.Run(tt.name, func(t *testing.T) {

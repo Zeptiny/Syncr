@@ -1,11 +1,16 @@
 package remotes
 
 import (
+	"slices"
 	"time"
 
 	"github.com/Zeptiny/Syncr/internal/backend"
 	"github.com/Zeptiny/Syncr/internal/domain"
 )
+
+// UnionMode is a union member's access mode (re-exported so store adapters
+// implement remotes.Repository without importing internal/backend).
+type UnionMode = backend.UnionMode
 
 // Remote is a configured remote.
 type Remote struct {
@@ -85,6 +90,14 @@ type Input struct {
 	// Wrapped is where a wrapper remote stores its data (required for a
 	// wrapper type, refused for any other); it may change on update.
 	Wrapped Wrapped
+	// OAuthGrant names a finished sign-in (Deps.OAuth) of a type whose
+	// credentials come from one (backend.OAuther): its secrets replace the
+	// type's OAuth secret fields and its scope must be the scope option's.
+	// Required to create such a remote through the UI's sign-in; an API
+	// client may instead type those secrets (its own OAuth client). On
+	// update it reconnects the remote; without it the scope option cannot
+	// change unless a new token is typed. Refused for other types.
+	OAuthGrant string
 }
 
 // Resolved is a remote ready for a job: its rclone remote with decrypted
@@ -111,6 +124,11 @@ type Resolved struct {
 type Info struct {
 	// Type is the backend type ID.
 	Type string
+	// BackendTypes are every backend type ID this remote uses on a worker:
+	// its own Type plus its union members' types and its wrapped remote's
+	// type, sorted and without duplicates. Use AllBackendTypes to fall back
+	// to Type when a caller only set Type.
+	BackendTypes []string
 	// Wrapped is where a wrapper remote stores its data; zero for other
 	// types.
 	Wrapped Wrapped
@@ -118,6 +136,18 @@ type Info struct {
 	// longer available. A union whose members include one that keeps no
 	// checksums has NoChecksum set too.
 	Capabilities backend.Capabilities
+}
+
+// AllBackendTypes returns every backend type ID i represents (BackendTypes
+// when populated, otherwise Type alone if set).
+func (i Info) AllBackendTypes() []string {
+	if len(i.BackendTypes) > 0 {
+		return slices.Clone(i.BackendTypes)
+	}
+	if i.Type != "" {
+		return []string{i.Type}
+	}
+	return nil
 }
 
 // Ref names a remote for display, e.g. in a job's details. It may be

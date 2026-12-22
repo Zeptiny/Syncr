@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { JobSchema, JobStatus, type RunJobRequest } from "@/gen/syncr/v1/api_pb";
+import { ResticCopyOutputSchema } from "@/gen/syncr/v1/link_pb";
 import type { CreateScheduleRequest } from "@/gen/syncr/v1/schedules_pb";
 import * as copyMock from "@/mock/copy";
 import * as m5 from "@/mock/m5";
@@ -13,6 +14,7 @@ import { m5Api } from "@/test/m5-api";
 import { renderApp, renderWithProviders } from "@/test/render";
 
 import { matches, searchText } from "../schedules/list";
+import { CopyCard } from "./job-output";
 import { JobsTable } from "./jobs-table";
 
 const now = Date.now();
@@ -224,6 +226,34 @@ describe("copies on the job page", { timeout: 30_000 }, () => {
       `/jobs/new?from=${copyMock.ids.firstCopy}`,
     );
     expect(main.getByRole("link", { name: /^Schedule$/ })).toBeInTheDocument();
+  });
+
+  it("shows no skipped count for a copy that failed, which the worker cannot tell", () => {
+    const out = create(ResticCopyOutputSchema, {
+      copied: [{ sourceSnapshotId: "f69a9dd3", snapshotId: "6ca9f10f" }],
+      copiedCount: 1,
+    });
+    const job = (status: JobStatus) =>
+      create(JobSchema, {
+        id: "0195f0a4-3b7c-7d1e-9f00-00000000c0f1",
+        kind: "restic_copy",
+        status,
+        repository: { id: copyMock.ids.offsite, name: "Offsite B2" },
+        sourceRepository: { id: m5.ids.nasDocs, name: "NAS documents" },
+      });
+    const failed = renderWithProviders(<CopyCard out={out} job={job(JobStatus.FAILED)} />);
+    const card = screen.getByRole("heading", { name: "Copy result" }).closest("section")!;
+    expect(card).toHaveTextContent("Copied1snapshot");
+    expect(card).not.toHaveTextContent("Skipped");
+    expect(card).toHaveTextContent(
+      "The copy stopped, after it had saved this snapshot in Offsite B2: it is complete.",
+    );
+    failed.unmount();
+
+    renderWithProviders(<CopyCard out={out} job={job(JobStatus.SUCCEEDED)} />);
+    expect(
+      screen.getByRole("heading", { name: "Copy result" }).closest("section")!,
+    ).toHaveTextContent("Skipped0already in the destination");
   });
 
   it("says when every snapshot was already there", async () => {

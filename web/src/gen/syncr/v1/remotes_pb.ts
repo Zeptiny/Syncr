@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file syncr/v1/remotes.proto.
  */
 export const file_syncr_v1_remotes: GenFile = /*@__PURE__*/
-  fileDesc("ChZzeW5jci92MS9yZW1vdGVzLnByb3RvEghzeW5jci52MSIVChNMaXN0QmFja2VuZHNSZXF1ZXN0IjsKFExpc3RCYWNrZW5kc1Jlc3BvbnNlEiMKCGJhY2tlbmRzGAEgAygLMhEuc3luY3IudjEuQmFja2VuZCKcAQoHQmFja2VuZBIKCgJpZBgBIAEoCRINCgVsYWJlbBgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRImCgZmaWVsZHMYBCADKAsyFi5zeW5jci52MS5CYWNrZW5kRmllbGQSMwoMY2FwYWJpbGl0aWVzGAUgASgLMh0uc3luY3IudjEuQmFja2VuZENhcGFiaWxpdGllc0oECAYQECL5AQoMQmFja2VuZEZpZWxkEgwKBG5hbWUYASABKAkSDQoFbGFiZWwYAiABKAkSDAoEaGVscBgDIAEoCRITCgtwbGFjZWhvbGRlchgEIAEoCRIhCgRraW5kGAUgASgOMhMuc3luY3IudjEuRmllbGRLaW5kEhAKCHJlcXVpcmVkGAYgASgIEg4KBnNlY3JldBgHIAEoCBIQCghhZHZhbmNlZBgIIAEoCBIVCg1kZWZhdWx0X3ZhbHVlGAkgASgJEiYKB2Nob2ljZXMYCiADKAsyFS5zeW5jci52MS5GaWVsZENob2ljZRINCgVmaXhlZBgLIAEoCEoECAwQFCIrCgtGaWVsZENob2ljZRINCgV2YWx1ZRgBIAEoCRINCgVsYWJlbBgCIAEoCSKQAQoTQmFja2VuZENhcGFiaWxpdGllcxINCgVsb2NhbBgBIAEoCBINCgV1bmlvbhgCIAEoCBIUCgx1bmlvbl9tZW1iZXIYAyABKAgSGQoRcmVzdGljX3JlcG9zaXRvcnkYBCABKAgSDwoHd3JhcHBlchgFIAEoCBITCgtub19jaGVja3N1bRgGIAEoCEoECAcQECKiAwoGUmVtb3RlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSFAoMYmFja2VuZF90eXBlGAMgASgJEi4KB29wdGlvbnMYBCADKAsyHS5zeW5jci52MS5SZW1vdGUuT3B0aW9uc0VudHJ5EhMKC3NlY3JldHNfc2V0GAUgAygJEiYKB21lbWJlcnMYBiADKAsyFS5zeW5jci52MS5Vbmlvbk1lbWJlchIWCg51c2VkX2J5X3VuaW9ucxgHIAMoCRIuCgpjcmVhdGVkX2F0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIPCgd2ZXJzaW9uGAogASgDEigKB3dyYXBwZWQYCyABKAsyFy5zeW5jci52MS5XcmFwcGVkUmVtb3RlEhIKCndyYXBwZWRfYnkYDCADKAkaLgoMT3B0aW9uc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAFKBAgNEBQi6gIKC1JlbW90ZUlucHV0EgwKBG5hbWUYASABKAkSFAoMYmFja2VuZF90eXBlGAIgASgJEjMKB29wdGlvbnMYAyADKAsyIi5zeW5jci52MS5SZW1vdGVJbnB1dC5PcHRpb25zRW50cnkSMwoHc2VjcmV0cxgEIAMoCzIiLnN5bmNyLnYxLlJlbW90ZUlucHV0LlNlY3JldHNFbnRyeRIVCg1jbGVhcl9zZWNyZXRzGAUgAygJEiYKB21lbWJlcnMYBiADKAsyFS5zeW5jci52MS5Vbmlvbk1lbWJlchIoCgd3cmFwcGVkGAcgASgLMhcuc3luY3IudjEuV3JhcHBlZFJlbW90ZRouCgxPcHRpb25zRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ARouCgxTZWNyZXRzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUoECAgQECI2Cg1XcmFwcGVkUmVtb3RlEhEKCXJlbW90ZV9pZBgBIAEoCRIMCgRwYXRoGAIgASgJSgQIAxAKIl8KC1VuaW9uTWVtYmVyEhEKCXJlbW90ZV9pZBgBIAEoCRIMCgRwYXRoGAIgASgJEikKBG1vZGUYAyABKA4yGy5zeW5jci52MS5VbmlvblVwc3RyZWFtTW9kZUoECAQQCiIqChJMaXN0UmVtb3Rlc1JlcXVlc3QSFAoMYmFja2VuZF90eXBlGAEgASgJIjgKE0xpc3RSZW1vdGVzUmVzcG9uc2USIQoHcmVtb3RlcxgBIAMoCzIQLnN5bmNyLnYxLlJlbW90ZSIlChBHZXRSZW1vdGVSZXF1ZXN0EhEKCXJlbW90ZV9pZBgBIAEoCSI1ChFHZXRSZW1vdGVSZXNwb25zZRIgCgZyZW1vdGUYASABKAsyEC5zeW5jci52MS5SZW1vdGUiOwoTQ3JlYXRlUmVtb3RlUmVxdWVzdBIkCgVpbnB1dBgBIAEoCzIVLnN5bmNyLnYxLlJlbW90ZUlucHV0IjgKFENyZWF0ZVJlbW90ZVJlc3BvbnNlEiAKBnJlbW90ZRgBIAEoCzIQLnN5bmNyLnYxLlJlbW90ZSJfChNVcGRhdGVSZW1vdGVSZXF1ZXN0EhEKCXJlbW90ZV9pZBgBIAEoCRIPCgd2ZXJzaW9uGAIgASgDEiQKBWlucHV0GAMgASgLMhUuc3luY3IudjEuUmVtb3RlSW5wdXQiOAoUVXBkYXRlUmVtb3RlUmVzcG9uc2USIAoGcmVtb3RlGAEgASgLMhAuc3luY3IudjEuUmVtb3RlIigKE0RlbGV0ZVJlbW90ZVJlcXVlc3QSEQoJcmVtb3RlX2lkGAEgASgJIhYKFERlbGV0ZVJlbW90ZVJlc3BvbnNlKsEBCglGaWVsZEtpbmQSGgoWRklFTERfS0lORF9VTlNQRUNJRklFRBAAEhUKEUZJRUxEX0tJTkRfU1RSSU5HEAESEwoPRklFTERfS0lORF9URVhUEAISEgoORklFTERfS0lORF9JTlQQAxITCg9GSUVMRF9LSU5EX0JPT0wQBBITCg9GSUVMRF9LSU5EX0VOVU0QBRIWChJGSUVMRF9LSU5EX01FTUJFUlMQBhIWChJGSUVMRF9LSU5EX1dSQVBQRUQQBzJkCg5CYWNrZW5kU2VydmljZRJSCgxMaXN0QmFja2VuZHMSHS5zeW5jci52MS5MaXN0QmFja2VuZHNSZXF1ZXN0Gh4uc3luY3IudjEuTGlzdEJhY2tlbmRzUmVzcG9uc2UiA5ACATKhAwoNUmVtb3RlU2VydmljZRJPCgtMaXN0UmVtb3RlcxIcLnN5bmNyLnYxLkxpc3RSZW1vdGVzUmVxdWVzdBodLnN5bmNyLnYxLkxpc3RSZW1vdGVzUmVzcG9uc2UiA5ACARJJCglHZXRSZW1vdGUSGi5zeW5jci52MS5HZXRSZW1vdGVSZXF1ZXN0Ghsuc3luY3IudjEuR2V0UmVtb3RlUmVzcG9uc2UiA5ACARJPCgxDcmVhdGVSZW1vdGUSHS5zeW5jci52MS5DcmVhdGVSZW1vdGVSZXF1ZXN0Gh4uc3luY3IudjEuQ3JlYXRlUmVtb3RlUmVzcG9uc2UiABJPCgxVcGRhdGVSZW1vdGUSHS5zeW5jci52MS5VcGRhdGVSZW1vdGVSZXF1ZXN0Gh4uc3luY3IudjEuVXBkYXRlUmVtb3RlUmVzcG9uc2UiABJSCgxEZWxldGVSZW1vdGUSHS5zeW5jci52MS5EZWxldGVSZW1vdGVSZXF1ZXN0Gh4uc3luY3IudjEuRGVsZXRlUmVtb3RlUmVzcG9uc2UiA5ACAkKPAQoMY29tLnN5bmNyLnYxQgxSZW1vdGVzUHJvdG9QAVowZ2l0aHViLmNvbS9aZXB0aW55L1N5bmNyL2dlbi9nby9zeW5jci92MTtzeW5jcnYxogIDU1hYqgIIU3luY3IuVjHKAghTeW5jclxWMeICFFN5bmNyXFYxXEdQQk1ldGFkYXRh6gIJU3luY3I6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_syncr_v1_link]);
+  fileDesc("ChZzeW5jci92MS9yZW1vdGVzLnByb3RvEghzeW5jci52MSIVChNMaXN0QmFja2VuZHNSZXF1ZXN0IjsKFExpc3RCYWNrZW5kc1Jlc3BvbnNlEiMKCGJhY2tlbmRzGAEgAygLMhEuc3luY3IudjEuQmFja2VuZCLGAQoHQmFja2VuZBIKCgJpZBgBIAEoCRINCgVsYWJlbBgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCRImCgZmaWVsZHMYBCADKAsyFi5zeW5jci52MS5CYWNrZW5kRmllbGQSMwoMY2FwYWJpbGl0aWVzGAUgASgLMh0uc3luY3IudjEuQmFja2VuZENhcGFiaWxpdGllcxIoCgdzaWduX2luGAYgASgLMhcuc3luY3IudjEuQmFja2VuZFNpZ25JbkoECAcQECJmCg1CYWNrZW5kU2lnbkluEhAKCHByb3ZpZGVyGAEgASgJEhUKDXNlY3JldF9maWVsZHMYAiADKAkSEwoLc2NvcGVfZmllbGQYAyABKAkSEQoJYXZhaWxhYmxlGAQgASgISgQIBRALIvkBCgxCYWNrZW5kRmllbGQSDAoEbmFtZRgBIAEoCRINCgVsYWJlbBgCIAEoCRIMCgRoZWxwGAMgASgJEhMKC3BsYWNlaG9sZGVyGAQgASgJEiEKBGtpbmQYBSABKA4yEy5zeW5jci52MS5GaWVsZEtpbmQSEAoIcmVxdWlyZWQYBiABKAgSDgoGc2VjcmV0GAcgASgIEhAKCGFkdmFuY2VkGAggASgIEhUKDWRlZmF1bHRfdmFsdWUYCSABKAkSJgoHY2hvaWNlcxgKIAMoCzIVLnN5bmNyLnYxLkZpZWxkQ2hvaWNlEg0KBWZpeGVkGAsgASgISgQIDBAUIisKC0ZpZWxkQ2hvaWNlEg0KBXZhbHVlGAEgASgJEg0KBWxhYmVsGAIgASgJIpABChNCYWNrZW5kQ2FwYWJpbGl0aWVzEg0KBWxvY2FsGAEgASgIEg0KBXVuaW9uGAIgASgIEhQKDHVuaW9uX21lbWJlchgDIAEoCBIZChFyZXN0aWNfcmVwb3NpdG9yeRgEIAEoCBIPCgd3cmFwcGVyGAUgASgIEhMKC25vX2NoZWNrc3VtGAYgASgISgQIBxAQIj8KGFN0YXJ0UmVtb3RlU2lnbkluUmVxdWVzdBIUCgxiYWNrZW5kX3R5cGUYASABKAkSDQoFc2NvcGUYAiABKAkiWwoZU3RhcnRSZW1vdGVTaWduSW5SZXNwb25zZRIZChFhdXRob3JpemF0aW9uX3VybBgBIAEoCRINCgVzdGF0ZRgCIAEoCRIUCgxyZWRpcmVjdF91cmwYAyABKAkiMwobQ29tcGxldGVSZW1vdGVTaWduSW5SZXF1ZXN0EhQKDGNhbGxiYWNrX3VybBgBIAEoCSJCChxDb21wbGV0ZVJlbW90ZVNpZ25JblJlc3BvbnNlEhMKC29hdXRoX2dyYW50GAEgASgJEg0KBXN0YXRlGAIgASgJIqIDCgZSZW1vdGUSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIUCgxiYWNrZW5kX3R5cGUYAyABKAkSLgoHb3B0aW9ucxgEIAMoCzIdLnN5bmNyLnYxLlJlbW90ZS5PcHRpb25zRW50cnkSEwoLc2VjcmV0c19zZXQYBSADKAkSJgoHbWVtYmVycxgGIAMoCzIVLnN5bmNyLnYxLlVuaW9uTWVtYmVyEhYKDnVzZWRfYnlfdW5pb25zGAcgAygJEi4KCmNyZWF0ZWRfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnVwZGF0ZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB3ZlcnNpb24YCiABKAMSKAoHd3JhcHBlZBgLIAEoCzIXLnN5bmNyLnYxLldyYXBwZWRSZW1vdGUSEgoKd3JhcHBlZF9ieRgMIAMoCRouCgxPcHRpb25zRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUoECA0QFCL/AgoLUmVtb3RlSW5wdXQSDAoEbmFtZRgBIAEoCRIUCgxiYWNrZW5kX3R5cGUYAiABKAkSMwoHb3B0aW9ucxgDIAMoCzIiLnN5bmNyLnYxLlJlbW90ZUlucHV0Lk9wdGlvbnNFbnRyeRIzCgdzZWNyZXRzGAQgAygLMiIuc3luY3IudjEuUmVtb3RlSW5wdXQuU2VjcmV0c0VudHJ5EhUKDWNsZWFyX3NlY3JldHMYBSADKAkSJgoHbWVtYmVycxgGIAMoCzIVLnN5bmNyLnYxLlVuaW9uTWVtYmVyEigKB3dyYXBwZWQYByABKAsyFy5zeW5jci52MS5XcmFwcGVkUmVtb3RlEhMKC29hdXRoX2dyYW50GAggASgJGi4KDE9wdGlvbnNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBGi4KDFNlY3JldHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBSgQICRAQIjYKDVdyYXBwZWRSZW1vdGUSEQoJcmVtb3RlX2lkGAEgASgJEgwKBHBhdGgYAiABKAlKBAgDEAoiXwoLVW5pb25NZW1iZXISEQoJcmVtb3RlX2lkGAEgASgJEgwKBHBhdGgYAiABKAkSKQoEbW9kZRgDIAEoDjIbLnN5bmNyLnYxLlVuaW9uVXBzdHJlYW1Nb2RlSgQIBBAKIioKEkxpc3RSZW1vdGVzUmVxdWVzdBIUCgxiYWNrZW5kX3R5cGUYASABKAkiOAoTTGlzdFJlbW90ZXNSZXNwb25zZRIhCgdyZW1vdGVzGAEgAygLMhAuc3luY3IudjEuUmVtb3RlIiUKEEdldFJlbW90ZVJlcXVlc3QSEQoJcmVtb3RlX2lkGAEgASgJIjUKEUdldFJlbW90ZVJlc3BvbnNlEiAKBnJlbW90ZRgBIAEoCzIQLnN5bmNyLnYxLlJlbW90ZSI7ChNDcmVhdGVSZW1vdGVSZXF1ZXN0EiQKBWlucHV0GAEgASgLMhUuc3luY3IudjEuUmVtb3RlSW5wdXQiOAoUQ3JlYXRlUmVtb3RlUmVzcG9uc2USIAoGcmVtb3RlGAEgASgLMhAuc3luY3IudjEuUmVtb3RlIl8KE1VwZGF0ZVJlbW90ZVJlcXVlc3QSEQoJcmVtb3RlX2lkGAEgASgJEg8KB3ZlcnNpb24YAiABKAMSJAoFaW5wdXQYAyABKAsyFS5zeW5jci52MS5SZW1vdGVJbnB1dCI4ChRVcGRhdGVSZW1vdGVSZXNwb25zZRIgCgZyZW1vdGUYASABKAsyEC5zeW5jci52MS5SZW1vdGUiKAoTRGVsZXRlUmVtb3RlUmVxdWVzdBIRCglyZW1vdGVfaWQYASABKAkiFgoURGVsZXRlUmVtb3RlUmVzcG9uc2UqwQEKCUZpZWxkS2luZBIaChZGSUVMRF9LSU5EX1VOU1BFQ0lGSUVEEAASFQoRRklFTERfS0lORF9TVFJJTkcQARITCg9GSUVMRF9LSU5EX1RFWFQQAhISCg5GSUVMRF9LSU5EX0lOVBADEhMKD0ZJRUxEX0tJTkRfQk9PTBAEEhMKD0ZJRUxEX0tJTkRfRU5VTRAFEhYKEkZJRUxEX0tJTkRfTUVNQkVSUxAGEhYKEkZJRUxEX0tJTkRfV1JBUFBFRBAHMmQKDkJhY2tlbmRTZXJ2aWNlElIKDExpc3RCYWNrZW5kcxIdLnN5bmNyLnYxLkxpc3RCYWNrZW5kc1JlcXVlc3QaHi5zeW5jci52MS5MaXN0QmFja2VuZHNSZXNwb25zZSIDkAIBMuoECg1SZW1vdGVTZXJ2aWNlEk8KC0xpc3RSZW1vdGVzEhwuc3luY3IudjEuTGlzdFJlbW90ZXNSZXF1ZXN0Gh0uc3luY3IudjEuTGlzdFJlbW90ZXNSZXNwb25zZSIDkAIBEkkKCUdldFJlbW90ZRIaLnN5bmNyLnYxLkdldFJlbW90ZVJlcXVlc3QaGy5zeW5jci52MS5HZXRSZW1vdGVSZXNwb25zZSIDkAIBEk8KDENyZWF0ZVJlbW90ZRIdLnN5bmNyLnYxLkNyZWF0ZVJlbW90ZVJlcXVlc3QaHi5zeW5jci52MS5DcmVhdGVSZW1vdGVSZXNwb25zZSIAEk8KDFVwZGF0ZVJlbW90ZRIdLnN5bmNyLnYxLlVwZGF0ZVJlbW90ZVJlcXVlc3QaHi5zeW5jci52MS5VcGRhdGVSZW1vdGVSZXNwb25zZSIAElIKDERlbGV0ZVJlbW90ZRIdLnN5bmNyLnYxLkRlbGV0ZVJlbW90ZVJlcXVlc3QaHi5zeW5jci52MS5EZWxldGVSZW1vdGVSZXNwb25zZSIDkAICEl4KEVN0YXJ0UmVtb3RlU2lnbkluEiIuc3luY3IudjEuU3RhcnRSZW1vdGVTaWduSW5SZXF1ZXN0GiMuc3luY3IudjEuU3RhcnRSZW1vdGVTaWduSW5SZXNwb25zZSIAEmcKFENvbXBsZXRlUmVtb3RlU2lnbkluEiUuc3luY3IudjEuQ29tcGxldGVSZW1vdGVTaWduSW5SZXF1ZXN0GiYuc3luY3IudjEuQ29tcGxldGVSZW1vdGVTaWduSW5SZXNwb25zZSIAQo8BCgxjb20uc3luY3IudjFCDFJlbW90ZXNQcm90b1ABWjBnaXRodWIuY29tL1plcHRpbnkvU3luY3IvZ2VuL2dvL3N5bmNyL3YxO3N5bmNydjGiAgNTWFiqAghTeW5jci5WMcoCCFN5bmNyXFYx4gIUU3luY3JcVjFcR1BCTWV0YWRhdGHqAglTeW5jcjo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_syncr_v1_link]);
 
 /**
  * ListBackendsRequest is empty.
@@ -90,6 +90,14 @@ export type Backend = Message<"syncr.v1.Backend"> & {
    * @generated from field: syncr.v1.BackendCapabilities capabilities = 5;
    */
   capabilities?: BackendCapabilities | undefined;
+
+  /**
+   * Set for a type whose credentials come from signing in to an account
+   * (Google Drive): the form shows a sign-in instead of its secret fields.
+   *
+   * @generated from field: syncr.v1.BackendSignIn sign_in = 6;
+   */
+  signIn?: BackendSignIn | undefined;
 };
 
 /**
@@ -98,6 +106,54 @@ export type Backend = Message<"syncr.v1.Backend"> & {
  */
 export const BackendSchema: GenMessage<Backend> = /*@__PURE__*/
   messageDesc(file_syncr_v1_remotes, 2);
+
+/**
+ * BackendSignIn describes how a backend type signs in to an account with
+ * OAuth 2.0 (RemoteService.StartRemoteSignIn).
+ *
+ * @generated from message syncr.v1.BackendSignIn
+ */
+export type BackendSignIn = Message<"syncr.v1.BackendSignIn"> & {
+  /**
+   * The account provider, e.g. "google".
+   *
+   * @generated from field: string provider = 1;
+   */
+  provider: string;
+
+  /**
+   * The secret fields the sign-in sets (the client ID, the client secret
+   * and the token): the form shows them only under Advanced options,
+   * optional.
+   *
+   * @generated from field: repeated string secret_fields = 2;
+   */
+  secretFields: string[];
+
+  /**
+   * The enum option field that picks the access the sign-in asks for;
+   * changing it needs a new sign-in.
+   *
+   * @generated from field: string scope_field = 3;
+   */
+  scopeField: string;
+
+  /**
+   * Whether this controller has an OAuth client for the provider. When
+   * false, StartRemoteSignIn fails with FAILED_PRECONDITION and the form
+   * tells the user to ask the administrator to configure one.
+   *
+   * @generated from field: bool available = 4;
+   */
+  available: boolean;
+};
+
+/**
+ * Describes the message syncr.v1.BackendSignIn.
+ * Use `create(BackendSignInSchema)` to create a new message.
+ */
+export const BackendSignInSchema: GenMessage<BackendSignIn> = /*@__PURE__*/
+  messageDesc(file_syncr_v1_remotes, 3);
 
 /**
  * BackendField describes one configuration field of a backend type. It also
@@ -198,7 +254,7 @@ export type BackendField = Message<"syncr.v1.BackendField"> & {
  * Use `create(BackendFieldSchema)` to create a new message.
  */
 export const BackendFieldSchema: GenMessage<BackendField> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 3);
+  messageDesc(file_syncr_v1_remotes, 4);
 
 /**
  * FieldChoice is one allowed value of an ENUM field.
@@ -226,7 +282,7 @@ export type FieldChoice = Message<"syncr.v1.FieldChoice"> & {
  * Use `create(FieldChoiceSchema)` to create a new message.
  */
 export const FieldChoiceSchema: GenMessage<FieldChoice> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 4);
+  messageDesc(file_syncr_v1_remotes, 5);
 
 /**
  * BackendCapabilities say what remotes of a backend type can be used for.
@@ -289,7 +345,115 @@ export type BackendCapabilities = Message<"syncr.v1.BackendCapabilities"> & {
  * Use `create(BackendCapabilitiesSchema)` to create a new message.
  */
 export const BackendCapabilitiesSchema: GenMessage<BackendCapabilities> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 5);
+  messageDesc(file_syncr_v1_remotes, 6);
+
+/**
+ * @generated from message syncr.v1.StartRemoteSignInRequest
+ */
+export type StartRemoteSignInRequest = Message<"syncr.v1.StartRemoteSignInRequest"> & {
+  /**
+   * A backend type with Backend.sign_in.
+   *
+   * @generated from field: string backend_type = 1;
+   */
+  backendType: string;
+
+  /**
+   * The scope option's value (Backend.sign_in.scope_field); empty for its
+   * default.
+   *
+   * @generated from field: string scope = 2;
+   */
+  scope: string;
+};
+
+/**
+ * Describes the message syncr.v1.StartRemoteSignInRequest.
+ * Use `create(StartRemoteSignInRequestSchema)` to create a new message.
+ */
+export const StartRemoteSignInRequestSchema: GenMessage<StartRemoteSignInRequest> = /*@__PURE__*/
+  messageDesc(file_syncr_v1_remotes, 7);
+
+/**
+ * @generated from message syncr.v1.StartRemoteSignInResponse
+ */
+export type StartRemoteSignInResponse = Message<"syncr.v1.StartRemoteSignInResponse"> & {
+  /**
+   * The provider's address to open.
+   *
+   * @generated from field: string authorization_url = 1;
+   */
+  authorizationUrl: string;
+
+  /**
+   * Identifies the sign-in; the sign-in page reports its grant with it.
+   *
+   * @generated from field: string state = 2;
+   */
+  state: string;
+
+  /**
+   * Where the provider sends the browser afterwards. When it is not the
+   * controller's own sign-in page, the user copies that address into
+   * CompleteRemoteSignIn.
+   *
+   * @generated from field: string redirect_url = 3;
+   */
+  redirectUrl: string;
+};
+
+/**
+ * Describes the message syncr.v1.StartRemoteSignInResponse.
+ * Use `create(StartRemoteSignInResponseSchema)` to create a new message.
+ */
+export const StartRemoteSignInResponseSchema: GenMessage<StartRemoteSignInResponse> = /*@__PURE__*/
+  messageDesc(file_syncr_v1_remotes, 8);
+
+/**
+ * @generated from message syncr.v1.CompleteRemoteSignInRequest
+ */
+export type CompleteRemoteSignInRequest = Message<"syncr.v1.CompleteRemoteSignInRequest"> & {
+  /**
+   * The whole address the provider sent the browser to (with its state and
+   * code).
+   *
+   * @generated from field: string callback_url = 1;
+   */
+  callbackUrl: string;
+};
+
+/**
+ * Describes the message syncr.v1.CompleteRemoteSignInRequest.
+ * Use `create(CompleteRemoteSignInRequestSchema)` to create a new message.
+ */
+export const CompleteRemoteSignInRequestSchema: GenMessage<CompleteRemoteSignInRequest> = /*@__PURE__*/
+  messageDesc(file_syncr_v1_remotes, 9);
+
+/**
+ * @generated from message syncr.v1.CompleteRemoteSignInResponse
+ */
+export type CompleteRemoteSignInResponse = Message<"syncr.v1.CompleteRemoteSignInResponse"> & {
+  /**
+   * The grant, for RemoteInput.oauth_grant.
+   *
+   * @generated from field: string oauth_grant = 1;
+   */
+  oauthGrant: string;
+
+  /**
+   * The sign-in's state (StartRemoteSignInResponse.state).
+   *
+   * @generated from field: string state = 2;
+   */
+  state: string;
+};
+
+/**
+ * Describes the message syncr.v1.CompleteRemoteSignInResponse.
+ * Use `create(CompleteRemoteSignInResponseSchema)` to create a new message.
+ */
+export const CompleteRemoteSignInResponseSchema: GenMessage<CompleteRemoteSignInResponse> = /*@__PURE__*/
+  messageDesc(file_syncr_v1_remotes, 10);
 
 /**
  * Remote is a configured remote. Secret values are never returned.
@@ -387,7 +551,7 @@ export type Remote = Message<"syncr.v1.Remote"> & {
  * Use `create(RemoteSchema)` to create a new message.
  */
 export const RemoteSchema: GenMessage<Remote> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 6);
+  messageDesc(file_syncr_v1_remotes, 11);
 
 /**
  * RemoteInput is the configuration of a remote to create or update.
@@ -449,6 +613,20 @@ export type RemoteInput = Message<"syncr.v1.RemoteInput"> & {
    * @generated from field: syncr.v1.WrappedRemote wrapped = 7;
    */
   wrapped?: WrappedRemote | undefined;
+
+  /**
+   * A finished sign-in (CompleteRemoteSignIn, or the controller's sign-in
+   * page) for a type with Backend.sign_in: its secrets replace the type's
+   * sign-in secret fields, and its access must be the scope option's.
+   * Needed to create such a remote unless every sign-in secret is typed
+   * (an OAuth client of the caller's own). On update it reconnects the
+   * remote; without it the scope option cannot change (unless a new token
+   * is typed). Only the user who signed in can use it, within 30 minutes,
+   * once. INVALID_ARGUMENT for other types.
+   *
+   * @generated from field: string oauth_grant = 8;
+   */
+  oauthGrant: string;
 };
 
 /**
@@ -456,7 +634,7 @@ export type RemoteInput = Message<"syncr.v1.RemoteInput"> & {
  * Use `create(RemoteInputSchema)` to create a new message.
  */
 export const RemoteInputSchema: GenMessage<RemoteInput> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 7);
+  messageDesc(file_syncr_v1_remotes, 12);
 
 /**
  * WrappedRemote is where a wrapper remote (an encrypted remote) stores its
@@ -486,7 +664,7 @@ export type WrappedRemote = Message<"syncr.v1.WrappedRemote"> & {
  * Use `create(WrappedRemoteSchema)` to create a new message.
  */
 export const WrappedRemoteSchema: GenMessage<WrappedRemote> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 8);
+  messageDesc(file_syncr_v1_remotes, 13);
 
 /**
  * UnionMember is one member of a union remote.
@@ -521,7 +699,7 @@ export type UnionMember = Message<"syncr.v1.UnionMember"> & {
  * Use `create(UnionMemberSchema)` to create a new message.
  */
 export const UnionMemberSchema: GenMessage<UnionMember> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 9);
+  messageDesc(file_syncr_v1_remotes, 14);
 
 /**
  * ListRemotesRequest filters the remote list.
@@ -542,7 +720,7 @@ export type ListRemotesRequest = Message<"syncr.v1.ListRemotesRequest"> & {
  * Use `create(ListRemotesRequestSchema)` to create a new message.
  */
 export const ListRemotesRequestSchema: GenMessage<ListRemotesRequest> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 10);
+  messageDesc(file_syncr_v1_remotes, 15);
 
 /**
  * ListRemotesResponse lists remotes by name.
@@ -561,7 +739,7 @@ export type ListRemotesResponse = Message<"syncr.v1.ListRemotesResponse"> & {
  * Use `create(ListRemotesResponseSchema)` to create a new message.
  */
 export const ListRemotesResponseSchema: GenMessage<ListRemotesResponse> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 11);
+  messageDesc(file_syncr_v1_remotes, 16);
 
 /**
  * GetRemoteRequest names a remote.
@@ -580,7 +758,7 @@ export type GetRemoteRequest = Message<"syncr.v1.GetRemoteRequest"> & {
  * Use `create(GetRemoteRequestSchema)` to create a new message.
  */
 export const GetRemoteRequestSchema: GenMessage<GetRemoteRequest> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 12);
+  messageDesc(file_syncr_v1_remotes, 17);
 
 /**
  * GetRemoteResponse returns the remote.
@@ -599,7 +777,7 @@ export type GetRemoteResponse = Message<"syncr.v1.GetRemoteResponse"> & {
  * Use `create(GetRemoteResponseSchema)` to create a new message.
  */
 export const GetRemoteResponseSchema: GenMessage<GetRemoteResponse> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 13);
+  messageDesc(file_syncr_v1_remotes, 18);
 
 /**
  * CreateRemoteRequest describes the new remote.
@@ -618,7 +796,7 @@ export type CreateRemoteRequest = Message<"syncr.v1.CreateRemoteRequest"> & {
  * Use `create(CreateRemoteRequestSchema)` to create a new message.
  */
 export const CreateRemoteRequestSchema: GenMessage<CreateRemoteRequest> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 14);
+  messageDesc(file_syncr_v1_remotes, 19);
 
 /**
  * CreateRemoteResponse returns the new remote.
@@ -637,7 +815,7 @@ export type CreateRemoteResponse = Message<"syncr.v1.CreateRemoteResponse"> & {
  * Use `create(CreateRemoteResponseSchema)` to create a new message.
  */
 export const CreateRemoteResponseSchema: GenMessage<CreateRemoteResponse> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 15);
+  messageDesc(file_syncr_v1_remotes, 20);
 
 /**
  * UpdateRemoteRequest changes a remote.
@@ -670,7 +848,7 @@ export type UpdateRemoteRequest = Message<"syncr.v1.UpdateRemoteRequest"> & {
  * Use `create(UpdateRemoteRequestSchema)` to create a new message.
  */
 export const UpdateRemoteRequestSchema: GenMessage<UpdateRemoteRequest> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 16);
+  messageDesc(file_syncr_v1_remotes, 21);
 
 /**
  * UpdateRemoteResponse returns the updated remote.
@@ -689,7 +867,7 @@ export type UpdateRemoteResponse = Message<"syncr.v1.UpdateRemoteResponse"> & {
  * Use `create(UpdateRemoteResponseSchema)` to create a new message.
  */
 export const UpdateRemoteResponseSchema: GenMessage<UpdateRemoteResponse> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 17);
+  messageDesc(file_syncr_v1_remotes, 22);
 
 /**
  * DeleteRemoteRequest names the remote to delete.
@@ -708,7 +886,7 @@ export type DeleteRemoteRequest = Message<"syncr.v1.DeleteRemoteRequest"> & {
  * Use `create(DeleteRemoteRequestSchema)` to create a new message.
  */
 export const DeleteRemoteRequestSchema: GenMessage<DeleteRemoteRequest> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 18);
+  messageDesc(file_syncr_v1_remotes, 23);
 
 /**
  * DeleteRemoteResponse is empty.
@@ -723,7 +901,7 @@ export type DeleteRemoteResponse = Message<"syncr.v1.DeleteRemoteResponse"> & {
  * Use `create(DeleteRemoteResponseSchema)` to create a new message.
  */
 export const DeleteRemoteResponseSchema: GenMessage<DeleteRemoteResponse> = /*@__PURE__*/
-  messageDesc(file_syncr_v1_remotes, 19);
+  messageDesc(file_syncr_v1_remotes, 24);
 
 /**
  * FieldKind is the value type of a backend field.
@@ -886,6 +1064,38 @@ export const RemoteService: GenService<{
     methodKind: "unary";
     input: typeof DeleteRemoteRequestSchema;
     output: typeof DeleteRemoteResponseSchema;
+  },
+  /**
+   * StartRemoteSignIn begins signing in to an account for a remote of a type
+   * with Backend.sign_in: it returns the provider's address to open (in a
+   * new window). The provider then sends the browser to the controller's
+   * sign-in page (GET /oauth/callback), which hands the grant to the page
+   * that started it, or, when the controller's redirect URL is elsewhere,
+   * to an address the user pastes into CompleteRemoteSignIn.
+   * FAILED_PRECONDITION when the controller has no OAuth client for the
+   * provider. Beyond a few sign-ins under way, the caller's oldest is
+   * dropped; RESOURCE_EXHAUSTED only while that many are being finished.
+   *
+   * @generated from rpc syncr.v1.RemoteService.StartRemoteSignIn
+   */
+  startRemoteSignIn: {
+    methodKind: "unary";
+    input: typeof StartRemoteSignInRequestSchema;
+    output: typeof StartRemoteSignInResponseSchema;
+  },
+  /**
+   * CompleteRemoteSignIn finishes a sign-in of the caller from the address
+   * the provider sent the browser to, pasted by the user. It returns the
+   * grant for RemoteInput.oauth_grant. FAILED_PRECONDITION when the sign-in
+   * is unknown, expired, used or was not allowed; UNAVAILABLE when the
+   * provider could not be reached or refused the code.
+   *
+   * @generated from rpc syncr.v1.RemoteService.CompleteRemoteSignIn
+   */
+  completeRemoteSignIn: {
+    methodKind: "unary";
+    input: typeof CompleteRemoteSignInRequestSchema;
+    output: typeof CompleteRemoteSignInResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_syncr_v1_remotes, 1);

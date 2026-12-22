@@ -27,6 +27,7 @@ import {
   type EditableKind,
   type JobDefinitionState,
 } from "../jobs/definition";
+import type { ParsedDraft } from "../jobs/drafts";
 
 const HOUR = 3600;
 
@@ -167,6 +168,15 @@ export function emptySchedule(
     enabled: true,
     contacts: [],
     definition: emptyDefinition(kind, repositoryId),
+  };
+}
+
+/** draftSchedule fills a new schedule from a draft: on the draft's worker, at the default time. */
+export function draftSchedule(d: ParsedDraft, timezone?: string): ScheduleFormState {
+  return {
+    ...emptySchedule(timezone),
+    target: { kind: "worker", workerId: d.workerId, label: "" },
+    definition: definitionState(d.definition),
   };
 }
 

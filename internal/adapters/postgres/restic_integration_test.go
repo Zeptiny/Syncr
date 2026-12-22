@@ -23,6 +23,9 @@ import (
 
 func resticTestHex(n int) string { return fmt.Sprintf("%064x", n) }
 
+// clockAt returns a clock that always reads at.
+func clockAt(at time.Time) func() time.Time { return func() time.Time { return at } }
+
 // resticTestRepo inserts a user and a remote and returns a repository on
 // it, not stored yet.
 func resticTestRepo(t *testing.T, s *Store, name string) restic.Repo {
@@ -47,7 +50,7 @@ func TestResticSummaryIsStoredWithResticFieldNames(t *testing.T) {
 	at := testTime()
 	snap := restic.Snapshot{ID: resticTestHex(1), Time: at, Hostname: "nas\x00-01", Paths: []string{"/srv"},
 		Summary: &restic.SnapshotSummary{BackupStart: at.Add(-time.Minute), BackupEnd: at, FilesNew: 3, DataAdded: 10, DataAddedPacked: 7, TotalFilesProcessed: 5, TotalBytesProcessed: 12345}}
-	if err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap, {ID: resticTestHex(2), Time: at.Add(-time.Hour)}}, false, at, restic.ChangeMark{}); err != nil {
+	if _, err := s.ReplaceSnapshots(ctx, r.ID, []restic.Snapshot{snap, {ID: resticTestHex(2), Time: at.Add(-time.Hour)}}, false, at, restic.ChangeMark{}, clockAt(at)); err != nil {
 		t.Fatal(err)
 	}
 	var bytes, files, added int64
@@ -80,7 +83,8 @@ func TestResticReplaceFullSizeAcrossPools(t *testing.T) {
 	if err := s1.CreateRepo(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	// Two controllers refresh the same repository with full-size lists.
+	// Two controllers refresh the same repository with full-size lists,
+	// asked for at the same time: both are stored, one after the other.
 	set := func(base int) []restic.Snapshot {
 		out := make([]restic.Snapshot, restic.MaxSnapshots)
 		for i := range out {
@@ -94,7 +98,7 @@ func TestResticReplaceFullSizeAcrossPools(t *testing.T) {
 	errs := make([]error, 2)
 	for i, s := range []*Store{s1, s2} {
 		wg.Go(func() {
-			errs[i] = s.ReplaceSnapshots(ctx, r.ID, sets[i], i == 0, testTime().Add(time.Duration(i+1)*time.Hour), restic.ChangeMark{})
+			_, errs[i] = s.ReplaceSnapshots(ctx, r.ID, sets[i], i == 0, testTime().Add(time.Hour), restic.ChangeMark{}, clockAt(testTime().Add(time.Hour)))
 		})
 	}
 	wg.Wait()
@@ -114,7 +118,7 @@ func TestResticReplaceFullSizeAcrossPools(t *testing.T) {
 			t.Fatalf("snapshot %d is %s: the cache mixes the two lists", i, sn.ID)
 		}
 	}
-	if list.Truncated != (winner == 0) || !list.RefreshedAt.Equal(testTime().Add(time.Duration(winner+1)*time.Hour)) {
+	if list.Truncated != (winner == 0) || !list.RefreshedAt.Equal(testTime().Add(time.Hour)) {
 		t.Errorf("truncated %v, refreshed %s: not the winning list's (%d)", list.Truncated, list.RefreshedAt, winner)
 	}
 	got, err := s1.GetRepo(ctx, r.ID)

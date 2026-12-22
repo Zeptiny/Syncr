@@ -650,17 +650,22 @@ func checkSecretsStayHidden(t *testing.T, s *seeded, admin, alice *http.Client) 
 		if want := slices.Sorted(maps.Keys(in.GetSecrets())); !slices.Equal(r.GetSecretsSet(), want) {
 			t.Errorf("%s: secrets_set %v, want %v", typ.ID(), r.GetSecretsSet(), want)
 		}
-		// Replace one secret (not a fixed one), keep the others.
+		// Replace one secret (not a fixed one), keep the others. A type
+		// that signs in replaces its OAuth secrets together (one client's
+		// ID, secret and token).
 		up, ok := proto.Clone(in).(*syncrv1.RemoteInput)
 		if !ok {
 			t.Fatal("clone is not a RemoteInput")
 		}
 		up.Secrets = map[string]string{}
+		_, signsIn := backend.OAuthOf(typ)
 		for _, f := range typ.Fields() {
 			if _, set := in.Secrets[f.Name]; set && f.Secret && !f.Fixed {
 				up.Secrets[f.Name] = secretValue(typ, f.Name, sentinel(typ.ID(), f.Name, 2))
 				sentinels = append(sentinels, sentinel(typ.ID(), f.Name, 2))
-				break
+				if !signsIn {
+					break
+				}
 			}
 		}
 		upd, err := rc.UpdateRemote(ctx, connect.NewRequest(&syncrv1.UpdateRemoteRequest{RemoteId: r.GetId(), Version: r.GetVersion(), Input: up}))
@@ -715,7 +720,7 @@ func checkSecretsStayHidden(t *testing.T, s *seeded, admin, alice *http.Client) 
 	// It accepts encrypted remotes.
 	hello := &syncrv1.Event{Seq: 1, Payload: &syncrv1.Event_Hello{Hello: &syncrv1.Hello{
 		Os: "linux", Arch: "amd64", JobKinds: []string{"rclone_transfer"},
-		Features: []string{link.FeatureRcloneCrypt, link.FeatureRcloneSMB, link.FeatureRcloneFTP, link.FeatureRcloneAzureBlob, link.FeatureRcloneGCS},
+		Features: []string{link.FeatureRcloneCrypt, link.FeatureRcloneSMB, link.FeatureRcloneFTP, link.FeatureRcloneAzureBlob, link.FeatureRcloneGCS, link.FeatureRcloneDrive},
 	}}}
 	if _, err := linkClient.Report(ctx, connect.NewRequest(&syncrv1.ReportRequest{Epoch: "secrets-test-epoch", Events: []*syncrv1.Event{hello}})); err != nil {
 		t.Fatal(err)

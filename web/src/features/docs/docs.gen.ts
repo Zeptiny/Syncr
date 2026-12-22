@@ -8,7 +8,11 @@ export interface DocAnchors {
     | "reference"
     | "for-contributors-on-github";
   "api":
-    | "schedule-groups";
+    | "schedule-groups"
+    | "restic-maintenance-and-copies"
+    | "maintenance-jobs"
+    | "copies"
+    | "repository-size";
   "bisync":
     | "which-job-to-use"
     | "how-it-works"
@@ -30,7 +34,8 @@ export interface DocAnchors {
     | "starting-a-job-from-a-selection"
     | "folder-sizes"
     | "limits-and-known-gaps";
-  "configuration": never;
+  "configuration":
+    | "signing-in-to-remotes";
   "deployment":
     | "first-start"
     | "versions-and-the-compose-file"
@@ -139,6 +144,7 @@ export interface DocAnchors {
     | "copy-snapshots-to-a-second-repository"
     | "api-hooks-and-metrics"
     | "docs"
+    | "fixes"
     | "known-limitations";
   "remotes":
     | "the-types-you-know-from-22"
@@ -154,6 +160,10 @@ export interface DocAnchors {
     | "ftp--ftps"
     | "azure-blob-storage"
     | "google-cloud-storage"
+    | "google-drive"
+    | "setting-up-google-sign-in"
+    | "without-a-public-address"
+    | "your-own-oauth-client"
     | "checksums"
     | "older-workers"
     | "what-a-remote-can-reach";

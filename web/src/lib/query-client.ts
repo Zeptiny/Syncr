@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 
-import { isSessionKey } from "@/hooks/use-session";
 import { isUnauthenticated, retryable } from "@/lib/errors";
+import { isSessionKey } from "@/lib/session";
 
 /** QueryClientOptions configures createQueryClient. */
 export interface QueryClientOptions {

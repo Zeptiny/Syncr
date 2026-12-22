@@ -11,6 +11,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/backend/builtin/azureblob"
 	"github.com/Zeptiny/Syncr/internal/backend/builtin/b2"
 	"github.com/Zeptiny/Syncr/internal/backend/builtin/crypt"
+	"github.com/Zeptiny/Syncr/internal/backend/builtin/drive"
 	"github.com/Zeptiny/Syncr/internal/backend/builtin/ftp"
 	"github.com/Zeptiny/Syncr/internal/backend/builtin/gcs"
 	"github.com/Zeptiny/Syncr/internal/backend/builtin/local"
@@ -28,6 +29,7 @@ func Types() []backend.Type {
 		azureblob.Type{},
 		b2.Type{},
 		crypt.Type{},
+		drive.Type{},
 		ftp.Type{},
 		gcs.Type{},
 		local.Type{},
