@@ -82,12 +82,17 @@ for the job's owner and the kind builds the spec.
   the jobs of one repository run one at a time, oldest first, and requires
   the worker feature `restic.v2`: an older worker would ignore the new
   spec fields.
+- **A backup path that is itself a link is backed up as the folder it
+  leads to.** restic saves a link it is given as the link, so the job
+  would succeed without the data. The snapshot records the folder's own
+  path; every other path is recorded as the user wrote it.
 - **A restore never replaces files unless asked to.** An unspecified
   overwrite behavior is sent to the worker as "never"; restic's own
   default is "always".
 - Selected items of a restore are literal snapshot tree paths. The worker
   turns them into include patterns for its operating system, so the
-  controller never builds glob patterns from file names.
+  controller never builds glob patterns from file names. They cannot be
+  combined with exclude patterns, which restic refuses beside includes.
 - Restores are started by hand and cannot be scheduled.
 - A kind describes its definition in one line (the job's title), labels
   itself ("Backup") and summarizes its output as display details. The

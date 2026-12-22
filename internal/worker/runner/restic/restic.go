@@ -38,8 +38,9 @@ type RemoteEnv interface {
 // PathPolicy enforces the worker's admin-configured local_roots. Resolve
 // checks where path leads through symbolic links and returns it cleaned, as
 // written, so that restic records the paths people chose, or an error if it
-// is not allowed. It is applied to backup sources, local repositories and
-// restore targets. WriteAreas checks a folder restic (or the rclone it
+// is not allowed. It is applied to backup sources (one that is itself a link
+// is backed up as the folder it leads to, engine.followLink), local
+// repositories and restore targets. WriteAreas checks a folder restic (or the rclone it
 // starts) writes into, a repository, for links that lead where jobs may
 // not write, and visits each folder the tool can reach there. The
 // implementation lives in internal/worker/localfs.
@@ -571,7 +572,7 @@ func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRc
 		}
 	}
 	for _, p := range cmd.reads {
-		if err := add(false)(p.place.Path); err != nil {
+		if err := add(false)(p.use); err != nil {
 			return fail(p.what, err)
 		}
 		if err := e.recheck(p); err != nil {
@@ -579,7 +580,7 @@ func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRc
 		}
 	}
 	if cmd.target != nil {
-		if err := add(true)(cmd.target.place.Path); err != nil {
+		if err := add(true)(cmd.target.use); err != nil {
 			return fail(cmd.target.what, err)
 		}
 		return e.recheck(*cmd.target)

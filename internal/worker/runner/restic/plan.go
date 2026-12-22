@@ -82,6 +82,9 @@ type localPath struct {
 	// was planned: the flags that keep restic out of the worker's own
 	// folders follow from that.
 	place localfs.Place
+	// use is the path restic is given: the place's, or for a backup path
+	// that is itself a link where it leads (engine.followLink).
+	use string
 }
 
 var (
@@ -162,8 +165,13 @@ func planBackup(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		if err != nil {
 			return command{}, err
 		}
+		if read, err = e.followLink(read); err != nil {
+			return command{}, err
+		}
 		reads = append(reads, read)
-		paths = append(paths, read.place.Path)
+		if !slices.Contains(paths, read.use) {
+			paths = append(paths, read.use)
+		}
 	}
 	if e.holdsSources(paths) {
 		args = append(args, "--exclude-if-present="+sourcestate.MarkerName)
@@ -844,7 +852,25 @@ func (e *engine) locate(what, path string) (localPath, error) {
 	if err != nil {
 		return localPath{}, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED, "%s %q: %w", what, path, err)
 	}
-	return localPath{what: what, place: place}, nil
+	return localPath{what: what, place: place, use: place.Path}, nil
+}
+
+// followLink returns the backup path p with the location it leads to as
+// the path to use when p itself, its last component, is a symbolic link or
+// a junction. restic saves such a path as the link and nothing of what it
+// leads to (links before the last component it goes through), so a backup
+// of it would succeed without the data. The location must be allowed like
+// any path.
+func (e *engine) followLink(p localPath) (localPath, error) {
+	if !localfs.IsLink(p.place.Path) {
+		return p, nil
+	}
+	target, err := e.resolve(p.what, p.place.Target)
+	if err != nil {
+		return localPath{}, err
+	}
+	p.use = target
+	return p, nil
 }
 
 // recheck checks a claimed path again. Until it was claimed, another job (a

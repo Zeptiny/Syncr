@@ -3,8 +3,10 @@ package restic
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +95,9 @@ func TestClaimedPathsAreCheckedAgain(t *testing.T) {
 	backup := func(_ *testEnv, link string) *syncrv1.JobSpec {
 		return backupSpec(remoteRepo(), &syncrv1.ResticBackup{Paths: []string{filepath.Join(link, "sub")}})
 	}
+	backupLink := func(_ *testEnv, link string) *syncrv1.JobSpec {
+		return backupSpec(remoteRepo(), &syncrv1.ResticBackup{Paths: []string{link}})
+	}
 	restore := func(te *testEnv, link string) *syncrv1.JobSpec {
 		return restoreSpec(te, &syncrv1.ResticRestore{SnapshotId: "latest", Target: link})
 	}
@@ -106,6 +111,8 @@ func TestClaimedPathsAreCheckedAgain(t *testing.T) {
 		want syncrv1.JobErrorCode
 	}{
 		{"backup, out of the roots", backup, "../outside", notAllowed},
+		{"link to back up, out of the roots", backupLink, "../outside", notAllowed},
+		{"link to back up, elsewhere", backupLink, "other", temporary},
 		{"backup, elsewhere", backup, "other", temporary},
 		{"restore, out of the roots", restore, "../outside", notAllowed},
 		{"restore, elsewhere", restore, "other", temporary},
@@ -135,6 +142,88 @@ func TestClaimedPathsAreCheckedAgain(t *testing.T) {
 	mustFail(t, err, notAllowed)
 	if te.sup.called > 0 {
 		t.Error("restic ran")
+	}
+}
+
+// makeDirLink links to a folder: a symbolic link, on Windows a junction,
+// which needs no privileges.
+func makeDirLink(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		makeLink(t, target, link)
+		return
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v: %s", err, out)
+	}
+}
+
+// TestBackupPathThatIsALink: restic saves a path that is itself a link as
+// the link alone, so it is given the folder the link leads to instead,
+// once. That folder must pass the checks of any path: the worker's own
+// folders in it are left out, and another job's restore into it keeps the
+// backup waiting. A link before the last component changes nothing.
+func TestBackupPathThatIsALink(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, disk := filepath.Join(base, "roots"), filepath.Join(base, "disk")
+	for _, d := range []string{root, filepath.Join(disk, "photos", "2026"), filepath.Join(disk, "syncr", "tools"), filepath.Join(base, "outside")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeDirLink(t, filepath.Join(disk, "photos"), filepath.Join(root, "Photos"))
+	makeDirLink(t, filepath.Join(root, "Photos"), filepath.Join(root, "again"))
+	makeDirLink(t, disk, filepath.Join(root, "disk"))
+	makeDirLink(t, filepath.Join(base, "outside"), filepath.Join(root, "out"))
+	policy, err := localfs.NewPolicy([]string{root, disk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := &localfs.Claims{}
+	te := newTestEnv(t, func(c *Config) {
+		c.Paths, c.Claims = policy, claims
+		c.Reserved = []string{filepath.Join(disk, "syncr")}
+		c.Marked = map[string]string{filepath.Join(disk, "syncr"): ".syncr-data"}
+	})
+	te.sup.exited(0)
+	te.sup.stdout = fixture(t, "backup_summary.out")
+	run := func(paths ...string) (args []string, err error) {
+		te.sup.called = 0
+		_, _, err = te.run(backupSpec(remoteRepo(), &syncrv1.ResticBackup{Paths: paths}))
+		if err != nil {
+			return nil, err
+		}
+		i := slices.Index(te.sup.spec.Args, "--")
+		return te.sup.spec.Args[i+1:], nil
+	}
+	photos := filepath.Join(disk, "photos")
+	for _, tt := range []struct{ paths, want []string }{
+		{[]string{filepath.Join(root, "Photos")}, []string{photos}},
+		{[]string{filepath.Join(root, "again"), photos, filepath.Join(root, "Photos")}, []string{photos}},
+		{[]string{filepath.Join(root, "Photos", "2026")}, []string{filepath.Join(root, "Photos", "2026")}},
+		{[]string{filepath.Join(root, "disk")}, []string{disk}},
+	} {
+		if got, err := run(tt.paths...); err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("backup of %q: restic got %q, %v; want %q", tt.paths, got, err, tt.want)
+		}
+	}
+	if got := keepOutFlags(te); !slices.Equal(got, []string{"--exclude-if-present=.syncr-data"}) {
+		t.Errorf("a link to a folder that holds the data directory: flags %q", got)
+	}
+	if _, err := run(filepath.Join(root, "out")); runner.CodeOf(err) != syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED || te.sup.called > 0 {
+		t.Errorf("a link out of the roots: %v", err)
+	}
+	restore := claims.Take(kindRestore)
+	defer restore.Release()
+	if err := restore.Add(filepath.Join(photos, "2026"), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(filepath.Join(root, "Photos")); runner.CodeOf(err) != syncrv1.JobErrorCode_JOB_ERROR_CODE_TEMPORARY || te.sup.called > 0 {
+		t.Errorf("beside a restore into the folder: %v", err)
 	}
 }
 

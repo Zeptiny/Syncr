@@ -91,6 +91,24 @@ operator defines them in the worker's configuration; the job's form offers
 them by name. If a hook before the backup fails, no snapshot is written and
 the job fails. See [hooks](hooks.md).
 
+**A folder to back up that is itself a link** (a symbolic link, or a
+junction on Windows) is backed up as the folder it leads to, which must be
+inside the worker's `local_roots` too. restic alone would save the link and
+none of the files. The snapshot then has the folder's own path: when
+`/home/ada/Photos` leads to `/mnt/disk/photos`, that is
+`/mnt/disk/photos`, so:
+
+- Exclude patterns with a full path, and the path filter of a
+  [copy](#which-snapshots-are-copied), must name `/mnt/disk/photos`.
+- Retention groups snapshots by host and paths. When the link leads to
+  another folder later, the new snapshots are a group of their own: "keep
+  the last 7" then keeps 7 of each group, and the old group stays until
+  you forget its snapshots.
+- **Restore to original location** writes to `/mnt/disk/photos`.
+
+Links inside a folder that is backed up are saved as links; what they lead
+to is not.
+
 ### Windows: volume snapshots (VSS)
 
 **Use a volume snapshot** backs up open and locked files (`restic
