@@ -579,9 +579,13 @@ type forgetGroup struct {
 	Keep []json.RawMessage `json:"keep"`
 }
 
+// forgetOutput is the result of a forget with a policy. restic prints
+// nothing when no snapshot matched the filters, or the repository has none
+// yet (0.20.0: it prints its groups only when there are any), so no result
+// is an empty one: a snapshot it cannot load ends it with exit code 1.
 func (s *session) forgetOutput() (*syncrv1.JobOutput, error) {
 	if s.array == nil {
-		return nil, errors.New("restic forget produced no result")
+		return &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticForget{ResticForget: &syncrv1.ResticForgetOutput{}}}, nil
 	}
 	out, err := s.decodeForgetGroups()
 	if err != nil {

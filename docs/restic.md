@@ -58,7 +58,7 @@ Under **Jobs, Run a job** (or a repository's buttons), and under
 | Job | What it does |
 |---|---|
 | **Backup** | Saves folders of the worker (inside its `local_roots`) as a snapshot. Options: exclude patterns, tags, a host name, skip cache folders, stay on one file system, skip files above a size, dry run. Or saves a folder of one of your remotes ([below](#back-up-a-folder-of-a-remote)). |
-| **Retention** | `restic forget` with a policy: keep the last N, or N hourly, daily, weekly, monthly, yearly snapshots, snapshots with certain tags, or everything within a period such as `1y6m`. With **prune**, the data no snapshot needs any more is removed too. |
+| **Retention** | `restic forget` with a policy: keep the last N, or N hourly, daily, weekly, monthly, yearly snapshots, snapshots with certain tags, or everything within a period such as `1y6m`. With **prune**, the data no snapshot needs any more is removed too. When no snapshot matches (a new repository, a tag nothing has yet), the job succeeds and removes nothing. |
 | **Prune** | Removes unneeded data without changing which snapshots exist. |
 | **Check** | Verifies the repository's structure, and reads back a share of the data (0 to 100 %). |
 | **Copy snapshots** | Copies the snapshots of the repository into another of yours (`restic copy`), skipping those the other holds a copy of already: a second copy off site ([below](#copy-snapshots-to-a-second-repository)). Options: only snapshots with certain tags, of a host or of certain paths. |
