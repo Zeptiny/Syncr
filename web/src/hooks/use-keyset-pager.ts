@@ -14,6 +14,9 @@ export interface KeysetPager {
 /**
  * useKeysetPager keeps the stack of visited page tokens. It starts over at
  * the first page whenever resetKey changes (e.g. when the filters change).
+ * While a page loads, the lists show the one before it (placeholder data),
+ * whose next page is the one on its way: asking for a page already visited
+ * does nothing, so a double click moves one page.
  */
 export function useKeysetPager(resetKey: string): KeysetPager {
   const [stack, setStack] = useState<string[]>([""]);
@@ -27,7 +30,7 @@ export function useKeysetPager(resetKey: string): KeysetPager {
     page: stack.length,
     canPrev: stack.length > 1,
     next: (t) => {
-      if (t) setStack((s) => [...s, t]);
+      if (t) setStack((s) => (s.includes(t) ? s : [...s, t]));
     },
     prev: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
   };
