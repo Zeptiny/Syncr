@@ -22,6 +22,7 @@ import {
 import { errorCodeLabel, kindLabel } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
+import { attentionRule } from "../schedules/list";
 import { runState } from "../schedules/run-state";
 import type { DashboardRangeKey } from "./search";
 
@@ -274,17 +275,19 @@ export function FailureReasons({
   );
 }
 
-/** scheduleCounts sums the schedules up for the panel's header. */
+/**
+ * scheduleCounts sums the schedules up for the panel's header. What needs
+ * attention is what the Schedules page says does.
+ */
 export function scheduleCounts(list: ScheduleHealth[]): {
   healthy: number;
-  failing: number;
+  attention: number;
   paused: number;
   neverRan: number;
 } {
-  const out = { healthy: 0, failing: 0, paused: 0, neverRan: 0 };
+  const out = { healthy: 0, attention: 0, paused: 0, neverRan: 0 };
   for (const s of list) {
-    const st = runState(s.latestRun);
-    if (st?.problem) out.failing++;
+    if (attentionRule(s.enabled, s.pausedReason, s.latestRun)) out.attention++;
     else if (!s.enabled) out.paused++;
     else if (!s.latestRun) out.neverRan++;
     else out.healthy++;
@@ -320,7 +323,7 @@ export function ScheduleHealthList({
   const c = scheduleCounts(schedules);
   const parts = [
     { n: c.healthy, label: "healthy", cls: "bg-success" },
-    { n: c.failing, label: "need attention", cls: "bg-danger" },
+    { n: c.attention, label: "need attention", cls: "bg-danger" },
     { n: c.neverRan, label: "not run yet", cls: "bg-neutral/45" },
     { n: c.paused, label: "paused", cls: "bg-neutral/25" },
   ];

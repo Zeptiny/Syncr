@@ -1,4 +1,4 @@
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 
 import { JobStatus } from "@/gen/syncr/v1/api_pb";
@@ -70,16 +70,30 @@ describe("runState", () => {
 });
 
 describe("scheduleCounts", () => {
-  it("counts a failing paused schedule as failing, not paused", () => {
-    const launched = (jobStatus: JobStatus) =>
-      create(ScheduleRunSchema, { status: ScheduleRunStatus.LAUNCHED, jobStatus });
-    const counts = scheduleCounts([
-      create(ScheduleHealthSchema, { enabled: true, latestRun: launched(JobStatus.SUCCEEDED) }),
-      create(ScheduleHealthSchema, { enabled: false, latestRun: launched(JobStatus.FAILED) }),
-      create(ScheduleHealthSchema, { enabled: false, latestRun: launched(JobStatus.SUCCEEDED) }),
-      create(ScheduleHealthSchema, { enabled: true }),
-    ]);
-    expect(counts).toEqual({ healthy: 1, failing: 1, paused: 1, neverRan: 1 });
+  const launched = (jobStatus: JobStatus) =>
+    create(ScheduleRunSchema, { status: ScheduleRunStatus.LAUNCHED, jobStatus });
+  // Each case is a schedule and the one count it adds to.
+  const none = { healthy: 0, attention: 0, paused: 0, neverRan: 0 };
+  it.each<[string, MessageInitShape<typeof ScheduleHealthSchema>, keyof typeof none]>([
+    ["succeeded", { enabled: true, latestRun: launched(JobStatus.SUCCEEDED) }, "healthy"],
+    ["failed", { enabled: true, latestRun: launched(JobStatus.FAILED) }, "attention"],
+    ["missed", { enabled: true, latestRun: { status: ScheduleRunStatus.MISSED } }, "attention"],
+    // Someone cancelled it: nothing to fix.
+    ["cancelled", { enabled: true, latestRun: launched(JobStatus.CANCELLED) }, "healthy"],
+    ["never ran", { enabled: true }, "neverRan"],
+    // Its owner paused it, whatever its last run did.
+    ["paused", { enabled: false, latestRun: launched(JobStatus.FAILED) }, "paused"],
+    [
+      "paused by Syncr",
+      {
+        enabled: false,
+        pausedReason: "remote_unavailable",
+        latestRun: launched(JobStatus.SUCCEEDED),
+      },
+      "attention",
+    ],
+  ])("%s", (_name, schedule, key) => {
+    expect(scheduleCounts([create(ScheduleHealthSchema, schedule)])).toEqual({ ...none, [key]: 1 });
   });
 });
 
