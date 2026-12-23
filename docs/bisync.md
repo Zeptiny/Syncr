@@ -379,11 +379,12 @@ copy ([local folders](worker-config.md#local-folders)).
 - **Clocks and modification times.** Change detection and "newer" rely on
   modification times. Keep the machines' clocks right; a clock or time
   zone change can stop a run with "every file changed".
-- **Backends without modification times** (some WebDAV servers): rclone
-  warns, and then tells changes by size only. An edit that keeps a file's
-  size is not noticed, even with checksums, when the two sides have no hash
-  in common. Use a remote with modification times (S3 and R2, B2, SFTP, a
-  worker folder) for two-way syncs.
+- **Remotes on which rclone cannot set modification times** (WebDAV with
+  the vendor Other or SharePoint, some FTP servers): rclone warns, and then
+  tells changes by size only. An edit that keeps a file's size is not
+  noticed, even with checksums, when the two sides have no hash in common.
+  Use a remote with modification times (S3 and R2, B2, SFTP, a worker
+  folder) for two-way syncs.
 - **Upper and lower case.** Windows and macOS file systems ignore case,
   buckets do not. Two files whose names differ only in case
   (`Report.docx`, `report.docx`) can sync into a bucket from Linux but

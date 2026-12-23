@@ -34,7 +34,7 @@ func (Type) Fields() []backend.Field {
 			{Value: "other", Label: "Other"}, {Value: "nextcloud", Label: "Nextcloud"}, {Value: "owncloud", Label: "ownCloud"},
 			{Value: "sharepoint", Label: "SharePoint Online"}, {Value: "sharepoint-ntlm", Label: "SharePoint (NTLM)"},
 			{Value: "rclone", Label: "rclone serve webdav"},
-		}},
+		}, Help: "The server's own, if it is listed. With Other and SharePoint, rclone compares files by size only, not by time."},
 		{Name: "user", Label: "User", Kind: backend.KindString},
 		{Name: "pass", Label: "Password", Kind: backend.KindString, Secret: true, Obscure: true},
 		{Name: "bearer_token", Label: "Bearer token", Kind: backend.KindString, Secret: true, Advanced: true,

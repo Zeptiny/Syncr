@@ -114,6 +114,24 @@ a bearer token under advanced. Checksums depend on the vendor: Nextcloud
 and ownCloud keep them, "other" servers usually do not offer any rclone
 can use.
 
+**Choose the server's own vendor.** rclone compares files by modification
+time only with Nextcloud, ownCloud and `rclone serve webdav`. With
+**Other** (the default) and the two SharePoint vendors it cannot set times,
+and does not compare them, even when the server lists them:
+
+- copies, syncs and two-way syncs compare **by size only**, so a file
+  changed without changing its size is **not** seen as changed, and is not
+  copied or synced;
+- a [backup of a folder of the remote](restic.md#back-up-a-folder-of-a-remote)
+  with the **mirror** method misses the same changes: every later snapshot
+  keeps the old content, and the job still succeeds. The **mount** method
+  sees them when the server lists a new time; so does the mirror method
+  with **Delete the mirror after each run**, which downloads the whole
+  folder every time;
+- a two-way sync with such a side warns about it on every run.
+
+Use SFTP instead when the server offers it.
+
 ### Local directory
 
 **Path**: an absolute path on the worker that runs the job, inside that
@@ -235,8 +253,9 @@ such a server:
 
 What to do on such a server:
 
-- Use SFTP or WebDAV instead when the server offers them. On vsftpd, turn
-  on **Set times with MDTM**: rclone then compares times as usual.
+- Use SFTP instead when the server offers it. WebDAV helps only on
+  Nextcloud and ownCloud ([WebDAV](#webdav)). On vsftpd, turn on **Set
+  times with MDTM**: rclone then compares times as usual.
 - Back the folder up with the **mount** method. The mount shows restic
   the times the server lists, and restic reads a file again when its
   time or size changed. That catches a change to the second on servers
