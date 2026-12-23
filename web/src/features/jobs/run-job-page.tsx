@@ -37,7 +37,7 @@ import {
   type DefinitionErrors,
   type EditableKind,
 } from "./definition";
-import { draftRunJob, type ParsedDraft, type RunJobState } from "./drafts";
+import { draftRunJob, sameJobForm, type ParsedDraft, type RunJobState } from "./drafts";
 import { noChecksumLookup, type NoChecksumLookup } from "./checksums";
 import { copyWorkerProblem } from "./copy-definition";
 import { JobDefinitionEditor } from "./job-definition-editor";
@@ -188,6 +188,7 @@ export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
             void navigate({
               to: "/jobs/new",
               search: (prev) => ({ ...prev, kind: k === "rclone_transfer" ? undefined : k }),
+              state: sameJobForm,
               replace: true,
             })
           }

@@ -5,10 +5,5 @@ import { validateRunJobSearch } from "@/features/jobs/search";
 
 export const Route = createFileRoute("/_app/jobs/new")({
   validateSearch: validateRunJobSearch,
-  component: NewJob,
+  component: NewJobPage,
 });
-
-function NewJob() {
-  const { from, kind, repository } = Route.useSearch();
-  return <NewJobPage from={from} kind={kind} repository={repository} />;
-}
