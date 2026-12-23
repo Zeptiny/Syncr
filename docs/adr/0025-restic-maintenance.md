@@ -211,6 +211,11 @@ removed, as a job whose operation succeeded keeps its output when a hook
 fails afterwards (ADR 0017). Other prune failures keep nothing: restic's
 output does not show whether the forget was done.
 
+A forget that could not remove every snapshot (exit code 3) fails too, and
+keeps those it removed: restic tries each one and names every snapshot it
+could not remove (`unable to remove snapshot/<id> from the repository`), so
+the others are gone. Its prune does not run then.
+
 ### A tag rewrites IDs, and nothing follows them
 
 A tag job's output pairs each old ID with its new one

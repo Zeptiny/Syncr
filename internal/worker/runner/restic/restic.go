@@ -241,12 +241,14 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 		}
 		res.Output = out
 	}
-	forgot := (r.kind == kindForget || r.kind == kindForgetSnapshots) && s.prunePlanFailed()
+	forget := r.kind == kindForget || r.kind == kindForgetSnapshots
+	forgot := forget && (s.prunePlanFailed() || s.removalFailed(res.ExitCode))
 	if err != nil && (forgot || len(s.tagChanges) > 0) {
 		// The forget removed its snapshots before the prune stopped in its
-		// checks, or the tag gave some snapshots new IDs before restic met
-		// one it could not load: that stands, and the job reports it.
-		if out, oerr := s.output(job.Spec); oerr == nil {
+		// checks, or all but those restic could not remove; or the tag gave
+		// some snapshots new IDs before restic met one it could not load:
+		// that stands, and the job reports it.
+		if out, oerr := s.output(job.Spec); oerr == nil && (!forget || removedAny(out)) {
 			res.Output, res.Kept = out, true
 			res.Warnings = append(res.Warnings, s.warnings()...)
 		}
@@ -259,6 +261,11 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	}
 	res.Warnings = runner.LimitWarnings(res.Warnings)
 	return res, err
+}
+
+// removedAny reports whether out, a forget's, names a removed snapshot.
+func removedAny(out *syncrv1.JobOutput) bool {
+	return len(out.GetResticForget().GetRemovedSnapshotIds())+len(out.GetResticForgetSnapshots().GetRemovedSnapshotIds()) > 0
 }
 
 // unlockRunner executes restic_unlock: runs restic unlock [--remove-all],

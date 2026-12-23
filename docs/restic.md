@@ -545,7 +545,10 @@ then still lists the snapshots it changed before.
 
 When the prune after a forget stops before it changed anything (for
 example with [Index repair needed](#repair-the-index)), the job fails, but
-the snapshots are forgotten already: the job's page still lists them.
+the snapshots are forgotten already: the job's page still lists them. The
+same goes for a forget or a retention that could remove only some of its
+snapshots (the storage refused the others): the job fails, its message
+gives the first reason, and its page lists those that are gone.
 
 **Edit tags…**, in the same places, adds and removes tags on the chosen
 snapshots ([below](#snapshot-tags)).

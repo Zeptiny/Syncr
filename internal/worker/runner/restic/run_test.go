@@ -275,7 +275,7 @@ func TestExitCodes(t *testing.T) {
 	}{
 		{1, nil, failed, "command failed (exit code 1)"},
 		{2, nil, failed, "internal error in restic (exit code 2)"},
-		{3, nil, failed, "some source data could not be read (exit code 3)"}, // not a backup
+		{3, nil, failed, "command failed (exit code 3)"}, // a prune: 3 is for backups and forgets only
 		{10, ErrRepositoryNotFound, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_NOT_FOUND, "repository does not exist (exit code 10)"},
 		{11, ErrRepositoryLocked, syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED, "repository is locked by another operation (exit code 11)"},
 		{12, ErrWrongPassword, syncrv1.JobErrorCode_JOB_ERROR_CODE_WRONG_PASSWORD, "wrong repository password (exit code 12)"},

@@ -110,7 +110,8 @@ type Result struct {
 	// Kept, with an error, says that a step of the operation finished
 	// before a later one failed and that Output and Warnings report it: a
 	// restic forget whose prune stopped in its checks had removed its
-	// snapshots. The job is reported failed with them, as a job whose
+	// snapshots, and one that could not remove every snapshot had removed
+	// the others. The job is reported failed with them, as a job whose
 	// operation succeeded keeps its output when a hook fails afterwards.
 	// Runners set it only where the tool's output proves the step done.
 	Kept bool

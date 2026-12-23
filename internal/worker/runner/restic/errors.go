@@ -17,7 +17,7 @@ const (
 	exitOK            = 0
 	exitFatal         = 1   // command failed, e.g. no snapshot created
 	exitRuntime       = 2   // Go runtime error
-	exitIncomplete    = 3   // backup: some source data could not be read
+	exitIncomplete    = 3   // backup: some source data could not be read; forget: some snapshots could not be removed
 	exitNoRepository  = 10  // repository does not exist
 	exitLocked        = 11  // failed to lock the repository
 	exitWrongPassword = 12  // wrong password
@@ -75,7 +75,7 @@ type ExitError struct {
 // Error implements error. The text is shown to users.
 func (e *ExitError) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "restic %s: %s", e.Verb, headline(e.ExitCode))
+	fmt.Fprintf(&b, "restic %s: %s", e.Verb, headline(e.Verb, e.ExitCode))
 	if e.ExitCode >= 0 {
 		fmt.Fprintf(&b, " (exit code %d)", e.ExitCode)
 	}
@@ -102,15 +102,21 @@ func (e *ExitError) Unwrap() error {
 	return nil
 }
 
-// headline describes an exit code in one phrase.
-func headline(code int) string {
+// headline describes an exit code of the restic command verb in one phrase.
+func headline(verb string, code int) string {
 	switch code {
 	case exitFatal:
 		return "command failed"
 	case exitRuntime:
 		return "internal error in restic"
 	case exitIncomplete:
-		return "some source data could not be read"
+		// What 3 means depends on the command; other commands do not use it.
+		switch verb {
+		case "backup":
+			return "some source data could not be read"
+		case "forget":
+			return "some snapshots could not be removed"
+		}
 	case exitNoRepository:
 		return "repository does not exist"
 	case exitLocked:
@@ -349,6 +355,32 @@ const (
 	cannotFindBlobs    = "Fatal: failed finding blobs: "
 	cannotListPacks    = "Fatal: failed to list pack files: "
 )
+
+// stackFrame matches the second line of a frame of a Go stack trace, the
+// file and line of a function named on the line before it.
+var stackFrame = regexp.MustCompile(`^\t\S.*\.(?:go|s):\d+$`)
+
+// withoutStack removes the frames of Go stack traces from message, an
+// exit_error's: restic (0.20.0, cmd/restic/main.go) prints an error that is
+// not a fatal one with "%+v", which adds the stack where it was made (see
+// testdata/forget_remove_failed.err) and, for a wrapped error, one after
+// each part of the message.
+func withoutStack(message string) string {
+	if !strings.Contains(message, "\n\t") {
+		return message
+	}
+	var out []string
+	for line := range strings.SplitSeq(message, "\n") {
+		if !stackFrame.MatchString(line) {
+			out = append(out, line)
+			continue
+		}
+		if n := len(out) - 1; n > 0 && !strings.ContainsAny(out[n], " \t") {
+			out = out[:n] // the frame's function
+		}
+	}
+	return strings.Join(out, "\n")
+}
 
 // notFoundPath matches restic's message for a missing snapshot subfolder
 // ("path nope: not found").

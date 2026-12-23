@@ -120,6 +120,11 @@ type session struct {
 	gone      []string
 	tagFailed []string
 
+	// A forget that could not remove every snapshot (exit code 3): the IDs
+	// of those that are still there, and restic's first reason.
+	unremoved   map[string]struct{}
+	removeError string
+
 	// A prune that stopped at a pack whose size differs from its index
 	// entry: restic's line about the pack (packSizeMismatch), and whether
 	// it named repair index on a line of its own (repairIndexHint).
@@ -204,6 +209,16 @@ func (s *session) stderr(l proc.Line) {
 		// it cannot load ends it with exit code 1.
 		s.unprinted = s.sc.Clip(string(data), maxTailLineBytes)
 	}
+	if s.kind == kindForget || s.kind == kindForgetSnapshots {
+		if m := notRemoved.FindSubmatch(data); m != nil {
+			if s.unremoved == nil {
+				s.unremoved = make(map[string]struct{})
+			}
+			s.unremoved[string(m[1])] = struct{}{}
+		} else if s.removeError == "" && removeFailed.Match(data) {
+			s.removeError = s.sc.Clip(string(data), maxTailLineBytes)
+		}
+	}
 	switch {
 	case string(data) == repairIndexHint:
 		s.repairHint = true
@@ -212,6 +227,15 @@ func (s *session) stderr(l proc.Line) {
 	}
 	s.line(l)
 }
+
+// notRemoved and removeFailed match restic 0.20.0's report of a snapshot
+// forget could not remove (testdata/forget_remove_failed.err): the line
+// that names it, whose submatch is its full ID, and the backend's reason
+// before it.
+var (
+	notRemoved   = regexp.MustCompile(`^unable to remove snapshot/([0-9a-f]{64}) from the repository$`)
+	removeFailed = regexp.MustCompile(`^Remove\(<snapshot/[0-9a-f]+>\) failed: `)
+)
 
 // tagFailure matches restic 0.20.0's report of a snapshot whose tags tag
 // could not change (saving the new snapshot or removing the old one failed;
@@ -287,6 +311,7 @@ func (s *session) message(m *message) {
 	case "error":
 		s.itemError(m)
 	case "exit_error":
+		m.Message = withoutStack(m.Message)
 		s.exit = m
 	case "initialized":
 		s.initialized = m
@@ -407,6 +432,9 @@ func (s *session) detail() string {
 	switch {
 	case s.exit != nil && s.exit.Message != "":
 		msg = s.exit.Message
+		if len(s.unremoved) > 0 && s.removeError != "" {
+			msg += "; " + s.removeError
+		}
 		if len(s.rcloneErrors) > 0 {
 			msg += "; " + joinLines(s.rcloneErrors)
 		}
@@ -454,6 +482,14 @@ func (s *session) prunePlanFailed() bool {
 	return slices.ContainsFunc([]string{cannotLoadSnapshot, cannotFindBlobs, cannotListPacks}, func(prefix string) bool {
 		return strings.HasPrefix(msg, prefix)
 	})
+}
+
+// removalFailed reports whether a forget that exited with code removed
+// some of its snapshots only: exit code 3, which restic gives after it
+// tried to remove every one, reporting each it could not (unremoved). The
+// prune of a forget with --prune does not run then.
+func (s *session) removalFailed(code int) bool {
+	return code == exitIncomplete && len(s.unremoved) > 0
 }
 
 // indexRepairDetail is the failure message of a prune that needs the index
@@ -594,6 +630,8 @@ func (s *session) forgetOutput() (*syncrv1.JobOutput, error) {
 	return &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticForget{ResticForget: out}}, nil
 }
 
+// decodeForgetGroups reads restic's groups: the snapshots they remove, but
+// for those restic could not remove (unremoved), and how many they keep.
 func (s *session) decodeForgetGroups() (*syncrv1.ResticForgetOutput, error) {
 	out := &syncrv1.ResticForgetOutput{}
 	// A listing cut at the supervisor's line limit still yields the groups
@@ -601,7 +639,7 @@ func (s *session) decodeForgetGroups() (*syncrv1.ResticForgetOutput, error) {
 	_, err := decodeArray(s.array, func(g forgetGroup) {
 		out.KeptCount += int32(min(len(g.Keep), math.MaxInt32-int(out.KeptCount))) //nolint:gosec // bounded by min
 		for _, r := range g.Remove {
-			if r.ID != "" {
+			if _, failed := s.unremoved[r.ID]; r.ID != "" && !failed {
 				out.RemovedSnapshotIds = append(out.RemovedSnapshotIds, r.ID)
 			}
 		}
@@ -622,7 +660,7 @@ func (s *session) forgetSnapshotsOutput(op *syncrv1.ResticForgetSnapshots) (*syn
 		}
 	} else {
 		for _, req := range op.GetSnapshotIds() {
-			if !slices.Contains(s.gone, req) {
+			if _, failed := s.unremoved[req]; !failed && !slices.Contains(s.gone, req) {
 				out.RemovedSnapshotIds = append(out.RemovedSnapshotIds, req)
 			}
 		}

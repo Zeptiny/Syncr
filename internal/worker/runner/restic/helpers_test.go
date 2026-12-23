@@ -37,14 +37,14 @@ type fakeSupervisor struct {
 	// onRun runs inside Run, before output is replayed.
 	onRun func(spec proc.Spec)
 	// gone are the snapshots a job's look-up of those it names (gone.go)
-	// does not find; it finds testSnapID1 and testSnapID2 otherwise. The
-	// look-up is not recorded.
-	gone []string
+	// does not find; it finds testSnapID1, testSnapID2 and those of there
+	// otherwise. The look-up is not recorded.
+	gone, there []string
 }
 
 func (f *fakeSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, error) {
 	if isLookup(spec.Args) {
-		for _, id := range []string{testSnapID1, testSnapID2} {
+		for _, id := range append([]string{testSnapID1, testSnapID2}, f.there...) {
 			if !slices.Contains(f.gone, id) {
 				spec.Stdout(proc.Line{Data: []byte(id)})
 			}
