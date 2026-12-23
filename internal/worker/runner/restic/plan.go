@@ -131,7 +131,7 @@ func planBackup(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		args = append(args, "--host="+h)
 	}
 	for _, pat := range op.GetExcludes() {
-		if err := checkText("exclude pattern", pat); err != nil {
+		if err := checkPattern("exclude pattern", pat); err != nil {
 			return command{}, err
 		}
 		args = append(args, "--exclude="+pat)
@@ -392,7 +392,7 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		return command{}, invalid("unknown overwrite behavior %d", op.GetOverwrite())
 	}
 	for _, pat := range op.GetIncludes() {
-		if err := checkText("include pattern", pat); err != nil {
+		if err := checkPattern("include pattern", pat); err != nil {
 			return command{}, err
 		}
 		args = append(args, "--include="+pat)
@@ -422,7 +422,7 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		args = append(args, "--include="+includePattern(tree, e.goos))
 	}
 	for _, pat := range op.GetExcludes() {
-		if err := checkText("exclude pattern", pat); err != nil {
+		if err := checkPattern("exclude pattern", pat); err != nil {
 			return command{}, err
 		}
 		args = append(args, "--exclude="+pat)
@@ -815,6 +815,34 @@ func tagFlags(prefix string, tags []string) ([]string, error) {
 		flags = append(flags, prefix+t)
 	}
 	return flags, nil
+}
+
+// checkPattern checks an exclude or include pattern (what names it).
+func checkPattern(what, p string) error {
+	if err := checkText(what, p); err != nil {
+		return err
+	}
+	if !validPattern(p) {
+		return invalid("%s %q is not valid (a [ without its ], an empty [], or a backslash with nothing after it?)", what, p)
+	}
+	return nil
+}
+
+// validPattern reports whether restic can apply an exclude or include
+// pattern to every name. restic's own check (0.20.0, filter.ValidatePatterns)
+// matches each part of a pattern with itself, which misses an error behind a
+// "*" when the text before it does not match: "[w]*[" passes. Such a pattern
+// fails for the names that reach the error, and then no pattern at all
+// applies to them, also not those that keep restic out of the worker's own
+// folders. Without a "*", filepath.Match reads a part to its end.
+func validPattern(pattern string) bool {
+	clean := filepath.Clean(strings.TrimPrefix(pattern, "!"))
+	for part := range strings.SplitSeq(filepath.ToSlash(clean), "/") {
+		if _, err := filepath.Match(strings.ReplaceAll(part, "*", "?"), ""); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // checkText rejects empty values and control characters (which includes NUL
