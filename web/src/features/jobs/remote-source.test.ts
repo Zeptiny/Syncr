@@ -47,7 +47,7 @@ function remoteBackup(over: Partial<BackupState["remote"]> = {}): BackupState {
       remoteId: "nextcloud",
       path: "/Photos/",
       filters: [
-        { action: FilterAction.EXCLUDE, pattern: " .thumbnails/** " },
+        { action: FilterAction.EXCLUDE, pattern: ".thumbnails/**" },
         { action: FilterAction.EXCLUDE, pattern: "" },
       ],
       transfers: "8",

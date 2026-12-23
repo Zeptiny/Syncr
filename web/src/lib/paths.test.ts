@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { commonParent } from "@/components/app/file-browser/selection";
 
 import {
+  edgeSpaces,
+  exactPath,
   isWindowsPath,
   joinPath,
   normalizePath,
@@ -134,6 +136,28 @@ describe("a snapshot's path", () => {
     expect(parentPath("/", "snapshot")).toBe("/");
     expect(normalizePath("srv//photos/", "snapshot")).toBe("/srv/photos");
     expect(commonParent(["/srv/a", "/home/b"], "snapshot")).toBe("/");
+  });
+});
+
+describe("spaces in a path", () => {
+  it("belong to its names, unless there is nothing else", () => {
+    expect(exactPath(" photos ")).toBe(" photos ");
+    expect(exactPath("  ")).toBe("");
+    expect(normalizePath("/photos /", "remote")).toBe("photos ");
+    expect(normalizePath("/srv/photos /", "worker")).toBe("/srv/photos ");
+    expect(normalizePath("D:/Photos ", "worker")).toBe("D:\\Photos ");
+    expect(normalizePath("/srv/photos ", "snapshot")).toBe("/srv/photos ");
+    expect(normalizePath("  ", "remote")).toBe("");
+    expect(normalizePath("  ", "snapshot")).toBe("/");
+    expect(samePath("photos", "photos ", "remote")).toBe(false);
+  });
+
+  it("are easy to miss at its start and end", () => {
+    expect(edgeSpaces("my photos")).toBeUndefined();
+    expect(edgeSpaces("  ")).toBeUndefined();
+    expect(edgeSpaces(" photos")).toBe("start");
+    expect(edgeSpaces("photos ")).toBe("end");
+    expect(edgeSpaces(" photos ")).toBe("both");
   });
 });
 

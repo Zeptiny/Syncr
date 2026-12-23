@@ -47,6 +47,7 @@ export function PathsEditor({
       {rows.map((p, i) => (
         <div key={i} className="flex items-start gap-2">
           <PathInput
+            exact
             id={i === 0 ? id : `${id}-${i}`}
             aria-label={`${label} ${i + 1}`}
             className="min-w-0 flex-1"

@@ -123,7 +123,7 @@ describe("repository model", () => {
   });
 
   it("keeps existing files unless the user chooses otherwise", () => {
-    const s = { ...emptyRestore(), workerId: "w1", target: " /srv/restore " };
+    const s = { ...emptyRestore(), workerId: "w1", target: "/srv/restore" };
     expect(s.overwrite).toBe(ResticRestoreOverwrite.NEVER);
     const whole = create(
       RunJobRequestSchema,

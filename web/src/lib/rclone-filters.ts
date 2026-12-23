@@ -44,7 +44,7 @@ export function escapeFilterName(name: string): string {
  * transfer's source (forward slashes): "/rel" for a file, "/rel/**" for a
  * folder and everything in it. Whitespace at the very end of a pattern
  * becomes a character class ("[ ]"), because rclone trims the lines of a
- * filter file and the job editor trims patterns.
+ * filter file.
  */
 export function filterPattern(rel: string, dir: boolean): string {
   const escaped = "/" + rel.split("/").map(escapeFilterName).join("/");

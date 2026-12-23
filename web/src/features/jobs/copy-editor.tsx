@@ -6,10 +6,12 @@ import { ChipsInput } from "@/components/app/chips-input";
 import { FieldShell } from "@/components/app/descriptor-form";
 import { FieldWarning } from "@/components/app/field-warning";
 import { Panel } from "@/components/app/panel";
+import { PathSpaceHint } from "@/components/app/path-space-hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HelpLink } from "@/features/docs/doc-link";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
+import { exactPaths } from "@/lib/paths";
 import { hostsOf, tagsOf } from "@/lib/restic-snapshots";
 
 import { sameResticRepository, type CopyState } from "./copy-definition";
@@ -220,12 +222,16 @@ export function CopyEditor({
                     noun="path"
                     value={s.paths}
                     onChange={(v) => set("paths", v)}
+                    add={(values, raw) => ({ values: exactPaths([...values, raw]) })}
                     placeholder={paths[0] ?? "/srv/docs"}
                     separators={/\n$/}
                     suggestions={paths}
                     error={errors.paths}
                     help="Snapshots that include all of these paths, as the snapshots list them. Press Enter after each."
                   />
+                  {s.paths.map((p) => (
+                    <PathSpaceHint key={p} path={p} what={p.trim()} />
+                  ))}
                 </FieldShell>
               </div>
             </div>

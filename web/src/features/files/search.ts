@@ -1,5 +1,6 @@
 // URL state of the file browser pages, kept apart from them for code
 // splitting. Paths and worker IDs only; never a secret.
+import { exactPath } from "@/lib/paths";
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
@@ -11,8 +12,7 @@ export interface WorkerFilesSearch {
 
 /** validateWorkerFilesSearch parses /workers/$workerId/files' search params. */
 export function validateWorkerFilesSearch(s: Record<string, unknown>): WorkerFilesSearch {
-  const p = str(s.path)?.trim();
-  return { path: p || undefined };
+  return { path: exactPath(str(s.path) ?? "") || undefined };
 }
 
 /** RemoteFilesSearch is the folder open in a remote's browser and its listing worker. */

@@ -92,6 +92,7 @@ export function RemoteFolderFields({
         help="Relative to the remote's root. Leave it empty to back up the whole remote."
       >
         <PathInput
+          exact
           id={folderId}
           value={s.path}
           onChange={(path) => onChange({ ...s, path })}

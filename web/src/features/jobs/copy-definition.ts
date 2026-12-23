@@ -15,6 +15,7 @@ import type {
 } from "@/gen/syncr/v1/api_pb";
 import { JobErrorCode } from "@/gen/syncr/v1/link_pb";
 import type { Repository } from "@/gen/syncr/v1/restic_pb";
+import { exactPaths } from "@/lib/paths";
 import { cleanTags, hostProblem, tagsProblem } from "@/lib/retention";
 import {
   FEATURE_RESTIC,
@@ -54,8 +55,6 @@ export type CopyErrorKey =
   "copySource" | "copyDestination" | "snapshots" | "tags" | "host" | "paths";
 
 type Errors = Partial<Record<CopyErrorKey, string>>;
-
-const clean = (list: string[]) => [...new Set(list.map((x) => x.trim()).filter(Boolean))];
 
 /** emptyCopy is a copy from sourceRepositoryId (if given) of every snapshot. */
 export function emptyCopy(sourceRepositoryId = ""): CopyState {
@@ -129,7 +128,7 @@ export function validateCopy(s: CopyState, schedule = false): Errors {
   if (tags) e.tags = tags;
   const host = hostProblem(s.host.trim());
   if (host) e.host = host;
-  const paths = pathsProblem(clean(s.paths));
+  const paths = pathsProblem(exactPaths(s.paths));
   if (paths) e.paths = paths;
   return e;
 }
@@ -150,7 +149,7 @@ export function toCopy(
   };
   if (!schedule && s.snapshotIds.length > 0)
     return { ...base, snapshotIds: [...new Set(s.snapshotIds)] };
-  return { ...base, tags: cleanTags(s.tags), host: s.host.trim(), paths: clean(s.paths) };
+  return { ...base, tags: cleanTags(s.tags), host: s.host.trim(), paths: exactPaths(s.paths) };
 }
 
 /** copyOf returns a definition's copy, if it is one. */

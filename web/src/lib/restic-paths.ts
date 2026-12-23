@@ -46,7 +46,7 @@ function normalize(path: string, windows: boolean): string {
 export function isWithinRoots(path: string, roots: string[], os: string | undefined): boolean {
   const windows = isWindowsOS(os);
   const sep = windows ? "\\" : "/";
-  const p = normalize(path.trim(), windows);
+  const p = normalize(path, windows);
   if (!p || p.split(sep).includes("..")) return false;
   return roots.some((root) => {
     const r = normalize(root, windows);

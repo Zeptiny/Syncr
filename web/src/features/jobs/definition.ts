@@ -9,6 +9,7 @@ import type {
 } from "@/gen/syncr/v1/api_pb";
 import { FilterAction, RcloneTransferMode } from "@/gen/syncr/v1/link_pb";
 import { toNumber } from "@/lib/format";
+import { exactPath } from "@/lib/paths";
 import { methodProblem } from "@/lib/remote-sources";
 
 import {
@@ -223,13 +224,13 @@ export function validateTransfer(
     [s.source, "sourcePath"],
     [s.destination, "destPath"],
   ] as const) {
-    if (loc.remoteId === "" && !isAbsolute(loc.path.trim())) {
+    if (loc.remoteId === "" && !isAbsolute(loc.path)) {
       e[path] = "Enter an absolute path on the worker, such as /srv/data.";
     }
   }
   if (
     s.source.remoteId === s.destination.remoteId &&
-    s.source.path.trim() === s.destination.path.trim()
+    exactPath(s.source.path) === exactPath(s.destination.path)
   ) {
     e.destPath = "The destination is the same as the source.";
   }
@@ -260,8 +261,8 @@ export function toTransferDefinition(
       case: "rcloneTransfer",
       value: {
         mode,
-        source: { remoteId: s.source.remoteId, path: s.source.path.trim() },
-        destination: { remoteId: s.destination.remoteId, path: s.destination.path.trim() },
+        source: { remoteId: s.source.remoteId, path: exactPath(s.source.path) },
+        destination: { remoteId: s.destination.remoteId, path: exactPath(s.destination.path) },
         options: {
           transfers: optInt(s.transfers),
           checkers: optInt(s.checkers),
@@ -281,7 +282,7 @@ export function toTransferDefinition(
           lowLevelRetries: optInt(s.lowLevelRetries),
           filters: s.filters
             .filter((f) => f.pattern.trim())
-            .map((f) => ({ action: f.action, pattern: f.pattern.trim() })),
+            .map((f) => ({ action: f.action, pattern: f.pattern })),
         },
       },
     },

@@ -8,6 +8,7 @@ import { ResticRestoreOverwrite, type ResticSnapshot } from "@/gen/syncr/v1/link
 import type { Backend } from "@/gen/syncr/v1/remotes_pb";
 import type { DeleteRepositoryRequestSchema, Repository } from "@/gen/syncr/v1/restic_pb";
 export { generatePassword } from "@/lib/random-secret";
+import { exactPath, exactPaths } from "@/lib/paths";
 import { isWindowsOS } from "@/lib/restic-paths";
 import {
   FEATURE_RESTIC,
@@ -225,7 +226,7 @@ export function restoreSummary(
   s: Pick<RestoreState, "target" | "overwrite">,
   workerName: string | undefined,
 ): string {
-  const target = s.target.trim() || "a folder you still have to choose";
+  const target = exactPath(s.target) || "a folder you still have to choose";
   const on = workerName ? ` on ${workerName}` : "";
   return `Restores ${whatLabel(what)} into ${target}${on} and ${overwriteLabel(s.overwrite)}.`;
 }
@@ -239,7 +240,7 @@ export type RestoreErrors = Partial<
 export function validateRestore(what: RestoreWhat, s: RestoreState): RestoreErrors {
   const e: RestoreErrors = {};
   if (!s.workerId) e.worker = "Choose the worker that receives the files.";
-  const t = s.target.trim();
+  const t = exactPath(s.target);
   if (!t) e.target = "Choose the folder to restore into.";
   else if (!(t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\")))
     e.target = "Enter an absolute path on the worker.";
@@ -276,7 +277,7 @@ export function toRestoreRequest(
   s: RestoreState,
 ): MessageInitShape<typeof RunJobRequestSchema> {
   const hooks = toHooks(s.hooks);
-  const excludes = [...new Set(s.excludes.map((x) => x.trim()).filter(Boolean))];
+  const excludes = exactPaths(s.excludes);
   return {
     workerId: s.workerId,
     definition: {
@@ -286,7 +287,7 @@ export function toRestoreRequest(
         value: {
           repositoryId,
           snapshotId: snapshot.id,
-          target: s.target.trim(),
+          target: exactPath(s.target),
           // Back to the original location: the items of their common
           // parent, restored into its original path (subfolder with paths;
           // the worker needs link feature restic.restore_subfolder_paths).

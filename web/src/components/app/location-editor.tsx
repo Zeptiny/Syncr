@@ -89,6 +89,7 @@ export function LocationEditor({
           Path
         </Label>
         <PathInput
+          exact
           id={`${id}-path`}
           value={value.path}
           onChange={(path) => onChange({ ...value, path })}

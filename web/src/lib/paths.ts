@@ -12,6 +12,30 @@ export interface Crumb {
   path: string;
 }
 
+/**
+ * exactPath is a typed, picked or stored path as it is sent: byte for
+ * byte, because a folder may be named "photos " on Linux and on most
+ * remotes, and trimming it names another folder. Only spaces count as
+ * nothing typed.
+ */
+export function exactPath(p: string): string {
+  return p.trim() === "" ? "" : p;
+}
+
+/** exactPaths is a list of paths as they are sent (exactPath), without empty and repeated ones. */
+export function exactPaths(paths: readonly string[]): string[] {
+  return [...new Set(paths.map(exactPath).filter(Boolean))];
+}
+
+/** edgeSpaces says where a path has a space that is easy to miss: at its start, its end or both. */
+export function edgeSpaces(p: string): "start" | "end" | "both" | undefined {
+  if (exactPath(p) === "") return undefined;
+  const start = /^\s/.test(p);
+  const end = /\s$/.test(p);
+  if (start && end) return "both";
+  return start ? "start" : end ? "end" : undefined;
+}
+
 /** isWindowsPath reports whether a worker's path starts with a drive (C:\) or a network share (\\nas\media). */
 export function isWindowsPath(p: string): boolean {
   return /^[A-Za-z]:(?=[\\/]|$)/.test(p) || p.startsWith("\\\\");
@@ -39,10 +63,11 @@ export function rootPath(kind: PathKind): string {
 
 /**
  * normalizePath writes a path in the form listings use: no trailing
- * slashes, and backslashes only in a Windows path.
+ * slashes, and backslashes only in a Windows path. Spaces stay: they are
+ * part of a name (see exactPath).
  */
 export function normalizePath(path: string, kind: PathKind): string {
-  const p = path.trim();
+  const p = exactPath(path);
   if (kind === "remote") return p.replace(/^\/+|\/+$/g, "");
   if (kind === "snapshot") return "/" + p.split("/").filter(Boolean).join("/");
   if (isWindowsPath(p)) {

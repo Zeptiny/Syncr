@@ -179,7 +179,7 @@ function Body({
     if (Object.keys(local).length) return;
     try {
       const res = await run.mutateAsync(toRestoreRequest(repo.id, snapshot, what, state));
-      if (!toOriginal) saveRestoreTarget(repo.id, { workerId, target: target.trim() });
+      if (!toOriginal) saveRestoreTarget(repo.id, { workerId, target });
       void invalidateService(queryClient, JobService);
       void invalidateService(queryClient, ResticService);
       toast.success("Restore queued");
@@ -287,6 +287,7 @@ function Body({
           help="A folder on the worker, inside one of its allowed folders. It is created if missing."
         >
           <PathInput
+            exact
             id="restore-target"
             value={target}
             onChange={setTypedTarget}

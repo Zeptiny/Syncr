@@ -226,14 +226,14 @@ describe("two-way sync form", () => {
   it("says when changed filters need a resync: same sides, other rules", () => {
     const saved = pair({ filters: [{ action: FilterAction.EXCLUDE, pattern: "*.tmp" }] });
     expect(filtersNeedResync(saved, saved)).toBe(false);
-    // Empty rows and spaces are not rules.
+    // Empty rows are not rules.
     expect(
       filtersNeedResync(
         saved,
         pair({
           filters: [
-            { action: FilterAction.EXCLUDE, pattern: " *.tmp " },
-            { action: FilterAction.INCLUDE, pattern: "" },
+            { action: FilterAction.EXCLUDE, pattern: "*.tmp" },
+            { action: FilterAction.INCLUDE, pattern: " " },
           ],
         }),
       ),
