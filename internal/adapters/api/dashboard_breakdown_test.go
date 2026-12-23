@@ -88,7 +88,7 @@ func TestDashboardScheduleHealth(t *testing.T) {
 		{Schedule: schedules.Schedule{ID: domain.NewScheduleID(), Name: "A ok", Enabled: true}, HasRun: true, LatestRun: ok, LastSuccessAt: time.Date(2026, 11, 4, 3, 0, 0, 0, time.UTC)},
 		{Schedule: schedules.Schedule{ID: domain.NewScheduleID(), Name: "B never ran", Enabled: true}},
 		{Schedule: schedules.Schedule{ID: domain.NewScheduleID(), Name: "C missed"}, HasRun: true, LatestRun: schedules.Run{Status: schedules.RunMissed}},
-		{Schedule: schedules.Schedule{ID: domain.NewScheduleID(), Name: "D running"}, HasRun: true, LatestRun: schedules.Run{Status: schedules.RunLaunched, JobStatus: domain.JobRunning}},
+		{Schedule: schedules.Schedule{ID: domain.NewScheduleID(), Name: "D running", PausedReason: "remote_unavailable"}, HasRun: true, LatestRun: schedules.Run{Status: schedules.RunLaunched, JobStatus: domain.JobRunning}},
 		{Schedule: schedules.Schedule{ID: domain.NewScheduleID(), Name: "E failed"}, HasRun: true, LatestRun: schedules.Run{Status: schedules.RunLaunched, JobStatus: domain.JobFailed}},
 	}
 	msg := m.get(t, testUser, &syncrv1.GetDashboardRequest{})
@@ -101,6 +101,9 @@ func TestDashboardScheduleHealth(t *testing.T) {
 	}
 	if s := msg.GetSchedules()[2]; s.GetLatestRun().GetJobStatus() != syncrv1.JobStatus_JOB_STATUS_SUCCEEDED || s.GetLastSuccessAt() == nil {
 		t.Errorf("A ok = %v", s)
+	}
+	if a, d := msg.GetSchedules()[2], msg.GetSchedules()[4]; a.GetPausedReason() != "" || d.GetPausedReason() != "remote_unavailable" {
+		t.Errorf("paused reasons = %q (A ok), %q (D running)", a.GetPausedReason(), d.GetPausedReason())
 	}
 	if s := msg.GetSchedules()[3]; s.GetLatestRun() != nil || s.GetLastSuccessAt() != nil {
 		t.Errorf("B never ran = %v", s)
