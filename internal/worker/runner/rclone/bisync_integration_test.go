@@ -727,6 +727,29 @@ func TestIntegrationBisyncRemoteSide(t *testing.T) {
 	}
 }
 
+// TestIntegrationBisyncSFTPControlNames: a pair with an SFTP side that an
+// older worker synced goes on with this one, and files whose names hold
+// control characters keep them on both sides
+// (TestIntegrationSFTPControlNames).
+func TestIntegrationBisyncSFTPControlNames(t *testing.T) {
+	it := newBisyncITest(t)
+	_, box := startSFTP(t)
+	writeFiles(t, it.a, controlNames)
+	want := tree(t, it.a)
+	spec := it.spec(nil, func(op *syncrv1.RcloneBisync) { op.Path2 = &syncrv1.Location{Remote: "box", Path: "upload"} })
+	spec.Remotes = []*syncrv1.RemoteDefinition{olderSFTP(box)}
+	it.sync(t, spec)
+	it.sync(t, spec)
+	spec.Remotes = []*syncrv1.RemoteDefinition{box}
+	for range 2 {
+		out, res := it.sync(t, spec)
+		if out.GetResyncReason() != reasonNone || res.Stats.Files != 0 || res.Stats.Deletes != 0 {
+			t.Errorf("output %v, %d files transferred, %d deleted; want no change", out, res.Stats.Files, res.Stats.Deletes)
+		}
+		sameTree(t, tree(t, it.a), want)
+	}
+}
+
 // startBig writes a file of size bytes on side a and returns options that
 // make its transfer take a few seconds (2 MiB/s).
 //

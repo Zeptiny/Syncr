@@ -380,6 +380,14 @@ func checkAliases(remotes []*syncrv1.RemoteDefinition) error {
 	return nil
 }
 
+// sftpEncoding is how names are stored on an SFTP server unless the remote's
+// options say otherwise: rclone's default before 1.76, which replaces
+// control characters (a tab with "␉"). rclone 1.76 stores them as they are
+// by default. Files stored before would then list under other names: a sync
+// from the server would rename the user's local files after them, and a
+// two-way sync would do so on its first run after the upgrade.
+const sftpEncoding = "Slash,Del,Ctl,Dot"
+
 // addRemote validates def and adds its variables to env. It returns the
 // secret values it added (plain and obscured).
 func (b *Builder) addRemote(env *Env, def *syncrv1.RemoteDefinition) ([]string, error) {
@@ -467,6 +475,9 @@ func (b *Builder) addRemote(env *Env, def *syncrv1.RemoteDefinition) ([]string, 
 		return nil, err
 	}
 
+	if name := EnvName(alias, "encoding"); backend == "sftp" && vars[name] == "" {
+		vars[name] = sftpEncoding
+	}
 	if isUnion {
 		upstreams, err := b.unionUpstreams(env, alias, def.GetUnionUpstreams())
 		if err != nil {

@@ -325,9 +325,17 @@ func lockAge(age string) string {
 // the index lists are missing (ErrPacksMissing, packsMissing). For the
 // first it prints packSizeMismatch, then the line repairIndexHint, see
 // testdata/prune_size_mismatch.err. Only that failure, with the hint on a
-// line of its own, is INDEX_REPAIR_NEEDED. A forget with --prune reaches
-// the plan only after it removed every snapshot it names (a removal that
-// fails ends it first), so any of the three means its forget is done
+// line of its own, is INDEX_REPAIR_NEEDED.
+//
+// The plan also fails, with the cause after the message, when it cannot
+// load a snapshot that remains (cannotLoadSnapshot) or the data one uses
+// (cannotFindBlobs), both cmd_prune.go's getUsedBlobs, or list the pack
+// files (cannotListPacks).
+//
+// A forget with --prune reaches the plan only after it removed every
+// snapshot it names (a removal that fails ends it first, and so does a
+// snapshot it cannot load while it selects them, with "failed to load
+// snapshot" and no "Fatal: "), so any of these means its forget is done
 // (session.prunePlanFailed).
 var packSizeMismatch = regexp.MustCompile(`^pack [0-9a-f]+: calculated size \d+ does not match real size \d+$`)
 
@@ -336,6 +344,10 @@ const (
 	indexSizeMismatch = "Fatal: pack size does not match calculated size from index"
 	indexIncomplete   = "Fatal: index is not complete"
 	packsMissing      = "Fatal: packs from index missing in repo"
+
+	cannotLoadSnapshot = "Fatal: failed loading snapshot: "
+	cannotFindBlobs    = "Fatal: failed finding blobs: "
+	cannotListPacks    = "Fatal: failed to list pack files: "
 )
 
 // notFoundPath matches restic's message for a missing snapshot subfolder

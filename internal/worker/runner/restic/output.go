@@ -442,15 +442,18 @@ func (s *session) indexRepairNeeded(verb string) bool {
 
 // prunePlanFailed reports whether a prune (restic prune, or forget with
 // --prune) stopped in its plan's checks, before it deleted or repacked
-// anything: its exit_error is one of the three errors of
-// repository.PlanPrune (see packSizeMismatch). A forget reaches the prune
-// only after it removed its snapshots.
+// anything: its exit_error is one of those of repository.PlanPrune (see
+// packSizeMismatch). A forget reaches the prune only after it removed its
+// snapshots.
 func (s *session) prunePlanFailed() bool {
-	switch s.exitMessage() {
+	msg := s.exitMessage()
+	switch msg {
 	case indexSizeMismatch, indexIncomplete, packsMissing:
 		return true
 	}
-	return false
+	return slices.ContainsFunc([]string{cannotLoadSnapshot, cannotFindBlobs, cannotListPacks}, func(prefix string) bool {
+		return strings.HasPrefix(msg, prefix)
+	})
 }
 
 // indexRepairDetail is the failure message of a prune that needs the index

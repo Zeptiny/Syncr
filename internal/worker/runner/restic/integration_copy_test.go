@@ -323,8 +323,21 @@ func TestIntegrationUnreadableSnapshot(t *testing.T) {
 	if !res.Kept || len(changes) != 1 || changes[0].GetOldSnapshotId() != good {
 		t.Fatalf("kept %v, output %v; want the change of %s", res.Kept, res.Output, good)
 	}
-	if _, err := os.Stat(filepath.Join(srcDir, "snapshots", changes[0].GetNewSnapshotId())); err != nil {
+	tagged := changes[0].GetNewSnapshotId()
+	if _, err := os.Stat(filepath.Join(srcDir, "snapshots", tagged)); err != nil {
 		t.Errorf("the tagged snapshot: %v", err)
+	}
+
+	// A forget removes the snapshot it names before its prune meets the
+	// unreadable one, and reports it.
+	res = unreadable(func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticForgetSnapshots{ResticForgetSnapshots: &syncrv1.ResticForgetSnapshots{Repository: src, SnapshotIds: []string{tagged}, Prune: true}}
+	})
+	if got := res.Output.GetResticForgetSnapshots().GetRemovedSnapshotIds(); !res.Kept || !slices.Equal(got, []string{tagged}) {
+		t.Errorf("forget: kept %v, removed %q, want %q", res.Kept, got, tagged)
+	}
+	if _, err := os.Stat(filepath.Join(srcDir, "snapshots", tagged)); !os.IsNotExist(err) {
+		t.Errorf("the forgotten snapshot is still there: %v", err)
 	}
 }
 

@@ -98,11 +98,12 @@ them, a server that offers another key is refused; without them, the server is
 not verified. **Base path** is the folder job paths start in; empty is the
 login folder.
 
-**Names with control characters** (a tab or a line break) are stored on
-the server as they are. Older workers (with rclone before 1.76) replaced
-those characters with symbols (a tab with `␉`), so a file they stored has
-another name for a newer worker: the next copy uploads it again under its real name, and a
-sync also deletes the old one.
+**Names with control characters** (a tab, or the carriage return in the
+name of a macOS `Icon` file) are stored on the server with a symbol in
+place of the character (a tab as `␉`), and get their own name back when
+they are read. A file that another program stored there with such a
+character is read under its own name too, but a sync back to the server
+renames it to the one with the symbol.
 
 ### WebDAV
 

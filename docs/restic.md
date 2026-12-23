@@ -759,7 +759,12 @@ backups and prunes failed as well.)
 
 The other snapshots are intact. The snapshot list keeps showing what it
 read last, with the error, and you can browse and restore them from
-there. To repair the repository, remove the damaged file with restic
+there. Snapshots removed since then are still in that list, but restoring
+one of those fails. A job that forgets chosen snapshots and prunes
+afterwards removes them before the prune meets the damaged file: the job
+fails, and its page lists what it removed.
+
+To repair the repository, remove the damaged file with restic
 itself, outside Syncr, then refresh the list:
 
 ```sh
