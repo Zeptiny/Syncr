@@ -1,4 +1,5 @@
-import { useQuery } from "@connectrpc/connect-query";
+import { useMutation, useQuery } from "@connectrpc/connect-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ArchiveRestore,
@@ -12,7 +13,7 @@ import {
   Tags,
   Undo2,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ErrorState } from "@/components/app/error-state";
 import { FileBrowser } from "@/components/app/file-browser/file-browser";
@@ -42,6 +43,7 @@ import { useBackendMap, useBackends } from "@/hooks/use-backends";
 import { useFolderMeasure } from "@/hooks/use-folder-measure";
 import { sourceKey, type PathSource } from "@/hooks/use-path-listing";
 import { formatBytes, formatCount, formatDateTime, formatDuration, tsDate } from "@/lib/format";
+import { invalidateService } from "@/lib/invalidate";
 import { normalizePath } from "@/lib/paths";
 import { isWindowsTree } from "@/lib/restic-paths";
 
@@ -65,8 +67,10 @@ import { SnapshotSwitcher } from "./snapshot-switcher";
  * and of items back to their original location (each row's menu and the
  * selection). The switcher moves to another snapshot and keeps the open
  * folder. A snapshot of a remote is named after its remote, and is never
- * restored to an original location: it has none on any worker. The
- * snapshot's menu edits its tags or forgets it.
+ * restored to an original location: it has none on any worker, and
+ * neither is one missing from the repository's list, which may be such a
+ * snapshot (the list is then refreshed once). The snapshot's menu edits
+ * its tags or forgets it.
  */
 export function SnapshotBrowserPage({
   repositoryId,
@@ -104,6 +108,25 @@ export function SnapshotBrowserPage({
   const waiting = (!backendsQ.data || local) && !worker;
   const measure = useFolderMeasure(source, path, { enabled: !!repoQ.data && !waiting });
 
+  // A snapshot the cached list lacks (made since, say) is looked for once:
+  // a worker lists the repository again.
+  const queryClient = useQueryClient();
+  const { mutateAsync: listAgain, ...refresh } = useMutation(ResticService.method.listSnapshots);
+  const lookedFor = useRef<string | undefined>(undefined);
+  const snapshot = findSnapshot(snaps.data?.snapshots ?? [], snapshotId);
+  const missing = !!snaps.data && !snaps.isFetching && !snapshot;
+  const canList = !!repoQ.data?.repository && !repoQ.data.repository.deleting && !waiting;
+  useEffect(() => {
+    if (!missing || !canList || lookedFor.current === snapshotId) return;
+    lookedFor.current = snapshotId;
+    listAgain({ repositoryId, refresh: true, workerId: worker ?? "" }).then(
+      () => invalidateService(queryClient, ResticService),
+      () => {
+        // The panel says that the snapshot is not in the list.
+      },
+    );
+  }, [missing, canList, snapshotId, repositoryId, worker, listAgain, queryClient]);
+
   if (repoQ.error) return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
   if (backendsQ.error)
     return <ErrorState error={backendsQ.error} onRetry={() => void backendsQ.refetch()} />;
@@ -116,10 +139,16 @@ export function SnapshotBrowserPage({
       </div>
     );
   }
-  const snapshot = findSnapshot(snaps.data?.snapshots ?? [], snapshotId);
   const names = remoteNames(remotes.data?.remotes ?? []);
-  // A snapshot of a remote has no original location to restore to.
-  const inPlace = !isRemoteSnapshot(snapshot);
+  // A snapshot of a remote has no original location to restore to, and one
+  // that is not in the list may be of a remote.
+  const fromRemote = isRemoteSnapshot(snapshot);
+  const inPlace = !!snapshot && !fromRemote;
+  // Until the list on screen is the one a worker made for this page; then
+  // that lacks the snapshot too.
+  const looking =
+    refresh.isPending || (snaps.isFetching && snaps.dataUpdatedAt < refresh.submittedAt);
+  const gone = refresh.isSuccess && !refresh.data.refreshError;
   const sum = snapshot?.summary;
   const windows = isWindowsTree(snapshot?.paths ?? []);
   const open = (id: string, to: string, via = worker) =>
@@ -205,7 +234,7 @@ export function SnapshotBrowserPage({
                 , taken <RelativeTime date={tsDate(snapshot.time)} />
               </>
             )}
-            {snapshot && !inPlace && (
+            {snapshot && fromRemote && (
               <>
                 {" "}
                 <RemoteBadge snapshot={snapshot} names={names} className="align-middle" />
@@ -297,9 +326,9 @@ export function SnapshotBrowserPage({
                 { label: "Host", value: snapshot?.host || "–" },
                 { label: "User", value: snapshot?.username || "–" },
                 {
-                  label: inPlace ? "Paths" : "Source",
+                  label: fromRemote ? "Source" : "Paths",
                   value:
-                    snapshot && !inPlace ? (
+                    snapshot && fromRemote ? (
                       <RemoteBadge snapshot={snapshot} names={names} />
                     ) : snapshot?.paths.length ? (
                       <span className="flex flex-col gap-0.5">
@@ -312,7 +341,7 @@ export function SnapshotBrowserPage({
                     ) : (
                       "–"
                     ),
-                  mono: inPlace,
+                  mono: !fromRemote,
                 },
                 { label: "Tags", value: (snapshot ? userTags(snapshot) : []).join(", ") || "–" },
                 ...(sum
@@ -329,13 +358,16 @@ export function SnapshotBrowserPage({
               ]}
             />
           )}
-          {snapshot && !inPlace && (
+          {fromRemote && (
             <p className="mt-3 text-xs leading-5 text-muted-foreground">{REMOTE_RESTORE_HINT}.</p>
           )}
           {!snaps.isPending && !snapshot && (
             <p className="mt-3 text-xs leading-5 text-muted-foreground">
-              This snapshot is not in the last listing. Refresh the snapshots on the repository's
-              page to see its details.
+              {looking
+                ? "This snapshot is not in the last listing. Listing the repository's snapshots again…"
+                : gone
+                  ? "This snapshot is not in the repository's list: it may have been forgotten, or be older than the snapshots listed."
+                  : "This snapshot is not in the last listing. Refresh the snapshots on the repository's page to see its details."}
             </p>
           )}
         </Panel>

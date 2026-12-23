@@ -1,9 +1,14 @@
+import type { Transport } from "@connectrpc/connect";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import type { RunJobRequest } from "@/gen/syncr/v1/api_pb";
-import type { BrowseSnapshotRequest } from "@/gen/syncr/v1/restic_pb";
+import type {
+  BrowseSnapshotRequest,
+  ListSnapshotsRequest,
+  ListSnapshotsResponse,
+} from "@/gen/syncr/v1/restic_pb";
 import * as m5 from "@/mock/m5";
 import * as fx from "@/test/fixtures";
 import { m5Api } from "@/test/m5-api";
@@ -123,6 +128,85 @@ describe("snapshot browser", () => {
       subfolder: "/srv/photos",
       paths: ["/srv/photos/README.txt"],
       excludes: [],
+    });
+  });
+
+  describe("of a snapshot the cached list lacks", () => {
+    /**
+     * openUnlisted opens the newest snapshot, which the list has only once
+     * a worker made it again (listed); answer lets that request end.
+     */
+    function openUnlisted(tags: string[], listed = true) {
+      const api = m5Api(now);
+      const [snapshot] = api.repo(m5.ids.photosVault).snapshots;
+      snapshot.tags = tags;
+      let has = false;
+      let answer!: () => void;
+      const asked = new Promise<void>((resolve) => (answer = resolve));
+      const transport: Transport = {
+        ...api.transport,
+        unary: async (method, signal, timeoutMs, header, input, context) => {
+          const refresh = "refresh" in input && input.refresh === true;
+          if (refresh) await asked;
+          const res = await api.transport.unary(method, signal, timeoutMs, header, input, context);
+          if (refresh) has = listed;
+          if (method.name === "ListSnapshots" && !has) {
+            const message = res.message as unknown as ListSnapshotsResponse;
+            message.snapshots = message.snapshots.filter((s) => s.id !== snapshot.id);
+          }
+          return res;
+        },
+      };
+      renderApp(
+        `/repositories/${m5.ids.photosVault}/snapshots/${snapshot.id}?path=%2Fsrv%2Fphotos`,
+        transport,
+      );
+      return { api, answer, user: userEvent.setup() };
+    }
+
+    const refreshes = (api: ReturnType<typeof m5Api>) =>
+      api.of<ListSnapshotsRequest>("ListSnapshots").filter((r) => r.refresh);
+
+    const rowMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(await screen.findByRole("button", { name: "Actions for README.txt" }));
+      const labels = within(await screen.findByRole("menu"))
+        .getAllByRole("menuitem")
+        .map((m) => m.textContent);
+      await user.keyboard("{Escape}");
+      return labels;
+    };
+    const elsewhere = ["Restore…", "Show versions", "Copy path"];
+
+    it("offers no original location until the list has it", async () => {
+      const { api, answer, user } = openUnlisted(["photos"]);
+      expect(await screen.findByText(/Listing the repository's snapshots again/)).toBeVisible();
+      expect(await rowMenu(user)).toEqual(elsewhere);
+      // Nor in the sheet, for the open folder.
+      await user.click(screen.getByRole("button", { name: /^Restore this folder/ }));
+      const sheet = await screen.findByRole("dialog", { name: /^Restore from snapshot/ });
+      expect(within(sheet).queryByRole("button", { name: /original location/ })).toBeNull();
+      await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
+
+      answer();
+      await waitFor(() => expect(screen.queryByText(/not in the last listing/)).toBeNull());
+      expect(await rowMenu(user)).toContain("Restore to original location…");
+      expect(refreshes(api)).toEqual([expect.objectContaining({ workerId: "" })]);
+    });
+
+    it("never offers one for a snapshot of a remote", async () => {
+      const { answer, user } = openUnlisted([`syncr-remote:${fx.ids.b2}`]);
+      expect(await rowMenu(user)).toEqual(elsewhere);
+      answer();
+      expect((await screen.findAllByText(/^From /)).length).toBeGreaterThan(0);
+      expect(await rowMenu(user)).toEqual(elsewhere);
+    });
+
+    it("asks for the list once, and says that the snapshot is not there", async () => {
+      const { api, answer, user } = openUnlisted(["photos"], false);
+      answer();
+      expect(await screen.findByText(/it may have been forgotten/)).toBeVisible();
+      expect(await rowMenu(user)).toEqual(elsewhere);
+      expect(refreshes(api)).toHaveLength(1);
     });
   });
 

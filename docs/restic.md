@@ -437,7 +437,8 @@ From the snapshot browser:
   original paths below the target.
 - **Restore to original location** (a row's menu, or the tray) writes the
   selected items back where they were. It is not offered for a
-  [snapshot of a remote](#restoring).
+  [snapshot of a remote](#restoring), nor for a snapshot the repository's
+  list does not have (the page lists the snapshots again once).
 
 **Exclude** patterns leave files out of a restore of a whole snapshot or
 of a folder. They cannot be used with selected items (restic takes either

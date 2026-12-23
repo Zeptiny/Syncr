@@ -62,7 +62,8 @@ export interface RestoreSheetProps {
   repository: Repository;
   /**
    * snapshot is the one restored from; only its ID is required. Its tags
-   * tell a snapshot of a remote, which has no original location.
+   * tell a snapshot of a remote, which has no original location; without
+   * them it may be one, so none is offered.
    */
   snapshot: Pick<ResticSnapshot, "id"> & Partial<Pick<ResticSnapshot, "host" | "time" | "tags">>;
   /**
@@ -163,7 +164,10 @@ function Body({
   // The hooks are the chosen worker's: another worker offers others.
   const hooksTarget = { workers: worker?.info ? [worker] : [] };
   const showHooks = hasHooks(rest.hooks) || hooksEmptyText(rest.hooks, hooksTarget) === undefined;
-  const original = what.mode === "folder" && !fromRemote ? treeToLocal(what.folder, os) : undefined;
+  const original =
+    what.mode === "folder" && snapshot.tags && !fromRemote
+      ? treeToLocal(what.folder, os)
+      : undefined;
   const outside = target.trim() !== "" && roots.length > 0 && !isWithinRoots(target, roots, os);
   // Back to the original location only where the worker may write, and
   // only by a worker that can.
