@@ -1,1 +1,1 @@
-Ignoring "deadbeef": no matching ID found for prefix "deadbeef"
+{"message_type":"exit_error","code":1,"message":"no matching ID found for prefix \"deadbeef\""}

@@ -12,7 +12,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/worker/runner/scrub"
 )
 
-// The testdata/bisync_*.jsonl files are the output of rclone v1.75.2
+// The testdata/bisync_*.jsonl files are the output of rclone v1.76.1
 // bisync with the runner's fixed flags (--use-json-log --log-level=NOTICE
 // --stats=1s --stats-log-level=NOTICE --color=NEVER --workdir=<state>/work
 // --filters-file=<state>/filters.txt --recover --resilient), the pair's

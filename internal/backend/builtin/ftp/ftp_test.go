@@ -86,7 +86,7 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// TestToRcloneAlwaysSendsPass: rclone 1.75.2 reveals pass unconditionally,
+// TestToRcloneAlwaysSendsPass: rclone 1.76.1 reveals pass unconditionally,
 // so it is an obscured secret even when empty.
 func TestToRcloneAlwaysSendsPass(t *testing.T) {
 	t.Parallel()

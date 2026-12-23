@@ -656,6 +656,48 @@ func TestIntegrationSFTP(t *testing.T) {
 	sftpHostKeys(t, it, ctr, def)
 }
 
+// olderSFTP is def as a worker with rclone 1.75 or older used it: with the
+// encoding that was the default there.
+func olderSFTP(def *syncrv1.RemoteDefinition) *syncrv1.RemoteDefinition {
+	older := cloneDef(def)
+	older.Options["encoding"] = "Slash,Del,Ctl,Dot"
+	return older
+}
+
+// controlNames are files whose names hold a tab, and a carriage return as
+// macOS's Icon files do. startSFTP skips on Windows, which allows neither.
+var controlNames = map[string]int{"x\ty.txt": 5, "Icon\r": 7, "plain.txt": 3}
+
+// TestIntegrationSFTPControlNames: rclone 1.76 stores control characters in
+// names on an SFTP server as they are by default, where older versions
+// replaced them. Workers keep the old names: files an older worker stored
+// come back under their own names, and are neither stored again nor
+// deleted.
+func TestIntegrationSFTPControlNames(t *testing.T) {
+	it := newITest(t)
+	_, box := startSFTP(t)
+	dir := it.dir(t, "names")
+	writeFiles(t, dir, controlNames)
+	want := tree(t, dir)
+	stored := &syncrv1.Location{Remote: "box", Path: "upload/names"}
+	if _, _, err := it.run(t.Context(), t, modeCopy, local(dir), stored, nil, olderSFTP(box)); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name     string
+		src, dst *syncrv1.Location
+	}{{"from the server", stored, local(dir)}, {"to the server", local(dir), stored}, {"from the server again", stored, local(dir)}} {
+		res, _, err := it.run(t.Context(), t, modeSync, step.src, step.dst, nil, box)
+		if err != nil {
+			t.Fatalf("sync %s: %v", step.name, err)
+		}
+		if res.Stats.Files != 0 || res.Stats.Deletes != 0 {
+			t.Errorf("sync %s: %d files transferred, %d deleted, want none", step.name, res.Stats.Files, res.Stats.Deletes)
+		}
+		sameTree(t, tree(t, dir), want)
+	}
+}
+
 // sftpHostKeys checks the sftp_host_keys probe against the server: the keys
 // it fetches are the server's (every type it has), a listing that pins them
 // in host_keys works, and one that pins another key is refused by rclone.

@@ -153,7 +153,7 @@ in the first folder it reads (or batch) fail it, wherever the good files
 are. A remote whose only files with data are foreign or damaged fails it
 too.
 
-Why each name setting needs it (rclone 1.75.2; Syncr has rclone refuse
+Why each name setting needs it (rclone 1.76.1; Syncr has rclone refuse
 names it cannot decrypt in jobs and listings, `strict_names`):
 
 | File name encryption | With a wrong password, without the check |
@@ -184,7 +184,7 @@ the files are stored under, and the password and salt also the contents.
 
 The password check catches a different password or salt in every mode,
 and most other differences, because the names then do not decrypt (rclone
-1.75.2, checked on MinIO): standard, obfuscated or no name encryption read
+1.76.1, checked on MinIO): standard, obfuscated or no name encryption read
 as another one, another name encoding, and another suffix than `.bin` all
 fail the check. Two differences pass it, because the names still decrypt:
 

@@ -216,7 +216,7 @@ func TestIntegrationRemoteSourceMirror(t *testing.T) {
 		t.Errorf("mirror after an empty folder = %q", got)
 	}
 	// allow_empty lets the run go on: the mirror follows the folder, but
-	// restic 0.19.1 makes no snapshot of an empty folder ("snapshot is
+	// restic 0.20.0 makes no snapshot of an empty folder ("snapshot is
 	// empty"), so the job succeeds without one and says so.
 	res, err = h.remoteRun(t.Context(), "src", "photos", nil, func(_ *syncrv1.ResticBackup, s *syncrv1.ResticBackupRemoteSource) { s.AllowEmpty = true })
 	if err != nil {

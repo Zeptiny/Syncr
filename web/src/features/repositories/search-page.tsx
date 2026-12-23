@@ -36,7 +36,7 @@ import { FindNotes, VersionList } from "./version-list";
 const PAGE = 100;
 
 /**
- * PatternHelp explains restic find's patterns as restic 0.19 applies them.
+ * PatternHelp explains restic find's patterns as restic 0.20 applies them.
  */
 export function PatternHelp({ id }: { id?: string }) {
   const code = "rounded bg-muted px-1 font-mono text-[12px]";

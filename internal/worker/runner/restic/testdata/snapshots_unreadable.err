@@ -1,1 +1,1 @@
-Ignoring "5b7d54a2733e82624f87b73784eaaab79f895472b0cf48c13cc19c1682b2c755": failed to load snapshot 5b7d54a2: LoadRaw(<snapshot/5b7d54a273>): invalid data returned
+{"message_type":"exit_error","code":1,"message":"failed to load snapshot 616cc5ca: LoadRaw(\u003csnapshot/616cc5caa9\u003e): invalid data returned"}

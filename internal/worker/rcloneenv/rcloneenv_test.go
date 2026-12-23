@@ -195,6 +195,30 @@ func TestObscureKeys(t *testing.T) {
 	}
 }
 
+// TestSFTPEncoding: an sftp remote gets the encoding that was rclone's
+// default before 1.76, unless its options name one; no other type does.
+func TestSFTPEncoding(t *testing.T) {
+	t.Parallel()
+	pass := []func(*syncrv1.RemoteDefinition){withSecrets("pass", "p"), withObscure("pass")}
+	for name, tt := range map[string]struct {
+		def  *syncrv1.RemoteDefinition
+		want string
+	}{
+		"default":        {remote("box", "sftp", pass...), "Slash,Del,Ctl,Dot"},
+		"chosen":         {remote("box", "sftp", append(pass, withOptions("encoding", "Slash,Dot"))...), "Slash,Dot"},
+		"chosen, casing": {remote("box", "sftp", append(pass, withOptions("Encoding", "None"))...), "None"},
+		"another type":   {remote("box", "webdav", withOptions("url", "https://dav.example.com")), ""},
+	} {
+		env, err := NewBuilder(nil).Remotes([]*syncrv1.RemoteDefinition{tt.def})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, ok := env.Vars()["RCLONE_CONFIG_BOX_ENCODING"]; got != tt.want || ok != (tt.want != "") {
+			t.Errorf("%s: encoding = %q (set %v), want %q", name, got, ok, tt.want)
+		}
+	}
+}
+
 func contains(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {
@@ -206,8 +230,8 @@ func contains(list []string, s string) bool {
 
 func TestObscureMatchesRclone(t *testing.T) {
 	t.Parallel()
-	// Produced by `rclone obscure 'pa:ss,w"o rd'` (rclone v1.75.2).
-	if got := reveal(t, "HWnu4-iiEBw0YVJuNADGQ83Z1jLYlGWmmiYJAA"); got != `pa:ss,w"o rd` {
+	// Produced by `rclone obscure 'pa:ss,w"o rd'` (rclone v1.76.1).
+	if got := reveal(t, "mJnhiRJVYHDs48uVLDYo8EB6zBE-gie_cvbkkA"); got != `pa:ss,w"o rd` {
 		t.Errorf("reveal(rclone output) = %q", got)
 	}
 	for _, plain := range []string{"", "x", weird, strings.Repeat("long", 1000)} {
@@ -437,6 +461,7 @@ func TestCheckOptionDenies(t *testing.T) {
 		{"drive", "service_account_file", "reads a local file"},
 		{"drive", "env_auth", "host's credentials"},
 		{"gcs", "env_auth", "host's credentials"},
+		{"ftp", "trust_pasv_ip", "other hosts"},
 		{"box", "box_config_file", "reads a local file"},
 		{"oracleobjectstorage", "config_file", "reads a local file"},
 		{"oracleobjectstorage", "sse_customer_key_file", "reads a local file"},

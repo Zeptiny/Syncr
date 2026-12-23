@@ -356,9 +356,10 @@ func TestInitAndPruneFixturesAreAccepted(t *testing.T) {
 	if s.initialized == nil || s.initialized.ID == "" || len(snaps) != 0 {
 		t.Errorf("init: %+v, %d snapshots", s.initialized, len(snaps))
 	}
-	// prune prints plain text in 0.19: nothing is parsed and nothing breaks.
+	// prune prints a summary since restic 0.20.0 (text before): it is no
+	// progress and no output of the job.
 	s, snaps = replay(t, kindPrune, "prune.out")
-	if len(snaps) != 0 || len(s.tail) == 0 {
+	if len(snaps) != 0 || len(s.tail) != 0 {
 		t.Errorf("prune: %d snapshots, tail %v", len(snaps), s.tail)
 	}
 	if out, err := s.output(nil); out != nil || err != nil {

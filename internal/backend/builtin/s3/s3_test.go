@@ -65,7 +65,7 @@ func TestProviders(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("providers = %q, want %q", got, want)
 	}
-	// Every provider but AWS needs an endpoint: rclone 1.75.2 sends the
+	// Every provider but AWS needs an endpoint: rclone 1.76.1 sends the
 	// requests of any of them to AWS without one.
 	for _, p := range want[1:] {
 		cfg := backend.Config{Options: map[string]string{"provider": p, "access_key_id": "a"}, Secrets: map[string]string{"secret_access_key": "s"}}

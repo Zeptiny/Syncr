@@ -168,7 +168,7 @@ func (d demoRepo) snapshots(start time.Time) []restic.Snapshot {
 		fresh := varied(n+5, 2, 40)
 		total := d.fileCount - int64(i)*3
 		s := restic.Snapshot{
-			ID: snapshotID(d.key(), n), Time: at, Hostname: d.host, Username: "root", ProgramVersion: "restic 0.19.1",
+			ID: snapshotID(d.key(), n), Time: at, Hostname: d.host, Username: "root", ProgramVersion: "restic 0.20.0",
 			Paths: d.paths, Tags: d.tags,
 			Summary: &restic.SnapshotSummary{
 				BackupStart: at, BackupEnd: at.Add(time.Duration(varied(n, 90, 900)) * time.Second),

@@ -273,7 +273,8 @@ curl -sS -H "Authorization: Bearer $SYNCR_TOKEN" -H 'Content-Type: application/j
   once), as `ListSnapshots` returns them; short IDs are refused. A
   snapshot that is gone when the job runs is skipped with a warning
   (`warnings`); when none is left, the job fails with
-  `JOB_ERROR_CODE_NOT_FOUND`.
+  `JOB_ERROR_CODE_NOT_FOUND`. One that restic cannot read fails the job; a
+  tag job then keeps the changes it made before as its `output`.
 - A tag job names at least one tag to add or remove, at most 32 of each
   and never the same one in both lists; it cannot replace a snapshot's
   tags as a whole. Tags that start with `syncr-remote:` are refused, on

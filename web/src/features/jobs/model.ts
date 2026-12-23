@@ -353,7 +353,7 @@ function jobRemoteIds(def: JobDefinition | undefined): string[] {
 /**
  * secretHint explains the errors of a job on a remote whose data depends
  * on a secret set when it was created (a fixed secret, e.g. the password
- * of an encrypted remote), in the words the worker uses (rclone 1.75.2):
+ * of an encrypted remote), in the words the worker uses (rclone 1.76.1):
  * a folder that is not found may only look missing, since with another
  * password its name encrypts to another one; names or blocks that cannot
  * be decrypted mean the password is wrong. Undefined for other errors, or

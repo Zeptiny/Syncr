@@ -187,12 +187,12 @@ func TestRunCryptSourceCheck(t *testing.T) {
 	}
 }
 
-// The password check's output, recorded with rclone 1.75.2 (rclonetool's
+// The password check's output, recorded with rclone 1.76.1 (rclonetool's
 // testdata has the whole runs): a file whose first block does not decrypt,
 // and the notice of a name that does not (the check runs with
 // strict_names off, so rclone skips it and goes on).
 const (
-	badBlockLine = `{"level":"error","msg":"Failed to send to output: failed to authenticate decrypted block - bad password?","object":"gYfkfj/S.iRn","objectType":"*crypt.Object","source":"operations/operations.go:1365"}`
+	badBlockLine = `{"level":"error","msg":"Failed to send to output: failed to authenticate decrypted block - bad password?","object":"gYfkfj/S.iRn","objectType":"*crypt.Object","source":"operations/operations.go:1350"}`
 	skippedName  = `{"level":"notice","msg":"Skipping undecryptable file name: bad PKCS#7 padding - too long","object":"6g41vk8scebcsit9k76am1j720/ebufkhlofpt2if49ob9mqv4ohc","objectType":"string","source":"crypt/crypt.go:358"}`
 	foreignName  = `{"level":"notice","msg":"Skipping undecryptable file name: illegal base32 data at input byte 6","object":"un3t32b3ne803ib9jr3d3g2eu0/README.md","objectType":"string","source":"crypt/crypt.go:358"}`
 )

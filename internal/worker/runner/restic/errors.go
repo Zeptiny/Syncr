@@ -11,7 +11,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
-// Exit codes of restic 0.19 (see "restic help backup", EXIT STATUS, and the
+// Exit codes of restic 0.20 (see "restic help backup", EXIT STATUS, and the
 // documentation's "Exit codes" table).
 const (
 	exitOK            = 0
@@ -214,8 +214,8 @@ func failure(verb string, code int, message string) error {
 }
 
 // lockHeldBy, lockCreated and lockStorage match the lines of restic
-// 0.19's report of the lock that kept it from locking the repository
-// (restic.Lock.String inside its alreadyLockedError, which the exit_error
+// 0.20's report of the lock that kept it from locking the repository
+// (lockHandle.String inside its alreadyLockedError, which the exit_error
 // of exit code 11 carries, see testdata/lock_live.err and
 // lock_exclusive.err): whether that lock is exclusive, its process, host
 // and user; when it was created and how long before; its storage ID.
@@ -318,16 +318,24 @@ func lockAge(age string) string {
 
 // A prune (restic prune, or forget with --prune) checks the repository in
 // its plan before it deletes or repacks anything (repository.PlanPrune in
-// restic 0.19.1), and stops with one of three fatal errors: a pack file
+// restic 0.20.0), and stops with one of three fatal errors: a pack file
 // the repository needs has another size than its index gives
 // (ErrSizeNotMatching, indexSizeMismatch), data the snapshots use is in no
 // pack of the index (ErrIndexIncomplete, indexIncomplete), or pack files
 // the index lists are missing (ErrPacksMissing, packsMissing). For the
 // first it prints packSizeMismatch, then the line repairIndexHint, see
 // testdata/prune_size_mismatch.err. Only that failure, with the hint on a
-// line of its own, is INDEX_REPAIR_NEEDED. A forget with --prune reaches
-// the plan only after it removed every snapshot it names (a removal that
-// fails ends it first), so any of the three means its forget is done
+// line of its own, is INDEX_REPAIR_NEEDED.
+//
+// The plan also fails, with the cause after the message, when it cannot
+// load a snapshot that remains (cannotLoadSnapshot) or the data one uses
+// (cannotFindBlobs), both cmd_prune.go's getUsedBlobs, or list the pack
+// files (cannotListPacks).
+//
+// A forget with --prune reaches the plan only after it removed every
+// snapshot it names (a removal that fails ends it first, and so does a
+// snapshot it cannot load while it selects them, with "failed to load
+// snapshot" and no "Fatal: "), so any of these means its forget is done
 // (session.prunePlanFailed).
 var packSizeMismatch = regexp.MustCompile(`^pack [0-9a-f]+: calculated size \d+ does not match real size \d+$`)
 
@@ -336,6 +344,10 @@ const (
 	indexSizeMismatch = "Fatal: pack size does not match calculated size from index"
 	indexIncomplete   = "Fatal: index is not complete"
 	packsMissing      = "Fatal: packs from index missing in repo"
+
+	cannotLoadSnapshot = "Fatal: failed loading snapshot: "
+	cannotFindBlobs    = "Fatal: failed finding blobs: "
+	cannotListPacks    = "Fatal: failed to list pack files: "
 )
 
 // notFoundPath matches restic's message for a missing snapshot subfolder

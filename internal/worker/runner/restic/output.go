@@ -114,10 +114,10 @@ type session struct {
 	tagChanges []*syncrv1.ResticTagChange
 	tagSummary *message
 
-	// forget_snapshots, tag and copy: the snapshot IDs restic did not find
-	// (stderr Ignoring "<id>": ...), and, for tag, the snapshots whose
-	// tags it could not change, with its reason
-	ignored   []string
+	// forget_snapshots, tag and copy: the snapshots the job names that are
+	// gone (dropGone), which the runner sets, and, for tag, the snapshots
+	// whose tags restic could not change, with its reason
+	gone      []string
 	tagFailed []string
 
 	// A prune that stopped at a pack whose size differs from its index
@@ -126,14 +126,10 @@ type session struct {
 	packMismatch string
 	repairHint   bool
 
-	// A snapshot listing (listing, command.listing): the IDs of the
-	// snapshots restic reported it left out ("Ignoring \"<id>\": ..."),
-	// at most maxLeftOut of them (leftOutOver when there were more), and
-	// its first other report that it could not list them all (unlisted).
-	listing     bool
-	leftOut     []string
-	leftOutOver bool
-	unlisted    string
+	// A snapshot listing (listing, command.listing): restic's report that
+	// it could not print all of it (unprinted).
+	listing   bool
+	unprinted string
 
 	// collect keeps standard output as text in raw, up to maxRawBytes.
 	collect      bool
@@ -200,18 +196,13 @@ func (s *session) stdout(l proc.Line) {
 func (s *session) stderr(l proc.Line) {
 	s.rcloneLine(l.Data)
 	data := bytes.TrimSpace(l.Data)
-	if s.kind == kindForgetSnapshots || s.kind == kindTag || s.kind == kindCopy {
-		if m := ignoringSnapshot.FindSubmatch(data); m != nil {
-			if id := string(m[1]); !slices.Contains(s.ignored, id) {
-				s.ignored = append(s.ignored, id)
-			}
-		}
-	}
 	if m := tagFailure.FindSubmatch(data); m != nil && s.kind == kindTag && len(s.tagFailed) < runner.MaxWarnings {
 		s.tagFailed = append(s.tagFailed, s.sc.Clip(fmt.Sprintf("restic could not change the tags of snapshot %s: %s", shortSnapshotID(string(m[1])), m[2]), maxTailLineBytes))
 	}
-	if s.listing {
-		s.listingReport(data)
+	if s.listing && s.unprinted == "" && bytes.HasPrefix(data, []byte("error printing snapshots:")) {
+		// restic snapshots exits 0 after this (restic 0.20.0). A snapshot
+		// it cannot load ends it with exit code 1.
+		s.unprinted = s.sc.Clip(string(data), maxTailLineBytes)
 	}
 	switch {
 	case string(data) == repairIndexHint:
@@ -222,40 +213,7 @@ func (s *session) stderr(l proc.Line) {
 	s.line(l)
 }
 
-// ignoringSnapshot matches restic's warning about a snapshot ID it did not
-// find ("Ignoring \"<id>\": ..."); the submatch is the ID as given.
-var ignoringSnapshot = regexp.MustCompile(`^Ignoring "([0-9a-f]{4,64})":`)
-
-// listingReport keeps a line of standard error of "restic snapshots" that
-// says the listing leaves snapshots out. restic 0.19.1 exits 0 then
-// (cmd/restic/find.go, FindFilteredSnapshots, and runSnapshots): a
-// snapshot it cannot load or find is "Ignoring \"<id>\": <error>", with
-// the storage ID or the ID as given, and it leaves it out; "could not
-// load snapshots: ..." ends the listing early; "error printing
-// snapshots: ..." cuts its output.
-func (s *session) listingReport(data []byte) {
-	switch m := ignoringSnapshot.FindSubmatch(data); {
-	case m != nil:
-		switch id := string(m[1]); {
-		case slices.Contains(s.leftOut, id):
-		case len(s.leftOut) < maxLeftOut:
-			s.leftOut = append(s.leftOut, id)
-		default:
-			s.leftOutOver = true
-		}
-	case s.unlisted != "":
-	case bytes.HasPrefix(data, []byte(`Ignoring "`)),
-		bytes.HasPrefix(data, []byte("could not load snapshots:")),
-		bytes.HasPrefix(data, []byte("error printing snapshots:")):
-		s.unlisted = s.sc.Clip(string(data), maxTailLineBytes)
-	}
-}
-
-// maxLeftOut bounds the snapshot IDs a listing keeps of those restic left
-// out: more than a copy may name.
-const maxLeftOut = maxSnapshotIDs + 1
-
-// tagFailure matches restic 0.19.1's report of a snapshot whose tags tag
+// tagFailure matches restic 0.20.0's report of a snapshot whose tags tag
 // could not change (saving the new snapshot or removing the old one failed;
 // restic goes on with the others and exits with 0); the submatches are the
 // snapshot's ID and restic's reason.
@@ -484,15 +442,18 @@ func (s *session) indexRepairNeeded(verb string) bool {
 
 // prunePlanFailed reports whether a prune (restic prune, or forget with
 // --prune) stopped in its plan's checks, before it deleted or repacked
-// anything: its exit_error is one of the three errors of
-// repository.PlanPrune (see packSizeMismatch). A forget reaches the prune
-// only after it removed its snapshots.
+// anything: its exit_error is one of those of repository.PlanPrune (see
+// packSizeMismatch). A forget reaches the prune only after it removed its
+// snapshots.
 func (s *session) prunePlanFailed() bool {
-	switch s.exitMessage() {
+	msg := s.exitMessage()
+	switch msg {
 	case indexSizeMismatch, indexIncomplete, packsMissing:
 		return true
 	}
-	return false
+	return slices.ContainsFunc([]string{cannotLoadSnapshot, cannotFindBlobs, cannotListPacks}, func(prefix string) bool {
+		return strings.HasPrefix(msg, prefix)
+	})
 }
 
 // indexRepairDetail is the failure message of a prune that needs the index
@@ -544,7 +505,7 @@ func (s *session) output(spec *syncrv1.JobSpec) (*syncrv1.JobOutput, error) {
 	case kindForgetSnapshots:
 		return s.forgetSnapshotsOutput(spec.GetResticForgetSnapshots())
 	case kindTag:
-		return s.tagOutput(spec.GetResticTag())
+		return s.tagOutput()
 	}
 	return nil, nil
 }
@@ -657,30 +618,20 @@ func (s *session) forgetSnapshotsOutput(op *syncrv1.ResticForgetSnapshots) (*syn
 		}
 	} else {
 		for _, req := range op.GetSnapshotIds() {
-			if !isIgnored(req, s.ignored) {
+			if !slices.Contains(s.gone, req) {
 				out.RemovedSnapshotIds = append(out.RemovedSnapshotIds, req)
 			}
 		}
-	}
-	if len(out.RemovedSnapshotIds) == 0 && len(s.ignored) > 0 {
-		return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND,
-			"requested snapshot(s) not found: %s", strings.Join(s.ignored, ", "))
 	}
 	return &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticForgetSnapshots{ResticForgetSnapshots: out}}, nil
 }
 
 // tagOutput is the result of a tag of op's snapshots: how many changed and
-// the new ID of each. It fails with NOT_FOUND when restic found none of
-// them, and with EXECUTION_FAILED when it changed none because it could
-// not change the tags of those it tried (tagFailed); the snapshots it did
-// not find or could not change are warnings otherwise (warnings).
-func (s *session) tagOutput(op *syncrv1.ResticTag) (*syncrv1.JobOutput, error) {
-	missing := s.noneFound(op.GetSnapshotIds())
+// the new ID of each. It fails with EXECUTION_FAILED when it changed none
+// because it could not change the tags of those it tried (tagFailed); the
+// snapshots it could not change are warnings otherwise (warnings).
+func (s *session) tagOutput() (*syncrv1.JobOutput, error) {
 	if s.tagSummary == nil && len(s.tagChanges) == 0 {
-		if missing {
-			return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND,
-				"requested snapshot(s) not found: %s", strings.Join(s.ignored, ", "))
-		}
 		return nil, errors.New("restic tag finished without a summary")
 	}
 	var changed int32
@@ -689,12 +640,7 @@ func (s *session) tagOutput(op *syncrv1.ResticTag) (*syncrv1.JobOutput, error) {
 	} else {
 		changed = int32(min(len(s.tagChanges), math.MaxInt32))
 	}
-	switch {
-	case changed > 0:
-	case missing:
-		return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND,
-			"requested snapshot(s) not found: %s", strings.Join(s.ignored, ", "))
-	case len(s.tagFailed) > 0:
+	if changed == 0 && len(s.tagFailed) > 0 {
 		msg := s.tagFailed[0]
 		if n := len(s.tagFailed) - 1; n > 0 {
 			msg += fmt.Sprintf(" (and %d more)", n)
@@ -709,40 +655,17 @@ func (s *session) tagOutput(op *syncrv1.ResticTag) (*syncrv1.JobOutput, error) {
 	}}, nil
 }
 
-// noneFound reports whether restic found none of the snapshots ids names:
-// it ignored each of them.
-func (s *session) noneFound(ids []string) bool {
-	if len(s.ignored) == 0 {
-		return false
-	}
-	for _, id := range ids {
-		if !isIgnored(id, s.ignored) {
-			return false
-		}
-	}
-	return true
-}
-
-// warnings are the snapshots of a forget_snapshots, tag or copy that
-// restic did not find, and those whose tags it could not change.
+// warnings are the snapshots of a forget_snapshots, tag or copy that are
+// gone, and those whose tags restic could not change.
 func (s *session) warnings() []string {
-	if len(s.ignored)+len(s.tagFailed) == 0 {
+	if len(s.gone)+len(s.tagFailed) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(s.ignored)+len(s.tagFailed))
-	for _, id := range s.ignored {
+	out := make([]string, 0, len(s.gone)+len(s.tagFailed))
+	for _, id := range s.gone {
 		out = append(out, fmt.Sprintf("snapshot %s was not found and was ignored", id))
 	}
 	return append(out, s.tagFailed...)
-}
-
-func isIgnored(req string, ignored []string) bool {
-	for _, ig := range ignored {
-		if req == ig || strings.HasPrefix(req, ig) {
-			return true
-		}
-	}
-	return false
 }
 
 // snapshotJSON is the part of a "restic snapshots --json" entry that is read.

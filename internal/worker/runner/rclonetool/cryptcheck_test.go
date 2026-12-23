@@ -29,13 +29,13 @@ func TestCryptCheckArgs(t *testing.T) {
 
 // recorded returns the lines of a recorded standard error of the check:
 // testdata/rclone-<version>_cryptcheck_<storage>-<names>-<case>.jsonl,
-// rclone 1.75.2 run as the check runs it (CryptCheckArgs, strict_names
+// rclone 1.76.1 run as the check runs it (CryptCheckArgs, strict_names
 // off) against MinIO, atmoz/sftp and "rclone serve webdav", without the
 // stop (so a recording holds what rclone says until it ends), the
 // timestamps removed. Re-record them on an rclone bump.
 func recorded(t *testing.T, name string) []string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", "rclone-1.75.2_cryptcheck_"+name+".jsonl"))
+	data, err := os.ReadFile(filepath.Join("testdata", "rclone-1.76.1_cryptcheck_"+name+".jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func recorded(t *testing.T, name string) []string {
 }
 
 // TestCryptCheck: the verdict of rclone's output in each case recorded with
-// rclone 1.75.2, when the check stops rclone, and what the failure message
+// rclone 1.76.1, when the check stops rclone, and what the failure message
 // keeps. The data: photos/2024/a.jpg, photos/b.raw and docs/c.txt, written
 // with the right password; "foreign" adds a README.md that the remote did
 // not write in its docs folder; "deep" is one file 40 folders down; "huge"

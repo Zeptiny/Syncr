@@ -9,7 +9,7 @@ import { errorHint } from "./model";
 
 const backends = new Map(fx.backends.map((b) => [b.id, b]));
 
-// The worker's wrong-password errors on an encrypted remote (rclone 1.75.2;
+// The worker's wrong-password errors on an encrypted remote (rclone 1.76.1;
 // CRYPT-STEP-A-REPORT), as a transfer from it reports them.
 function failed(code: JobErrorCode, message: string, src = fx.ids.vault) {
   return create(JobSchema, {

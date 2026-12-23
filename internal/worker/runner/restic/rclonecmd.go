@@ -22,7 +22,7 @@ func rcloneArgs() []string {
 // rclone binary program with args for an "rclone:" repository.
 //
 // restic does not take a list. Each flag value goes through three layers
-// before rclone is started (restic 0.19.1):
+// before rclone is started (restic 0.20.0):
 //
 //  1. "--option" is a pflag StringSlice, so its value is read as one CSV
 //     record (encoding/csv, comma-separated, with "..." quoting): a comma

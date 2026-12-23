@@ -7,7 +7,7 @@
 // environment and certificate sign-ins would use the worker host's
 // identity or files (the worker refuses them), and anonymous access to
 // public containers is not supported. ToRclone never emits msi_client_id
-// (with a client ID and tenant, rclone 1.75.2 then asks the host's managed
+// (with a client ID and tenant, rclone 1.76.1 then asks the host's managed
 // identity endpoint) or connection_string.
 package azureblob
 

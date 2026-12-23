@@ -98,6 +98,13 @@ them, a server that offers another key is refused; without them, the server is
 not verified. **Base path** is the folder job paths start in; empty is the
 login folder.
 
+**Names with control characters** (a tab, or the carriage return in the
+name of a macOS `Icon` file) are stored on the server with a symbol in
+place of the character (a tab as `␉`), and get their own name back when
+they are read. A file that another program stored there with such a
+character is read under its own name too, but a sync back to the server
+renames it to the one with the symbol.
+
 ### WebDAV
 
 **URL** (the WebDAV root; job paths are relative to it), **Vendor**
@@ -199,6 +206,13 @@ downloads** plus 9. On a server that allows only a few connections per
 user, set **Connections** to its limit and lower the job's **Parallel
 transfers** and **Parallel checkers** to fit: with 4 connections, 1
 transfer and 2 checkers. Syncr does not check this for you.
+
+**Data connections.** The worker opens the connections that carry
+listings and files to the server's own address. When the server's answer
+to PASV names another address, the worker ignores it, so that a server
+cannot point it at other machines of its network. A service whose data
+host differs from its FTP host does not work (its transfers fail with
+"connection refused", or hang).
 
 **Modification times.** rclone compares FTP files by modification time
 only when the server can both report times (MLSD or MDTM) and set them

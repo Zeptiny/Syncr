@@ -70,7 +70,7 @@ const filtersFileName = "filters.txt"
 
 // emptySnapshot is in restic's message when it refuses to save a snapshot
 // of a folder without any entry ("Fatal: unable to save snapshot: snapshot
-// is empty", restic 0.19.1, exit code 1).
+// is empty", restic 0.20.0, exit code 1).
 const emptySnapshot = "snapshot is empty"
 
 // backupRunner runs restic_backup: a backup of paths exactly as every other

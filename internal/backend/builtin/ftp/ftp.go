@@ -1,7 +1,7 @@
 // Package ftp is the backend descriptor of FTP servers, with or without
 // TLS (FTPS) (rclone backend "ftp").
 //
-// Three rclone facts shape it (checked with rclone 1.75.2):
+// Three rclone facts shape it (checked with rclone 1.76.1):
 //   - rclone writes the host, user and password, as they are, into lines
 //     of the FTP control connection, so a line break in one would add
 //     commands of the remote's choosing. Validate refuses them (the field

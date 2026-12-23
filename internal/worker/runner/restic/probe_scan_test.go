@@ -18,7 +18,9 @@ import (
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
-// The scan fixtures are the output of restic 0.19.1 (recorded with
+// The scan fixtures are the output of restic 0.19.1 (restic 0.20.0 prints
+// the same, byte for byte, over one repository, except that it fails
+// where find_unknown_snapshot.err, recorded again, says so; recorded with
 // --no-lock --json, the hosts given with --host; user names, IDs and the
 // temporary folder's path replaced) over one repository with four
 // snapshots, newest first:
@@ -41,7 +43,7 @@ import (
 //	find_ignore_case.out      find --ignore-case -- '*.JPG'
 //	find_none.out             find -- no-such-file
 //	find_windows.out          find --snapshot 6e6e19e7... --snapshot 865ccb3d... -- /C/Users/ada/Documents/report.docx
-//	find_unknown_snapshot.*   find --snapshot deadbeef -- a.txt (stdout, stderr; exit code 0)
+//	find_unknown_snapshot.*   find --snapshot deadbeef -- a.txt (stderr; exit code 1)
 //	diff.out                  diff -- aaccfc37... db00132f...
 //	diff_folder.out           diff -- aaccfc37...:/srv/data/docs db00132f...:/srv/data/docs
 //	diff_windows.out          diff -- 6e6e19e7... 865ccb3d...
@@ -87,7 +89,7 @@ type scanSupervisor struct {
 func (s *scanSupervisor) Run(ctx context.Context, spec proc.Spec) (proc.Result, error) {
 	c := scanCall{args: spec.Args, chunks: spec.StdoutChunks, grace: spec.GracePeriod}
 	for _, a := range spec.Args {
-		if slices.Contains([]string{"snapshots", "ls", "find", "diff"}, a) {
+		if slices.Contains([]string{"list", "snapshots", "ls", "find", "diff"}, a) {
 			c.verb = a
 			break
 		}
@@ -420,16 +422,26 @@ func TestProberFindChosenSnapshots(t *testing.T) {
 		t.Errorf("find args = %q\nwant %q", sup.calls[1].args, want)
 	}
 
-	// A snapshot the repository does not have (restic snapshots ignores
-	// it with a warning): NOT_FOUND, and no search.
+	// A snapshot the repository does not have (restic snapshots fails
+	// then, and the look-up does not list it): NOT_FOUND, and no search.
+	unknown := &syncrv1.ProbeResticFind{Repository: remoteRepo(), Patterns: []string{"x"}, SnapshotIds: []string{"6e6e19e7", "deadbeef"}}
 	p, sup = newScanProber(t, map[string]scanReply{
-		"snapshots": {stdout: snapshotsOf(t, "6e6e19e7"), stderr: fixture(t, "find_unknown_snapshot.err")},
+		"snapshots": {exit: exitFatal, stderr: fixture(t, "find_unknown_snapshot.err")},
+		"list":      {stdout: []string{snapW1, snapW2}},
 	})
-	_, err = p.Find(t.Context(), testProbeID, remotesBk(), &syncrv1.ProbeResticFind{Repository: remoteRepo(), Patterns: []string{"x"}, SnapshotIds: []string{"6e6e19e7", "deadbeef"}})
+	_, err = p.Find(t.Context(), testProbeID, remotesBk(), unknown)
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND)
 	if !strings.Contains(err.Error(), "deadbeef") || slices.Contains(sup.verbs(), "find") {
 		t.Errorf("err = %v, calls %v", err, sup.verbs())
 	}
+
+	// Both are there: restic's own failure (a snapshot it cannot read).
+	p, _ = newScanProber(t, map[string]scanReply{
+		"snapshots": {exit: exitFatal, stderr: fixture(t, "snapshots_unreadable.err")},
+		"list":      {stdout: []string{snapW1, snapW2, "deadbeef" + snapW1[8:]}},
+	})
+	_, err = p.Find(t.Context(), testProbeID, remotesBk(), unknown)
+	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED)
 }
 
 func TestProberFindIgnoringCase(t *testing.T) {

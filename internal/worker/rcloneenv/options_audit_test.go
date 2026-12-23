@@ -8,7 +8,7 @@ import (
 )
 
 // reviewedOptions lists, for each supported backend, the options of the
-// pinned rclone (v1.75.2) that were reviewed and are accepted from the
+// pinned rclone (v1.76.1) that were reviewed and are accepted from the
 // controller: they only change how rclone talks to the remote service.
 // Every other option of a supported backend is rejected by checkOption
 // because it runs a local command, touches local files or sockets, or uses
@@ -19,7 +19,7 @@ import (
 // service_principal_file; gcs env_auth and service_account_file; drive env_auth,
 // service_account_file, service_account_credentials, impersonate, auth_url,
 // token_url and client_credentials; smb
-// use_kerberos and kerberos_ccache; union upstreams), or because the worker
+// use_kerberos and kerberos_ccache; ftp trust_pasv_ip; union upstreams), or because the worker
 // sets it itself (crypt remote and strict_names) or it would hide a wrong
 // password (crypt pass_bad_blocks and no_data_encryption).
 //
@@ -46,10 +46,10 @@ import (
 //     denied: file contents would be read without decrypting, so with
 //     obfuscated or unencrypted names nothing would show a wrong password
 //     (the runners check it by decrypting a file's first block).
-//     Checked against rclone 1.75.2's "config providers" help and
+//     Checked against rclone 1.76.1's "config providers" help and
 //     backend/crypt (Options, NewFs), which reads no file and starts no
 //     process: "remote" is opened with fs.NewFs like any other remote.
-//   - drive: rclone 1.75.2 (backend/drive createOAuthClient) signs in
+//   - drive: rclone 1.76.1 (backend/drive createOAuthClient) signs in
 //     with service_account_credentials or service_account_file if set,
 //     else with env_auth (Google's Application Default Credentials, the
 //     host's), else with OAuth: client_id, client_secret and token, and
@@ -64,7 +64,7 @@ import (
 //     saves a refreshed token into the per-job config file, which Isolate
 //     creates empty and the runner removes. The other options only change
 //     what rclone lists, copies or exports in the user's Drive.
-//   - azureblob: rclone 1.75.2 picks the first sign-in that its options
+//   - azureblob: rclone 1.76.1 picks the first sign-in that its options
 //     complete (backend/azureblob/auth NewClient): env_auth, use_emulator,
 //     account with key, sas_url, connection_string, a service principal
 //     (secret, certificate file, or user name and password), the service
@@ -84,7 +84,9 @@ import (
 //     header, and no token request). disable_instance_discovery
 //     only skips a metadata request to the sign-in service. public_access
 //     sets the access level of containers rclone creates on the user's
-//     account. The controller emits account, key, sas_url, tenant,
+//     account. hns only says whether the account has a hierarchical
+//     namespace, which rclone asks the account otherwise. The controller
+//     emits account, key, sas_url, tenant,
 //     client_id, client_secret, access_tier, endpoint and
 //     no_check_container.
 //   - gcs (rclone's "google cloud storage"): rclone uses anonymous first
@@ -101,12 +103,14 @@ import (
 //     stdin (the null device for jobs: rclone then exits); it reaches
 //     nothing of the host's, and the controller never emits it.
 //     socks_proxy and http_proxy, like host, only pick where the remote
-//     is. no_check_certificate and allow_insecure_tls_ciphers weaken TLS
-//     to the user's own server. The user is required (checkCredentials):
+//     is; trust_pasv_ip, denied, would let the server pick where the data
+//     connections go. no_check_certificate and allow_insecure_tls_ciphers
+//     weaken TLS to the user's own server. The user is required (checkCredentials):
 //     rclone would send the worker's account name.
 //   - smb: rclone signs in with NTLM in-process (go-smb2), with the
 //     remote's own user and pass; use_kerberos and kerberos_ccache are
-//     denied. spn is a name presented to the server. The user is required
+//     denied. spn and workstation are names presented to the server
+//     (without workstation rclone names none, not the worker's). The user is required
 //     (checkCredentials): rclone would send the worker's account name.
 //
 // TestSupportedBackendOptionsReviewed fails when the pinned rclone has an
@@ -120,7 +124,7 @@ func reviewedOptions() map[string][]string {
 			chunk_size upload_concurrency copy_cutoff copy_concurrency copy_total_concurrency
 			use_copy_blob list_chunk use_arrow_list list_parallelism access_tier archive_tier_delete
 			disable_checksum memory_pool_flush_time memory_pool_use_mmap encoding public_access
-			directory_markers no_check_container no_head_object delete_snapshots decompress
+			directory_markers hns no_check_container no_head_object delete_snapshots decompress
 			description`),
 		"b2": strings.Fields(`account key endpoint test_mode versions version_at hard_delete
 			upload_cutoff copy_cutoff chunk_size upload_concurrency disable_checksum download_url
@@ -167,12 +171,12 @@ func reviewedOptions() map[string][]string {
 			description`),
 		"sftp": strings.Fields(`host user port pass key_pem key_file_pass pubkey pin_host_key
 			host_keys use_insecure_cipher disable_hashcheck ask_password path_override encoding
-			set_modtime shell_type hashes md5sum_command sha1sum_command crc32sum_command
+			set_modtime multithread_upload shell_type hashes md5sum_command sha1sum_command crc32sum_command
 			sha256sum_command blake3sum_command xxh3sum_command xxh128sum_command skip_links
 			subsystem server_command use_fstat disable_concurrent_reads disable_concurrent_writes
 			idle_timeout chunk_size concurrency connections set_env ciphers key_exchange macs
 			host_key_algorithms socks_proxy http_proxy copy_is_hardlink description`),
-		"smb": strings.Fields(`host user port pass domain spn idle_timeout hide_special_share
+		"smb": strings.Fields(`host user port pass domain spn workstation idle_timeout hide_special_share
 			case_insensitive encoding description`),
 		"union": strings.Fields(`action_policy create_policy search_policy cache_time
 			min_free_space description`),
