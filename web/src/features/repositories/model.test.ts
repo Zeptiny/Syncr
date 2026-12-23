@@ -171,10 +171,20 @@ describe("repository model", () => {
       subfolder: "",
       overwrite: ResticRestoreOverwrite.ALWAYS,
       verify: true,
+      // restic refuses excludes with selected items.
+      excludes: [],
+    });
+    const folder = toRestoreRequest(
+      "r",
+      { id },
+      { mode: "folder", folder: "/srv/x" },
+      { ...s, excludes: ["*.tmp", " ", "*.tmp"] },
+    );
+    expect(folder.definition?.operation?.value).toMatchObject({
+      paths: [],
+      subfolder: "/srv/x",
       excludes: ["*.tmp"],
     });
-    const folder = toRestoreRequest("r", { id }, { mode: "folder", folder: "/srv/x" }, s);
-    expect(folder.definition?.operation?.value).toMatchObject({ paths: [], subfolder: "/srv/x" });
   });
 
   it("validates a restore", () => {
@@ -315,7 +325,7 @@ describe("restore request to the original location", () => {
         target: "/srv/photos",
         subfolder: "/srv/photos",
         paths: ["/srv/photos/2026/01", "/srv/photos/README.txt"],
-        excludes: ["*.tmp"],
+        excludes: [],
       },
     });
   });

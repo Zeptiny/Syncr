@@ -44,6 +44,7 @@ import {
   outdatedHost,
   loadRestoreTarget,
   pickRestoreWorker,
+  restoresItems,
   restoreSummary,
   shortId,
   toRestoreRequest,
@@ -231,7 +232,7 @@ function Body({
           </h3>
           <div className="rounded-md border bg-muted/40 px-3 py-2.5 text-[13px]">
             <div className="font-medium first-letter:uppercase">{whatLabel(what)}</div>
-            {(what.mode === "items" || what.mode === "original") && (
+            {restoresItems(what) && (
               <ul className="mt-1.5 flex max-h-28 flex-col gap-0.5 overflow-y-auto font-mono text-[12px] text-muted-foreground">
                 {what.paths.map((p) => (
                   <li key={p} className="truncate" title={p}>
@@ -338,18 +339,20 @@ function Body({
           onChange={(verify) => setRest((p) => ({ ...p, verify }))}
         />
 
-        <FieldShell
-          id="restore-excludes"
-          label="Exclude"
-          optional
-          help="Patterns of files to leave out, such as *.tmp."
-        >
-          <PatternList
+        {!restoresItems(what) && (
+          <FieldShell
             id="restore-excludes"
-            value={rest.excludes}
-            onChange={(excludes) => setRest((p) => ({ ...p, excludes }))}
-          />
-        </FieldShell>
+            label="Exclude"
+            optional
+            help="Patterns of files to leave out, such as *.tmp."
+          >
+            <PatternList
+              id="restore-excludes"
+              value={rest.excludes}
+              onChange={(excludes) => setRest((p) => ({ ...p, excludes }))}
+            />
+          </FieldShell>
+        )}
 
         {showHooks && (
           <section className="flex flex-col gap-3" aria-labelledby="restore-hooks">

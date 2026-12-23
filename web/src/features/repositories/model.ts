@@ -244,8 +244,7 @@ export function validateRestore(what: RestoreWhat, s: RestoreState): RestoreErro
   if (!t) e.target = "Choose the folder to restore into.";
   else if (!(t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\")))
     e.target = "Enter an absolute path on the worker.";
-  if ((what.mode === "items" || what.mode === "original") && what.paths.length === 0)
-    e.what = "Select at least one item.";
+  if (restoresItems(what) && what.paths.length === 0) e.what = "Select at least one item.";
   return e;
 }
 
@@ -269,6 +268,16 @@ export function inPlaceParent(
   return isRemoteSnapshot(snapshot) ? undefined : originalParent(paths);
 }
 
+/**
+ * restoresItems reports whether a restore names its items (paths). restic
+ * refuses exclude patterns with them, so such a restore has none.
+ */
+export function restoresItems(
+  what: RestoreWhat,
+): what is Extract<RestoreWhat, { mode: "items" | "original" }> {
+  return what.mode === "items" || what.mode === "original";
+}
+
 /** toRestoreRequest builds the RunJob request of a restore. */
 export function toRestoreRequest(
   repositoryId: string,
@@ -277,7 +286,7 @@ export function toRestoreRequest(
   s: RestoreState,
 ): MessageInitShape<typeof RunJobRequestSchema> {
   const hooks = toHooks(s.hooks);
-  const excludes = exactPaths(s.excludes);
+  const items = restoresItems(what);
   return {
     workerId: s.workerId,
     definition: {
@@ -291,14 +300,14 @@ export function toRestoreRequest(
           // Back to the original location: the items of their common
           // parent, restored into its original path (subfolder with paths;
           // the worker needs link feature restic.restore_subfolder_paths).
-          paths: what.mode === "items" || what.mode === "original" ? what.paths : [],
+          paths: items ? what.paths : [],
           subfolder:
             what.mode === "folder"
               ? what.folder
               : what.mode === "original"
                 ? originalParent(what.paths)
                 : "",
-          excludes,
+          excludes: items ? [] : exactPaths(s.excludes),
           verify: s.verify,
           // Unset would also mean "keep existing" to the controller; say it outright.
           overwrite:
