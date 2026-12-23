@@ -173,7 +173,7 @@ export interface DocAnchors {
     | "databases-and-running-applications-hooks"
     | "windows-volume-snapshots-vss"
     | "back-up-a-folder-of-a-remote"
-    | "ftp-sources"
+    | "ftp-and-webdav-sources"
     | "skipping-files"
     | "snapshots-of-a-remote"
     | "one-worker-per-backup-of-a-remote"
