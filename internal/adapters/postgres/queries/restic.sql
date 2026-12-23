@@ -27,9 +27,11 @@ WHERE EXISTS (
 -- A repository (deleted ones included) with its statistics: the cached
 -- snapshots, the newest backup and check jobs (by ID: UUIDv7, creation
 -- order), the schedules that use it and its change mark (what makes the
--- snapshot cache stale, as RepositoryChangeMark). The LEFT JOIN LATERAL
--- columns may be NULL (no snapshot, no job): coalesce gives sqlc non-null
--- types, and the job's NULL id (Valid false) means "none".
+-- snapshot cache stale, as RepositoryChangeMark). The job lookups go by
+-- jobs_repository_kind_idx, so none of them reads the rows of the
+-- repository's job history. The LEFT JOIN LATERAL columns may be NULL (no
+-- snapshot, no job): coalesce gives sqlc non-null types, and the job's NULL
+-- id (Valid false) means "none".
 SELECT sqlc.embed(r),
        coalesce(sn.snapshot_count, 0)::int AS snapshot_count, sn.latest_at,
        coalesce(lt.latest_bytes, 0)::bigint AS latest_bytes,
@@ -260,7 +262,7 @@ ORDER BY taken_at DESC, snapshot_id;
 -- jobs of kinds (the mutating kinds) on it that ended after a worker had
 -- accepted them, and their newest finish (NULL if none). A copy counts for
 -- its destination (repository_id) only: it changes no snapshot of its
--- source. Index jobs_repository_idx.
+-- source. Index jobs_repository_kind_idx, which holds every column read.
 SELECT count(*)::bigint AS change_jobs, max(finished_at)::timestamptz AS change_finished_at FROM jobs
 WHERE repository_id = sqlc.arg(repository_id)::uuid AND status IN ('succeeded', 'failed', 'cancelled', 'interrupted')
   AND (dispatched_at IS NOT NULL OR started_at IS NOT NULL) AND kind = ANY (sqlc.arg(kinds)::text[]);

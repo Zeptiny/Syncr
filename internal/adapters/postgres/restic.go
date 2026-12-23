@@ -236,10 +236,10 @@ func (s *Store) MarkDeleting(ctx context.Context, id domain.ResticRepoID, jobID 
 			}
 			return fmt.Errorf("%s: it is already deleting: %w", op, domain.ErrConflict)
 		}
-		// The repository row is locked by the update above: a schedule
-		// cannot be created on it meanwhile without waiting (the foreign
-		// key takes a share lock on the row), and then it is rejected by
-		// the use case, which reads the repository as deleting.
+		// A schedule created meanwhile, by a use case that read the
+		// repository before this, is not seen here: the foreign key's lock
+		// does not wait for this update. Its runs fail when they start,
+		// since launching one reads the repository as deleting.
 		if err := q.PauseRepositorySchedules(ctx, db.PauseRepositorySchedulesParams{ID: pgID(id), At: pgTime(at)}); err != nil {
 			return mapErr(op, err)
 		}
