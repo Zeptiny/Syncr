@@ -450,7 +450,7 @@ export function RepositoryDetailPage({
 
           <TabsContent value="settings" className="pt-4">
             <RepositorySettings
-              key={String(repo.version)}
+              key={repo.id}
               repository={repo}
               workers={workerList}
               onDelete={() => setDeleting("forget")}

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -127,6 +127,47 @@ describe("repository pages, on the mock", { timeout: 30_000 }, () => {
     // Saved: the field is empty again (the page shows the new version).
     await waitFor(() => expect(screen.getByLabelText("New password")).toHaveValue(""));
     expect(document.body).not.toHaveTextContent("right-one");
+  });
+
+  it("keeps what is typed in one half of the settings while the other is saved", async () => {
+    const user = userEvent.setup();
+    const api = m5Api(now);
+    const { queryClient } = renderApp(
+      `/repositories/${m5.ids.photosVault}?tab=settings`,
+      api.transport,
+    );
+    const name = () => screen.getByLabelText("Name");
+    const description = () => screen.getByLabelText(/^Description/);
+    const password = () => screen.getByLabelText("New password");
+    await user.type(await screen.findByLabelText("New password"), "half-typed");
+    await user.clear(description());
+    await user.type(description(), "Family photos");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved Photos vault")).toBeInTheDocument();
+    expect(password()).toHaveValue("half-typed");
+    expect(description()).toHaveValue("Family photos");
+
+    // And the other way round: the new password leaves the new name alone.
+    await user.type(name(), " 2");
+    await user.clear(password());
+    await user.type(password(), "right-one");
+    await user.click(screen.getByRole("button", { name: "Update password" }));
+    await waitFor(() => expect(password()).toHaveValue(""));
+    expect(name()).toHaveValue("Photos vault 2");
+    expect(api.of<UpdateRepositoryRequest>("UpdateRepository").at(-1)).toMatchObject({
+      name: "Photos vault",
+      description: "Family photos",
+      password: "right-one",
+    });
+
+    // A change made elsewhere shows where nothing is typed.
+    const { repo } = api.repo(m5.ids.photosVault);
+    repo.name = "Renamed elsewhere";
+    repo.description = "From another tab";
+    repo.version++;
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(description()).toHaveValue("From another tab"));
+    expect(name()).toHaveValue("Photos vault 2");
   });
 
   it("lists repositories; a deleting one offers only its deletion job", async () => {

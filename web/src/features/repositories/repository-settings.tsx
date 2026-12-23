@@ -39,7 +39,9 @@ function serverErrors(err: unknown): Errors {
 /**
  * RepositorySettings renames a repository, replaces its stored password
  * and offers to delete it. The stored password is never shown: the field
- * starts empty and only a new value is sent.
+ * starts empty and only a new value is sent. The two forms are saved apart,
+ * and what is typed in one stays while the other, or anyone else, changes
+ * the repository; fields nobody typed in follow it.
  */
 export function RepositorySettings({
   repository: repo,
@@ -52,8 +54,9 @@ export function RepositorySettings({
 }) {
   const queryClient = useQueryClient();
   const update = useMutation(ResticService.method.updateRepository);
-  const [name, setName] = useState(repo.name);
-  const [description, setDescription] = useState(repo.description);
+  const [typed, setTyped] = useState<{ name?: string; description?: string }>({});
+  const name = typed.name ?? repo.name;
+  const description = typed.description ?? repo.description;
   const [password, setPassword] = useState("");
   const [workerId, setWorkerId] = useState("");
   const [errors, setErrors] = useState<Errors>({});
@@ -80,7 +83,13 @@ export function RepositorySettings({
         workerId: what === "password" ? workerId : "",
       });
       await invalidateService(queryClient, ResticService);
-      if (what === "password") setPassword("");
+      // What was typed while it was being saved stays.
+      if (what === "password") setPassword((p) => (p === password ? "" : p));
+      else
+        setTyped((t) => ({
+          name: t.name === name ? undefined : t.name,
+          description: t.description === description ? undefined : t.description,
+        }));
       toast.success(what === "password" ? "Stored the new password" : `Saved ${name.trim()}`);
     } catch (err) {
       setErrors(serverErrors(err));
@@ -105,7 +114,7 @@ export function RepositorySettings({
               id="repo-set-name"
               className="max-w-md bg-card"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setTyped((t) => ({ ...t, name: e.target.value }))}
               maxLength={64}
               autoComplete="off"
               disabled={locked}
@@ -117,7 +126,7 @@ export function RepositorySettings({
               id="repo-set-desc"
               className="bg-card"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => setTyped((t) => ({ ...t, description: e.target.value }))}
               autoComplete="off"
               disabled={locked}
             />
