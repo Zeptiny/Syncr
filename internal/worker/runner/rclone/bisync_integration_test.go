@@ -293,6 +293,21 @@ func TestIntegrationBisyncDeleteLimit(t *testing.T) {
 	it.sync(t, it.spec(nil))
 }
 
+// TestIntegrationBisyncFilterEndsWithASpace: rclone trims the lines of the
+// filters file, so "- /x " would leave out "x" instead of "x ".
+func TestIntegrationBisyncFilterEndsWithASpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file names that end with a space")
+	}
+	it := newBisyncITest(t)
+	put(t, it.a, map[string]string{"x": "kept", "x ": "left out"})
+	put(t, it.b, map[string]string{"b.txt": "b"})
+	it.sync(t, it.spec(&syncrv1.RcloneBisyncOptions{Filters: []*syncrv1.FilterRule{exclude("/x ")}}))
+	if got, want := names(t, it.b), []string{"b.txt", "x"}; !slices.Equal(got, want) {
+		t.Errorf("b = %q, want %q", got, want)
+	}
+}
+
 func TestIntegrationBisyncFilterChange(t *testing.T) {
 	it := newBisyncITest(t)
 	put(t, it.a, map[string]string{"doc.txt": "d", "k1.txt": "1", "k2.txt": "2"})

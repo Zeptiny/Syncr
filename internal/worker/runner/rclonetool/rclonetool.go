@@ -107,17 +107,18 @@ func FilterLines(rules []*syncrv1.FilterRule) ([]string, error) {
 func FiltersFile(lines []string) []byte {
 	var b strings.Builder
 	for _, l := range lines {
-		b.WriteString(keepTrailingSpace(l))
+		b.WriteString(FileLine(l))
 		b.WriteByte('\n')
 	}
 	return []byte(b.String())
 }
 
-// keepTrailingSpace writes white space at the end of a filter line as a
+// FileLine returns a line from FilterLines as a line of a filters file, in
+// which rclone reads it as it is: white space at its end is written as a
 // group, which rclone does not trim. (A character class could close one that
 // the pattern left open, and rclone would not refuse it any more.) A
 // backslash that escaped it goes: it would escape the brace.
-func keepTrailingSpace(line string) string {
+func FileLine(line string) string {
 	last, size := utf8.DecodeLastRuneInString(line)
 	if !unicode.IsSpace(last) {
 		return line

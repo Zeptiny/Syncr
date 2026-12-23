@@ -238,7 +238,13 @@ func (b *BisyncRunner) prepare(pair *bisyncstate.Pair, spec *syncrv1.RcloneBisyn
 	case fresh:
 		reason = syncrv1.BisyncResyncReason_BISYNC_RESYNC_REASON_FIRST_RUN
 	}
-	return reason, pair.WriteFilters(filters)
+	// As in a transfer's filters file, white space at the end of a rule
+	// counts.
+	lines := make([]string, len(filters))
+	for i, l := range filters {
+		lines[i] = rclonetool.FileLine(l)
+	}
+	return reason, pair.WriteFilters(lines)
 }
 
 // outcome maps the supervisor's result to the runner's error: rclone's

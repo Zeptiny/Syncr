@@ -176,7 +176,7 @@ func TestBisyncFirstRunResyncs(t *testing.T) {
 		filters = string(data)
 	}
 	job := f.job(func(op *syncrv1.RcloneBisync) {
-		op.Options = &syncrv1.RcloneBisyncOptions{Filters: []*syncrv1.FilterRule{exclude("*.tmp"), include("/docs/**")}}
+		op.Options = &syncrv1.RcloneBisyncOptions{Filters: []*syncrv1.FilterRule{exclude("*.tmp"), include("/docs/**"), exclude("/end ")}}
 	})
 	var emitted []runner.Progress
 	res, err := f.runner.Run(t.Context(), job, func(p runner.Progress) { emitted = append(emitted, p) })
@@ -190,7 +190,7 @@ func TestBisyncFirstRunResyncs(t *testing.T) {
 	if !slices.Equal(sup.spec.Args, want) {
 		t.Errorf("args =\n%q\nwant\n%q", sup.spec.Args, want)
 	}
-	if filters != "- *.tmp\n+ /docs/**\n" {
+	if filters != "- *.tmp\n+ /docs/**\n- /end{ }\n" {
 		t.Errorf("filters file while rclone ran = %q", filters)
 	}
 	// rclone's config and cache are the transfer runner's: in the job's
