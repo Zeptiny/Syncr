@@ -246,8 +246,9 @@ func (s *Store) ListJobs(ctx context.Context, f jobs.ListFilter) ([]jobs.Job, er
 		Query:         query,
 		CreatedAfter:  pgOptTime(f.CreatedAfter),
 		CreatedBefore: pgOptTime(f.CreatedBefore),
-		Before:        pgOptID(f.Before),
-		RowLimit:      limitArg(f.Limit),
+		FinishedAfter: pgOptTime(f.FinishedAfter), FinishedBefore: pgOptTime(f.FinishedBefore),
+		Before:   pgOptID(f.Before),
+		RowLimit: limitArg(f.Limit),
 	})
 	if err != nil {
 		return nil, mapErr("list jobs", err)

@@ -855,7 +855,7 @@ func jobIDs(js []jobs.Job) []domain.JobID {
 }
 
 // testJobListFilters covers the filters that need no remotes: owner,
-// kinds, query and the creation time range, alone and combined with the
+// kinds, query and the creation and finish time ranges, alone and combined with the
 // others and the keyset cursor.
 func testJobListFilters(t *testing.T, s Store) {
 	ctx := context.Background()
@@ -885,6 +885,9 @@ func testJobListFilters(t *testing.T, s Store) {
 		mustCreateJob(t, s, j)
 		if sp.status != domain.JobQueued {
 			j.Status = sp.status
+			// The other way round than their creation: job 1 at 58 minutes,
+			// 2 at 57, 3 at 56.
+			j.FinishedAt = t0().Add(time.Duration(58-i) * time.Minute)
 			if _, err := s.UpdateJob(ctx, j); err != nil {
 				t.Fatal(err)
 			}
@@ -918,6 +921,11 @@ func testJobListFilters(t *testing.T, s Store) {
 		{"created before (exclusive)", jobs.ListFilter{CreatedBefore: t0().Add(time.Minute)}, n(1)},
 		{"created range", jobs.ListFilter{CreatedAfter: t0().Add(time.Minute), CreatedBefore: t0().Add(4 * time.Minute)}, n(4, 3, 2)},
 		{"empty range", jobs.ListFilter{CreatedAfter: t0().Add(time.Hour), CreatedBefore: t0()}, nil},
+		{"finished after (inclusive)", jobs.ListFilter{FinishedAfter: t0().Add(57 * time.Minute)}, n(2, 1)},
+		{"finished before (exclusive)", jobs.ListFilter{FinishedBefore: t0().Add(57 * time.Minute)}, n(3)},
+		{"finished range", jobs.ListFilter{FinishedAfter: t0().Add(57 * time.Minute), FinishedBefore: t0().Add(58 * time.Minute)}, n(2)},
+		{"finished leaves out unfinished jobs", jobs.ListFilter{FinishedAfter: t0()}, n(3, 2, 1)},
+		{"finished and created", jobs.ListFilter{FinishedAfter: t0(), CreatedAfter: t0().Add(time.Minute), OwnerID: alice}, n(3)},
 		{"owner and worker", jobs.ListFilter{OwnerID: alice, WorkerID: w1.ID}, n(4, 1)},
 		{"owner and status", jobs.ListFilter{OwnerID: alice, Statuses: []domain.JobStatus{domain.JobSucceeded}}, n(3, 1)},
 		{"owner, kind and query", jobs.ListFilter{OwnerID: alice, Kinds: []string{"rclone_transfer"}, Query: "photos"}, n(1)},

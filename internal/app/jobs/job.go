@@ -327,6 +327,11 @@ type ListFilter struct {
 	// only jobs created before it.
 	CreatedAfter  time.Time
 	CreatedBefore time.Time
+	// FinishedAfter keeps only jobs finished at or after it; FinishedBefore
+	// only jobs finished before it (FinishedAt, as the activity queries
+	// count them). Either leaves out unfinished jobs.
+	FinishedAfter  time.Time
+	FinishedBefore time.Time
 	// Before is a keyset cursor: only jobs with ID < Before. Zero starts at
 	// the newest job.
 	Before domain.JobID

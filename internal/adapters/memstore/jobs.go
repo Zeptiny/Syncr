@@ -135,6 +135,8 @@ func matchesJob(j jobs.Job, f jobs.ListFilter) bool {
 		(f.Query == "" || strings.Contains(j.SearchText, f.Query)) &&
 		(f.CreatedAfter.IsZero() || !j.CreatedAt.Before(f.CreatedAfter)) &&
 		(f.CreatedBefore.IsZero() || j.CreatedAt.Before(f.CreatedBefore)) &&
+		(f.FinishedAfter.IsZero() || !j.FinishedAt.IsZero() && !j.FinishedAt.Before(f.FinishedAfter)) &&
+		(f.FinishedBefore.IsZero() || !j.FinishedAt.IsZero() && j.FinishedAt.Before(f.FinishedBefore)) &&
 		(f.Before.IsZero() || compareIDs(j.ID, f.Before) < 0)
 }
 

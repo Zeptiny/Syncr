@@ -802,6 +802,12 @@ func TestListJobsSearchFilters(t *testing.T) {
 	j1 := run(remoteDefinition(photos, "albums/greece"))
 	j2 := run(remoteDefinition(archive, "tax"))
 	j3 := run(testDefinition())
+	if _, _, err := e.jsvc.MarkDispatched(ctx, e.worker, e.jobID(j1), testEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.jsvc.Finish(ctx, e.worker, e.jobID(j1), testEpoch, jobs.Outcome{Status: domain.JobSucceeded}); err != nil {
+		t.Fatal(err)
+	}
 	c := e.jobsFor(testUser)
 	list := func(req *syncrv1.ListJobsRequest) []string {
 		t.Helper()
@@ -831,6 +837,8 @@ func TestListJobsSearchFilters(t *testing.T) {
 		{"query with a percent", &syncrv1.ListJobsRequest{Query: "%"}, nil},
 		{"created after", &syncrv1.ListJobsRequest{CreatedAfter: ts(j2)}, []string{j3.GetId(), j2.GetId()}},
 		{"created before", &syncrv1.ListJobsRequest{CreatedBefore: ts(j2)}, []string{j1.GetId()}},
+		{"finished after", &syncrv1.ListJobsRequest{FinishedAfter: ts(j1)}, []string{j1.GetId()}},
+		{"finished before", &syncrv1.ListJobsRequest{FinishedBefore: timestamppb.New(ts(j1).AsTime().Add(-time.Hour))}, nil},
 		{"combined", &syncrv1.ListJobsRequest{RemoteId: archive.String(), Query: "tax", CreatedAfter: ts(j1), WorkerId: e.worker.String()}, []string{j2.GetId()}},
 	}
 	for _, tt := range tests {
@@ -839,10 +847,12 @@ func TestListJobsSearchFilters(t *testing.T) {
 		}
 	}
 	for name, req := range map[string]*syncrv1.ListJobsRequest{
-		"bad remote id":     {RemoteId: "photos"},
-		"bad kind":          {Kinds: []string{"Rclone Transfer"}},
-		"long query":        {Query: strings.Repeat("q", 300)},
-		"bad created_after": {CreatedAfter: &timestamppb.Timestamp{Seconds: 1 << 62}},
+		"bad remote id":       {RemoteId: "photos"},
+		"bad kind":            {Kinds: []string{"Rclone Transfer"}},
+		"long query":          {Query: strings.Repeat("q", 300)},
+		"bad created_after":   {CreatedAfter: &timestamppb.Timestamp{Seconds: 1 << 62}},
+		"bad finished_after":  {FinishedAfter: &timestamppb.Timestamp{Seconds: 1 << 62}},
+		"bad finished_before": {FinishedBefore: &timestamppb.Timestamp{Seconds: 1 << 62}},
 	} {
 		_, err := c.ListJobs(ctx, connect.NewRequest(req))
 		wantCode(t, err, connect.CodeInvalidArgument)

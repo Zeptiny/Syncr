@@ -55,8 +55,9 @@ type Repository interface {
 
 	// ListJobs returns at most f.Limit (negative: no limit) jobs matching
 	// every set field of f, by ID descending (IDs are UUIDv7, so newest
-	// first). f.Before and f.CreatedBefore are exclusive, f.CreatedAfter is
-	// inclusive. f.Query is a literal substring of SearchText: "%", "_" and
+	// first). f.Before, f.CreatedBefore and f.FinishedBefore are exclusive,
+	// f.CreatedAfter and f.FinishedAfter inclusive; an unfinished job matches
+	// no finish time. f.Query is a literal substring of SearchText: "%", "_" and
 	// "\" in it match themselves. f.AllUsers is ignored (the service has
 	// resolved it into f.OwnerID).
 	ListJobs(ctx context.Context, f ListFilter) ([]Job, error)

@@ -113,7 +113,7 @@ RETURNING *;
 -- deferred). The owner filter matches jobs_owner_idx, the remote filter
 -- job_remotes_remote_idx, the schedule filter jobs_schedule_idx, the
 -- repository filter (a job on the repository or a copy from it)
--- jobs_repository_idx and jobs_source_repository_idx.
+-- jobs_repository_kind_idx and jobs_source_repository_idx.
 SELECT * FROM jobs
 WHERE (sqlc.narg(owner_id)::uuid IS NULL OR owner_id = sqlc.narg(owner_id)::uuid)
   AND (sqlc.narg(worker_id)::uuid IS NULL OR worker_id = sqlc.narg(worker_id)::uuid)
@@ -129,6 +129,8 @@ WHERE (sqlc.narg(owner_id)::uuid IS NULL OR owner_id = sqlc.narg(owner_id)::uuid
   AND (sqlc.narg(query)::text IS NULL OR search_text LIKE '%' || sqlc.narg(query)::text || '%' ESCAPE '\')
   AND (sqlc.narg(created_after)::timestamptz IS NULL OR created_at >= sqlc.narg(created_after)::timestamptz)
   AND (sqlc.narg(created_before)::timestamptz IS NULL OR created_at < sqlc.narg(created_before)::timestamptz)
+  AND (sqlc.narg(finished_after)::timestamptz IS NULL OR finished_at >= sqlc.narg(finished_after)::timestamptz)
+  AND (sqlc.narg(finished_before)::timestamptz IS NULL OR finished_at < sqlc.narg(finished_before)::timestamptz)
   AND (sqlc.narg(before)::uuid IS NULL OR id < sqlc.narg(before)::uuid)
 ORDER BY id DESC
 LIMIT sqlc.narg(row_limit)::bigint;

@@ -344,24 +344,28 @@ WHERE ($1::uuid IS NULL OR owner_id = $1::uuid)
   AND ($8::text IS NULL OR search_text LIKE '%' || $8::text || '%' ESCAPE '\')
   AND ($9::timestamptz IS NULL OR created_at >= $9::timestamptz)
   AND ($10::timestamptz IS NULL OR created_at < $10::timestamptz)
-  AND ($11::uuid IS NULL OR id < $11::uuid)
+  AND ($11::timestamptz IS NULL OR finished_at >= $11::timestamptz)
+  AND ($12::timestamptz IS NULL OR finished_at < $12::timestamptz)
+  AND ($13::uuid IS NULL OR id < $13::uuid)
 ORDER BY id DESC
-LIMIT $12::bigint
+LIMIT $14::bigint
 `
 
 type ListJobsParams struct {
-	OwnerID       pgtype.UUID
-	WorkerID      pgtype.UUID
-	Statuses      []string
-	Kinds         []string
-	RemoteID      pgtype.UUID
-	ScheduleID    pgtype.UUID
-	RepositoryID  pgtype.UUID
-	Query         *string
-	CreatedAfter  pgtype.Timestamptz
-	CreatedBefore pgtype.Timestamptz
-	Before        pgtype.UUID
-	RowLimit      *int64
+	OwnerID        pgtype.UUID
+	WorkerID       pgtype.UUID
+	Statuses       []string
+	Kinds          []string
+	RemoteID       pgtype.UUID
+	ScheduleID     pgtype.UUID
+	RepositoryID   pgtype.UUID
+	Query          *string
+	CreatedAfter   pgtype.Timestamptz
+	CreatedBefore  pgtype.Timestamptz
+	FinishedAfter  pgtype.Timestamptz
+	FinishedBefore pgtype.Timestamptz
+	Before         pgtype.UUID
+	RowLimit       *int64
 }
 
 // Every NULL or empty filter matches all jobs; a NULL row_limit means no
@@ -370,7 +374,7 @@ type ListJobsParams struct {
 // deferred). The owner filter matches jobs_owner_idx, the remote filter
 // job_remotes_remote_idx, the schedule filter jobs_schedule_idx, the
 // repository filter (a job on the repository or a copy from it)
-// jobs_repository_idx and jobs_source_repository_idx.
+// jobs_repository_kind_idx and jobs_source_repository_idx.
 func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, error) {
 	rows, err := q.db.Query(ctx, listJobs,
 		arg.OwnerID,
@@ -383,6 +387,8 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 		arg.Query,
 		arg.CreatedAfter,
 		arg.CreatedBefore,
+		arg.FinishedAfter,
+		arg.FinishedBefore,
 		arg.Before,
 		arg.RowLimit,
 	)
