@@ -259,7 +259,7 @@ export function RemoteMethodFields({
                 id={`${idPrefix}-source-fast`}
                 label="Fast listing"
                 help={mirror ? "Fewer API calls on object stores, more memory." : "Mirror only."}
-                checked={s.fastList}
+                checked={mirror && s.fastList}
                 onChange={(v) => set("fastList", v)}
                 disabled={!mirror}
               />

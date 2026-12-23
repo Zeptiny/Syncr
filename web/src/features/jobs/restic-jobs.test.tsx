@@ -73,8 +73,9 @@ describe("restic jobs in the forms and the jobs pages", { timeout: 30_000 }, () 
         "Photos vault",
       ),
     );
+    // Without a worker nobody knows its OS: the switch can be used.
     const vss = screen.getByRole("switch", { name: "Use a volume snapshot (VSS)" });
-    expect(vss).toBeDisabled();
+    expect(vss).toBeEnabled();
 
     // Nothing filled in: local validation, no request.
     await user.click(screen.getByRole("button", { name: "Run job" }));

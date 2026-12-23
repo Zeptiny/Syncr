@@ -27,7 +27,10 @@ import type { Compare, DefinitionErrors, TransferState } from "./definition";
 import { FilterRuleList } from "./pattern-list";
 import { byteUnits, durationUnits } from "./units";
 
-/** Toggle is a labelled switch with optional help. */
+/**
+ * Toggle is a labelled switch with optional help. It shows checked also
+ * while disabled: pass what is sent, not a setting that is left out.
+ */
 export function Toggle({
   id,
   label,
@@ -51,12 +54,7 @@ export function Toggle({
         </Label>
         {help && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{help}</p>}
       </div>
-      <Switch
-        id={id}
-        checked={checked && !disabled}
-        onCheckedChange={onChange}
-        disabled={disabled}
-      />
+      <Switch id={id} checked={checked} onCheckedChange={onChange} disabled={disabled} />
     </div>
   );
 }
@@ -433,7 +431,7 @@ export function TransferEditor({
                     id="opt-renames"
                     label="Detect renames"
                     help="Sync only."
-                    checked={s.trackRenames}
+                    checked={s.mode === RcloneTransferMode.SYNC && s.trackRenames}
                     onChange={(v) => set("trackRenames", v)}
                     disabled={s.mode !== RcloneTransferMode.SYNC}
                   />
@@ -441,7 +439,7 @@ export function TransferEditor({
                     id="opt-delete-empty"
                     label="Remove emptied source folders"
                     help="Move only."
-                    checked={s.deleteEmptySrcDirs}
+                    checked={s.mode === RcloneTransferMode.MOVE && s.deleteEmptySrcDirs}
                     onChange={(v) => set("deleteEmptySrcDirs", v)}
                     disabled={s.mode !== RcloneTransferMode.MOVE}
                   />

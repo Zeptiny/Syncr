@@ -32,19 +32,21 @@ export interface BackupEditorProps {
   /**
    * worker is whose folders are backed up: the job's worker, or for a
    * label target the first online worker with the label. Browse opens its
-   * folders, and its OS decides whether VSS is offered.
+   * folders.
    */
   worker?: Worker;
   /**
    * jobWorker is the worker chosen for the job, never a label's stand-in:
-   * what it reported decides which ways of reading a remote it offers.
+   * what it reported decides which ways of reading a remote it offers, and
+   * VSS is left out for one that is not Windows (forWorkerOS).
    */
   jobWorker?: Worker;
   /** workerNote replaces the help under the paths (see allowedFoldersHelp). */
   workerNote?: string;
   /**
    * runsOn are the workers the job may run on that have reported in: a
-   * warning names paths outside their allowed folders. Default: worker.
+   * warning names paths outside their allowed folders, and VSS is offered
+   * unless none of them is Windows. Default: worker.
    */
   runsOn?: Worker[];
   idPrefix: string;
@@ -86,9 +88,14 @@ export function BackupEditor({
   const remote = s.source === "remote";
   const windows = isWindowsOS(worker?.info?.os);
   const online = worker?.status === WorkerStatus.ONLINE;
-  const warning = remote
-    ? undefined
-    : allowedFoldersWarning(s.paths, runsOn ?? (worker?.info ? [worker] : []));
+  const candidates = runsOn ?? (worker?.info ? [worker] : []);
+  const warning = remote ? undefined : allowedFoldersWarning(s.paths, candidates);
+  // The switch shows what is sent: a chosen worker that is not Windows gets
+  // no VSS, everywhere else the setting goes as it is. It can always be
+  // turned off, and turned on unless every worker is known not to be Windows.
+  const notWindows = (w: Worker | undefined) => !!w?.info?.os && !isWindowsOS(w.info.os);
+  const vss = s.useFsSnapshot && !notWindows(jobWorker);
+  const noVss = candidates.length > 0 && candidates.every(notWindows);
   const repository = repositories.find((r) => r.id === s.repositoryId);
   return (
     <>
@@ -250,9 +257,9 @@ export function BackupEditor({
                     ? "Backs up open and locked files. Needs the worker to run as a system service."
                     : "Windows workers only. Needs the worker to run as a system service."
                 }
-                checked={s.useFsSnapshot}
+                checked={vss}
                 onChange={(v) => set("useFsSnapshot", v)}
-                disabled={!windows}
+                disabled={noVss && !vss}
               />
             )}
             <Toggle
