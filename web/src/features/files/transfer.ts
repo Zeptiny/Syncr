@@ -8,7 +8,14 @@ import { isInside } from "@/components/app/file-browser/selection";
 import type { JobDefinitionSchema, RunJobRequestSchema, Worker } from "@/gen/syncr/v1/api_pb";
 import { FilterAction, ProbeEntryType, RcloneTransferMode } from "@/gen/syncr/v1/link_pb";
 import type { Remote } from "@/gen/syncr/v1/remotes_pb";
-import { joinPath, normalizePath, pathCrumbs, samePath, type PathKind } from "@/lib/paths";
+import {
+  isWindowsPath,
+  joinPath,
+  normalizePath,
+  pathCrumbs,
+  samePath,
+  type PathKind,
+} from "@/lib/paths";
 import { parseFilterLine, selectionFilters } from "@/lib/rclone-filters";
 import { isWithinRoots } from "@/lib/restic-paths";
 import { isOnline, sortWorkers } from "@/lib/workers";
@@ -206,28 +213,40 @@ export type TransferErrors = Partial<Record<"what" | "destination" | "worker" | 
 const nameOf = (path: string, kind: PathKind) => pathCrumbs(path, kind).at(-1)?.label ?? path;
 
 /**
+ * folderName is the name a folder of a worker arrives under when it is
+ * copied itself: its own, or for a folder without one a name every place
+ * can hold: "D" for a drive, "media" for \\nas\media, "root" for "/".
+ */
+function folderName(path: string): string {
+  if (samePath(path, "/", "worker")) return "root";
+  const name = nameOf(path, "worker");
+  if (!isWindowsPath(path)) return name;
+  return name.split("\\").filter(Boolean).at(-1)?.replace(/:$/, "") ?? name;
+}
+
+/**
  * transferSource works out what rclone reads: the common parent and
- * filters for the items, or, for one of a worker's allowed folders (whose
- * parent the worker may not read), that folder itself, which then arrives
- * under its name (into). worker is the source's worker, for its roots.
+ * filters for the items, or, for one of a worker's allowed folders (which
+ * may have no parent, as a drive or "/", or one the worker may not read),
+ * that folder itself, which then arrives under its name (into). worker is
+ * the source's worker, for its roots.
  */
 export function transferSource(
   src: TransferSource,
   worker: Worker | undefined,
 ): { path: string; filters: string[]; into: string } | { error: string } {
-  const kind = placeKind(src.place);
-  if (src.place.kind === "worker" && src.parent !== undefined && worker?.info) {
-    const roots = worker.info.localRoots;
-    const os = worker.info.os;
-    if (!isWithinRoots(src.parent, roots, os)) {
-      const [only] = src.items;
-      if (src.items.length === 1 && only.entry.type === ProbeEntryType.DIR)
-        return { path: only.path, filters: [], into: nameOf(only.path, kind) };
+  if (src.place.kind === "worker" && worker?.info) {
+    const { localRoots: roots, os } = worker.info;
+    const [only] = src.items;
+    const single = src.items.length === 1 && only.entry.type === ProbeEntryType.DIR;
+    const outside = src.parent !== undefined && !isWithinRoots(src.parent, roots, os);
+    if (single && (outside || roots.some((r) => samePath(r, only.path, "worker"))))
+      return { path: only.path, filters: [], into: folderName(only.path) };
+    if (outside)
       return {
         error:
           "These items are in different allowed folders. Copy each allowed folder's items separately.",
       };
-    }
   }
   const r = selectionFilters(
     src.items.map((i) => ({ path: i.path, dir: i.entry.type === ProbeEntryType.DIR })),
