@@ -1,3 +1,4 @@
+import { Code } from "@connectrpc/connect";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -42,6 +43,7 @@ import { ResticService } from "@/gen/syncr/v1/restic_pb";
 import { useBackendMap, useBackends } from "@/hooks/use-backends";
 import { useFolderMeasure } from "@/hooks/use-folder-measure";
 import { sourceKey, type PathSource } from "@/hooks/use-path-listing";
+import { hasCode } from "@/lib/errors";
 import { formatBytes, formatCount, formatDateTime, formatDuration, tsDate } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
 import { normalizePath } from "@/lib/paths";
@@ -127,8 +129,11 @@ export function SnapshotBrowserPage({
     );
   }, [missing, canList, snapshotId, repositoryId, worker, listAgain, queryClient]);
 
-  if (repoQ.error) return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
-  if (backendsQ.error)
+  // A failed refetch must not take away what is on screen or typed, unless
+  // the repository is gone.
+  if (repoQ.error && (!repoQ.data || hasCode(repoQ.error, Code.NotFound)))
+    return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
+  if (backendsQ.error && !backendsQ.data)
     return <ErrorState error={backendsQ.error} onRetry={() => void backendsQ.refetch()} />;
   const repo = repoQ.data?.repository;
   if (!repo || !backendsQ.data) {

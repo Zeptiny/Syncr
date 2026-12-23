@@ -146,8 +146,11 @@ export function RepositoryDetailPage({
     }
   }, [current, gone, navigate]);
 
-  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const repo = q.data?.repository;
+  // A failed refetch must not take away the settings being typed, unless the
+  // repository is gone.
+  if (q.error && (!repo || gone))
+    return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   if (!repo) {
     return (
       <div className="flex flex-col gap-4">

@@ -1,3 +1,4 @@
+import { Code } from "@connectrpc/connect";
 import { useQuery } from "@connectrpc/connect-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FolderInput, Pencil } from "lucide-react";
@@ -15,6 +16,7 @@ import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { useBackendMap } from "@/hooks/use-backends";
 import { useFolderMeasure } from "@/hooks/use-folder-measure";
 import { sourceKey, usePathListing, type PathSource } from "@/hooks/use-path-listing";
+import { hasCode } from "@/lib/errors";
 import { normalizePath } from "@/lib/paths";
 
 import { BackendIcon } from "../remotes/backend-icon";
@@ -56,7 +58,9 @@ export function RemoteFilesPage({
   const go = (search: RemoteFilesSearch) =>
     void navigate({ to: "/remotes/$remoteId/files", params: { remoteId }, search });
 
-  if (rq.error) return <ErrorState error={rq.error} onRetry={() => void rq.refetch()} />;
+  // A failed refetch must not take away an open sheet, unless the remote is gone.
+  if (rq.error && (!remote || hasCode(rq.error, Code.NotFound)))
+    return <ErrorState error={rq.error} onRetry={() => void rq.refetch()} />;
   if (!remote)
     return (
       <div className="flex flex-col gap-4">

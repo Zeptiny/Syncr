@@ -38,7 +38,9 @@ export function NewJobPage() {
   const form = jobFormOf(state);
   const q = useQuery(JobService.method.getJob, { jobId: from ?? "" }, { enabled: !!from });
   if (!from) return <RunJobPage key={form} draft={draft} kind={kind} repository={repository} />;
-  if (q.error) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
-  if (!q.data?.job) return <Skeleton className="h-96 w-full max-w-5xl" />;
-  return <RunJobPage key={form} from={q.data.job} />;
+  // A failed refetch must not take away the form being filled in.
+  const job = q.data?.job;
+  if (q.error && !job) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!job) return <Skeleton className="h-96 w-full max-w-5xl" />;
+  return <RunJobPage key={form} from={job} />;
 }
