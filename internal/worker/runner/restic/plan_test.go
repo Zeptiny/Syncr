@@ -56,8 +56,8 @@ func TestArgs(t *testing.T) {
 					ExcludeLargerThanBytes: proto.Int64(1 << 30),
 					DryRun:                 true,
 				}), append(remoteGlobals(true), "backup",
-					"--tag=nightly", "--tag=docs", "--host=laptop",
 					"--exclude=*.tmp", "--exclude=--password-file=/etc/shadow", "--exclude=node_modules",
+					"--tag=nightly", "--tag=docs", "--host=laptop",
 					"--exclude-caches", "--one-file-system", "--exclude-larger-than=1073741824", "--dry-run",
 					"--", src1, src2)
 		}},
@@ -110,8 +110,8 @@ func TestArgs(t *testing.T) {
 						Repository: remoteRepo(), SnapshotId: "948693b6", Target: target,
 						Includes: []string{"/srv/docs"}, Verify: true,
 					}}
-				}), append(remoteGlobals(true), "restore", "--target="+target,
-					"--include=/srv/docs", "--verify", "--", "948693b6")
+				}), append(remoteGlobals(true), "restore",
+					"--include=/srv/docs", "--target="+target, "--verify", "--", "948693b6")
 		}},
 		{"restore but for some files", func(te *testEnv) (*syncrv1.JobSpec, []string) {
 			target := te.local("restore")
@@ -119,7 +119,7 @@ func TestArgs(t *testing.T) {
 				s.Operation = &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
 					Repository: remoteRepo(), SnapshotId: "948693b6", Target: target, Subfolder: "/srv", Excludes: []string{"*.log"},
 				}}
-			}), append(remoteGlobals(true), "restore", "--target="+target, "--exclude=*.log", "--", "948693b6:/srv")
+			}), append(remoteGlobals(true), "restore", "--exclude=*.log", "--target="+target, "--", "948693b6:/srv")
 		}},
 		{"snapshots", func(*testEnv) (*syncrv1.JobSpec, []string) {
 			return remoteSpec(func(s *syncrv1.JobSpec) {
@@ -157,8 +157,8 @@ func TestArgs(t *testing.T) {
 			}
 			// A local repository is the only case without the cache flag
 			// decision encoded in remoteGlobals; the cache is on for it.
-			if !slices.Equal(te.sup.spec.Args, want) {
-				t.Errorf("args =\n  %q\nwant\n  %q", te.sup.spec.Args, want)
+			if !slices.Equal(te.sup.args, want) {
+				t.Errorf("args =\n  %q\nwant\n  %q", te.sup.args, want)
 			}
 		})
 	}

@@ -29,6 +29,9 @@ type fakeSupervisor struct {
 	mu     sync.Mutex
 	spec   proc.Spec
 	called int
+	// args are the spec's arguments, with an --exclude or --include flag
+	// for each pattern in place of the flag that names their file.
+	args []string
 
 	stdout []string
 	stderr []string
@@ -51,8 +54,12 @@ func (f *fakeSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, er
 		}
 		return proc.Result{}, nil
 	}
+	args, err := patternArgs(spec.Args)
+	if err != nil {
+		return proc.Result{ExitCode: -1}, err
+	}
 	f.mu.Lock()
-	f.spec = spec
+	f.spec, f.args = spec, args
 	f.called++
 	f.mu.Unlock()
 	if f.onRun != nil {
@@ -65,6 +72,29 @@ func (f *fakeSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, er
 		spec.Stderr(proc.Line{Data: []byte(l)})
 	}
 	return f.result, f.err
+}
+
+// patternArgs returns restic's arguments with the lines of its pattern files
+// in place of the flags that name them.
+func patternArgs(args []string) ([]string, error) {
+	var out []string
+	for _, a := range args {
+		flag, file, ok := strings.Cut(a, "-file=")
+		if !ok || flag != "--exclude" && flag != "--include" {
+			out = append(out, a)
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		for line := range strings.Lines(string(data)) {
+			if !strings.HasPrefix(line, "#") {
+				out = append(out, flag+"="+strings.TrimSuffix(line, "\n"))
+			}
+		}
+	}
+	return out, nil
 }
 
 // isLookup reports whether args are "restic list snapshots".

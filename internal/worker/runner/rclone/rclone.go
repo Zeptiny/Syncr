@@ -10,7 +10,8 @@
 //     rcloneenv, in a per-job scratch directory with an empty config file,
 //     so the host's rclone configuration is never read;
 //   - every RcloneTransferOptions field maps to one fixed flag after range
-//     checks (see buildArgs);
+//     checks (see buildArgs); filter rules are passed in a file
+//     (withFilters);
 //   - paths follow "--", remote paths are "<alias>:<path>" with a validated
 //     alias, and local paths must pass the local path policy;
 //   - a local folder rclone writes into (a destination, a two-way sync's
@@ -196,7 +197,7 @@ func (r *Runner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) 
 	if err != nil {
 		return res, err
 	}
-	args, err := buildArgs(transfer.GetMode(), transfer.GetOptions(), src, dst)
+	args, filters, err := buildArgs(transfer.GetMode(), transfer.GetOptions(), src, dst)
 	if err != nil {
 		return res, runner.Fail(syncrv1.JobErrorCode_JOB_ERROR_CODE_INVALID_SPEC, err)
 	}
@@ -231,7 +232,10 @@ func (r *Runner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) 
 	if err != nil {
 		return res, err
 	}
-	args = withRules(args, rules)
+	// The first rule that matches decides, so the user's follow them.
+	if args, err = withFilters(dir, args, append(rules, filters...)); err != nil {
+		return res, err
+	}
 
 	t := newTracker(emit, sc)
 	pres, err := r.cfg.Supervisor.Run(ctx, proc.Spec{

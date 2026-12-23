@@ -30,6 +30,24 @@ func TestFilterLinesAndFile(t *testing.T) {
 	if got := string(FiltersFile(lines)); got != "- *.tmp\n+ /photos/**\n- -rf --config x\n" {
 		t.Errorf("FiltersFile = %q", got)
 	}
+	// rclone trims a line: white space at the end becomes a group, and a
+	// backslash that escaped it goes.
+	for in, want := range map[string]string{
+		"- foo":        "- foo",
+		"-  foo bar":   "-  foo bar",
+		"- foo ":       "- foo{ }",
+		"- foo  ":      "- foo { }",
+		"- foo\t":      "- foo{\t}",
+		"- foo\u00a0":  "- foo{\u00a0}",
+		`- foo\ `:      "- foo{ }",
+		`- foo\\ `:     `- foo\\{ }`,
+		"- {{a|b}} ":   "- {{a|b}}{ }",
+		"+ /a/b c/** ": "+ /a/b c/**{ }",
+	} {
+		if got := string(FiltersFile([]string{in})); got != want+"\n" {
+			t.Errorf("FiltersFile(%q) = %q, want %q", in, got, want)
+		}
+	}
 	if got := FiltersFile(nil); len(got) != 0 {
 		t.Errorf("FiltersFile(nil) = %q", got)
 	}

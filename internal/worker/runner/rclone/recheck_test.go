@@ -91,8 +91,8 @@ func TestTransferChecksClaimedPaths(t *testing.T) {
 	if _, err := f.runner.Run(t.Context(), transferJob(&syncrv1.Location{Path: link}, remote, sftpRemote("box", "pw")), nil); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(f.sup.spec.Args, "--filter=- /syncr/**") {
-		t.Errorf("args = %q, want the rule that keeps rclone out of the reserved folder", f.sup.spec.Args)
+	if !slices.Equal(f.sup.filters, []string{"- /syncr/**"}) {
+		t.Errorf("filters = %q, want the rule that keeps rclone out of the reserved folder", f.sup.filters)
 	}
 }
 

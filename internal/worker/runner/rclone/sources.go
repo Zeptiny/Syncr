@@ -58,23 +58,6 @@ func (r *Runner) reservedRules(sides ...string) ([]string, error) {
 	return rules, nil
 }
 
-// withRules inserts --filter flags for rules before the first filter flag
-// of args, or before its "--" when it has none, so they come first.
-func withRules(args, rules []string) []string {
-	if len(rules) == 0 {
-		return args
-	}
-	i := slices.IndexFunc(args, func(a string) bool { return a == "--" || strings.HasPrefix(a, "--filter=") })
-	if i < 0 {
-		return args
-	}
-	flags := make([]string, len(rules))
-	for k, rule := range rules {
-		flags[k] = "--filter=" + rule
-	}
-	return slices.Insert(slices.Clip(args), i, flags...)
-}
-
 // excludeRule is the rclone filter rule that leaves out the folder at rel
 // and everything in it: "- /a/b/**", anchored at the root rclone walks.
 // Each name is escaped for rclone's globs; a component with several names

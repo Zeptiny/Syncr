@@ -430,6 +430,11 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 		env[name] = scratch
 	}
 
+	patterns, err := e.patternFiles(scratch, cmd)
+	if err != nil {
+		return res, s, sc, err
+	}
+
 	argv := []string{"--repo=" + repo}
 	if viaRclone || fromViaRclone {
 		// restic gives --from-repo the same extended options.
@@ -446,6 +451,7 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 	if from != "" {
 		argv = append(argv, "--from-repo="+from)
 	}
+	argv = append(argv, patterns...)
 	argv = append(argv, cmd.args...)
 
 	stdout := s.stdout

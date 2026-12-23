@@ -90,7 +90,7 @@ func TestRestoreKeepsOutOfSources(t *testing.T) {
 				t.Fatal(err)
 			}
 			var excludes []string
-			for _, a := range te.sup.spec.Args {
+			for _, a := range te.sup.args {
 				if x, ok := strings.CutPrefix(a, "--exclude="); ok {
 					excludes = append(excludes, x)
 				}
@@ -100,7 +100,7 @@ func TestRestoreKeepsOutOfSources(t *testing.T) {
 				want = append([]string{"*.log", "!/var/**"}, tt.excludes...)
 			}
 			if !slices.Equal(excludes, want) {
-				t.Errorf("excludes = %q, want %q (args %q)", excludes, want, te.sup.spec.Args)
+				t.Errorf("excludes = %q, want %q (args %q)", excludes, want, te.sup.args)
 			}
 		})
 	}

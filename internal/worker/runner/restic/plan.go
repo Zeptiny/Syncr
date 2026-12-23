@@ -50,6 +50,10 @@ type command struct {
 	// in "--name=value" form and positional arguments follow a "--"
 	// separator, so no spec value can be parsed as a flag.
 	args []string
+	// excludes and includes are exclude and include patterns, in the order
+	// in which restic applies them: the last match decides, and "!" negates
+	// a pattern. They are passed in files (engine.patternFiles).
+	excludes, includes []string
 	// noCache disables restic's local cache (the command gains nothing from
 	// it).
 	noCache bool
@@ -130,11 +134,9 @@ func planBackup(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		}
 		args = append(args, "--host="+h)
 	}
-	for _, pat := range op.GetExcludes() {
-		if err := checkPattern("exclude pattern", pat); err != nil {
-			return command{}, err
-		}
-		args = append(args, "--exclude="+pat)
+	excludes, err := patterns("exclude pattern", op.GetExcludes())
+	if err != nil {
+		return command{}, err
 	}
 	if op.GetExcludeCaches() {
 		args = append(args, "--exclude-caches")
@@ -179,54 +181,53 @@ func planBackup(e *engine, spec *syncrv1.JobSpec) (command, error) {
 	if e.holdsSources(paths) {
 		args = append(args, "--exclude-if-present="+sourcestate.MarkerName)
 	}
-	keepOut, err := e.backupKeepsOutOfReserved(paths)
+	flags, keepOut, err := e.backupKeepsOutOfReserved(paths)
 	if err != nil {
 		return command{}, err
 	}
-	args = append(args, keepOut...)
+	args = append(args, flags...)
 	args = append(args, "--")
 	args = append(args, paths...)
-	return command{repo: op.GetRepository(), verb: "backup", args: args, reads: reads}, nil
+	return command{repo: op.GetRepository(), verb: "backup", args: args, excludes: append(excludes, keepOut...), reads: reads}, nil
 }
 
-// backupKeepsOutOfReserved returns the flags that keep a backup of paths
-// (resolved local paths) out of the folders and files the worker keeps
-// for its own use (Config.Reserved) that one of them holds. The path
-// policy refuses each one and what lies inside it, but a backup of a
-// folder that holds one, such as "/" or the data directory's parent,
-// would read it: the worker's secret in its config file, other users'
-// mirrors, its tools. A marked folder (Config.Marked) is left out with
-// --exclude-if-present and its marker, whatever spelling reaches it;
-// anything else with an --exclude pattern per form of its path as restic
-// sees it below each path holding it (localfs.Inside: as written and
+// backupKeepsOutOfReserved returns the flags and the exclude patterns that
+// keep a backup of paths (local paths, as restic is given them) out of the
+// folders and files the worker keeps for its own use (Config.Reserved)
+// that one of them holds. The path policy refuses each one and what lies
+// inside it, but a backup of a folder that holds one, such as "/" or the
+// data directory's parent, would read it: the worker's secret in its config
+// file, other users' mirrors, its tools. A marked folder (Config.Marked) is
+// left out with --exclude-if-present and its marker, whatever spelling
+// reaches it; anything else with an exclude pattern per form of its path as
+// restic sees it below each path holding it (localfs.Inside: as written and
 // resolved, escaped as a literal; restic leaves out an excluded folder's
 // contents too). On Windows, where names that differ in case, short 8.3
 // names and trailing dots or spaces reach the same file, no literal
 // pattern covers it, so such a backup fails with PATH_NOT_ALLOWED. Paths
 // that hold nothing reserved change nothing.
-func (e *engine) backupKeepsOutOfReserved(paths []string) ([]string, error) {
-	var flags []string
-	addFlag := func(f string) {
-		if !slices.Contains(flags, f) {
-			flags = append(flags, f)
+func (e *engine) backupKeepsOutOfReserved(paths []string) (flags, excludes []string, err error) {
+	add := func(list *[]string, s string) {
+		if !slices.Contains(*list, s) {
+			*list = append(*list, s)
 		}
 	}
 	for _, reserved := range e.cfg.Reserved {
 		for _, p := range paths {
 			rels, err := localfs.Inside(p, reserved)
 			if err != nil {
-				return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED,
+				return nil, nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED,
 					"backup path %q: cannot tell whether it holds %s, which the worker keeps for its own use: %w", p, reserved, err)
 			}
 			if len(rels) == 0 {
 				continue
 			}
 			if marker, ok := e.cfg.Marked[reserved]; ok {
-				addFlag("--exclude-if-present=" + marker)
+				add(&flags, "--exclude-if-present="+marker)
 				continue
 			}
 			if e.goos == "windows" {
-				return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED,
+				return nil, nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED,
 					"backup path %q holds %s, which the worker keeps for its own use, and on Windows a backup cannot be kept out of it exactly "+
 						"(names in another case, short names and trailing dots or spaces reach it); back up the folders beside it", p, reserved)
 			}
@@ -235,11 +236,11 @@ func (e *engine) backupKeepsOutOfReserved(paths []string) ([]string, error) {
 				for _, alts := range rel {
 					parts = append(parts, alts[0])
 				}
-				addFlag("--exclude=" + includePattern(filepath.Join(parts...), e.goos))
+				add(&excludes, includePattern(filepath.Join(parts...), e.goos))
 			}
 		}
 	}
-	return flags, nil
+	return flags, excludes, nil
 }
 
 // holdsSources reports whether one of the resolved paths holds the
@@ -391,11 +392,9 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 	default:
 		return command{}, invalid("unknown overwrite behavior %d", op.GetOverwrite())
 	}
-	for _, pat := range op.GetIncludes() {
-		if err := checkPattern("include pattern", pat); err != nil {
-			return command{}, err
-		}
-		args = append(args, "--include="+pat)
+	includes, err := patterns("include pattern", op.GetIncludes())
+	if err != nil {
+		return command{}, err
 	}
 	sub := op.GetSubfolder()
 	if sub != "" {
@@ -419,13 +418,11 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 			tree = rel
 		}
 		trees = append(trees, tree)
-		args = append(args, "--include="+includePattern(tree, e.goos))
+		includes = append(includes, includePattern(tree, e.goos))
 	}
-	for _, pat := range op.GetExcludes() {
-		if err := checkPattern("exclude pattern", pat); err != nil {
-			return command{}, err
-		}
-		args = append(args, "--exclude="+pat)
+	excludes, err := patterns("exclude pattern", op.GetExcludes())
+	if err != nil {
+		return command{}, err
 	}
 	// After the user's patterns: a pattern that starts with "!" takes back
 	// what an earlier one left out, and the last match decides.
@@ -433,7 +430,7 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 	if err != nil {
 		return command{}, err
 	}
-	args = append(args, keepOut...)
+	excludes = append(excludes, keepOut...)
 	if op.GetVerify() {
 		args = append(args, "--verify")
 	}
@@ -444,7 +441,7 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 		positional = id + ":" + pathpkg.Clean(sub)
 	}
 	args = append(args, "--", positional)
-	return command{repo: op.GetRepository(), verb: "restore", args: args, target: &into}, nil
+	return command{repo: op.GetRepository(), verb: "restore", args: args, excludes: excludes, includes: includes, target: &into}, nil
 }
 
 // restoreKeepsOutOfReserved keeps a restore into target, a resolved local
@@ -457,10 +454,10 @@ func planRestore(e *engine, spec *syncrv1.JobSpec) (command, error) {
 // items that would land there are those at "/<its path relative to
 // target>" (localfs.Inside: as written and resolved):
 //
-//   - a restore of everything gets an --exclude of each such path, escaped
-//     as a literal (restic leaves out an excluded folder's contents too).
-//     It must follow the user's own patterns, so that one that starts with
-//     "!" cannot take it back;
+//   - a restore of everything gets an exclude pattern for each such path,
+//     escaped as a literal (restic leaves out an excluded folder's contents
+//     too). It must follow the user's own patterns, so that one that starts
+//     with "!" cannot take it back;
 //   - restic refuses --exclude with --include, so a restore of selected
 //     items (trees, relative as restic matches them) is checked instead:
 //     it may go on when no item is, holds or lies inside such a path
@@ -501,8 +498,8 @@ func (e *engine) restoreKeepsOutOfReserved(target string, op *syncrv1.ResticRest
 				names[i] = alts[0]
 			}
 			if len(trees) == 0 {
-				if f := "--exclude=" + includePattern("/"+strings.Join(names, "/"), e.goos); !slices.Contains(excludes, f) {
-					excludes = append(excludes, f)
+				if p := includePattern("/"+strings.Join(names, "/"), e.goos); !slices.Contains(excludes, p) {
+					excludes = append(excludes, p)
 				}
 				continue
 			}
@@ -575,7 +572,7 @@ func relativeTree(p, sub string) (string, bool) {
 }
 
 // includePattern turns a literal snapshot tree path into a restore
-// --include pattern that matches exactly that item (and, for a folder, its
+// include pattern that matches exactly that item (and, for a folder, its
 // contents): glob metacharacters are escaped with bracket classes. Tree
 // paths always use forward slashes, which is also what restic matches
 // include patterns against on Windows; elsewhere a backslash is an ordinary
@@ -817,6 +814,17 @@ func tagFlags(prefix string, tags []string) ([]string, error) {
 	return flags, nil
 }
 
+// patterns checks exclude or include patterns (what names one) and returns
+// a copy of them.
+func patterns(what string, pats []string) ([]string, error) {
+	for _, p := range pats {
+		if err := checkPattern(what, p); err != nil {
+			return nil, err
+		}
+	}
+	return slices.Clone(pats), nil
+}
+
 // checkPattern checks an exclude or include pattern (what names it).
 func checkPattern(what, p string) error {
 	if err := checkText(what, p); err != nil {
@@ -846,7 +854,8 @@ func validPattern(pattern string) bool {
 }
 
 // checkText rejects empty values and control characters (which includes NUL
-// and newlines) in values that are passed as flag values.
+// and newlines) in values that are passed as flag values or as lines of a
+// pattern file.
 func checkText(what, s string) error {
 	if s == "" {
 		return invalid("%s must not be empty", what)
