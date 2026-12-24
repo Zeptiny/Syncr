@@ -12,8 +12,9 @@
 //     and lines up to Options.MaxLineBytes) and passed to callbacks, which run
 //     sequentially on the goroutine that called Run.
 //   - Cancellation. When ctx is done the child is asked to stop (SIGINT to
-//     the child on Unix; on Windows it is killed immediately) and killed
-//     after the grace period if it is still running. Pipes left open by
+//     the child on Unix; on Windows CTRL_BREAK if Spec.Interrupt is set,
+//     else it is killed immediately) and killed after the grace period if
+//     it is still running. Pipes left open by
 //     orphaned grandchildren are closed after the same grace period. A
 //     killed process can still take any time to end: one held in the kernel
 //     (a file system server such as rclone mount, whose driver still has
@@ -92,6 +93,12 @@ type Options struct {
 	// Zero means DefaultMaxLineBytes.
 	MaxLineBytes int
 
+	// InterruptHelper is the program that interrupts a child with
+	// Spec.Interrupt set on Windows: one whose main calls InterruptMain,
+	// such as the worker's own executable. Empty means that such a child is
+	// killed immediately, like every other. Unix needs no helper.
+	InterruptHelper string
+
 	// Logger receives operational warnings, such as a child that could not
 	// be tied to the worker's lifetime. Nil discards them.
 	Logger *slog.Logger
@@ -105,8 +112,10 @@ type Supervisor struct {
 	gracePeriod  time.Duration
 	killWait     time.Duration
 	maxLineBytes int
-	log          *slog.Logger
-	life         lifetime
+	// interruptHelper is Options.InterruptHelper; only Windows reads it.
+	interruptHelper string
+	log             *slog.Logger
+	life            lifetime
 	// startChild starts the child and returns the channel that receives
 	// the result of waiting for it: life.startChild, which tests wrap to
 	// play a child that does not end.
@@ -116,11 +125,12 @@ type Supervisor struct {
 // New returns a Supervisor configured by opts.
 func New(opts Options) *Supervisor {
 	s := &Supervisor{
-		environ:      opts.Environ,
-		gracePeriod:  opts.GracePeriod,
-		killWait:     opts.KillWait,
-		maxLineBytes: opts.MaxLineBytes,
-		log:          opts.Logger,
+		environ:         opts.Environ,
+		gracePeriod:     opts.GracePeriod,
+		killWait:        opts.KillWait,
+		maxLineBytes:    opts.MaxLineBytes,
+		interruptHelper: opts.InterruptHelper,
+		log:             opts.Logger,
 	}
 	s.startChild = s.life.startChild
 	if s.log == nil {
@@ -190,6 +200,14 @@ type Spec struct {
 
 	// GracePeriod overrides Options.GracePeriod for this run when positive.
 	GracePeriod time.Duration
+
+	// Interrupt asks for the orderly stop on Windows too: the child gets
+	// CTRL_BREAK (os.Interrupt in Go programs) through
+	// Options.InterruptHelper, and is killed after the grace period. It is
+	// for programs that must not be killed in the middle of their work,
+	// such as a file system server; if the event cannot be sent, the child
+	// is killed immediately. On Unix every child is interrupted.
+	Interrupt bool
 }
 
 // Result describes a finished child.
@@ -239,7 +257,7 @@ func (s *Supervisor) Run(ctx context.Context, spec Spec) (Result, error) {
 	cmd.Env = env // never nil: a nil Env would inherit the worker's environment
 	cmd.Dir = spec.Dir
 	cmd.WaitDelay = grace
-	configureCmd(cmd, t)
+	s.configureCmd(cmd, t, spec.Interrupt)
 
 	lines := make(chan streamLine, lineBuffer)
 	var stdout, stderr *lineWriter

@@ -23,6 +23,9 @@ import (
 const helperEnv = "SYNCR_PROC_TEST_HELPER"
 
 func TestMain(m *testing.M) {
+	if code, ok := InterruptMain(os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	if mode, ok := os.LookupEnv(helperEnv); ok {
 		os.Exit(runHelper(mode, os.Args[1:]))
 	}
@@ -83,6 +86,17 @@ func runHelper(mode string, args []string) int {
 		signal.Ignore(os.Interrupt)
 		fmt.Println("ready")
 		time.Sleep(time.Minute)
+		return 0
+	case "defy": // reports the stop signal but runs on; must be killed
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt)
+		fmt.Println("ready")
+		select {
+		case <-sig:
+			fmt.Println("interrupted")
+			time.Sleep(time.Minute)
+		case <-time.After(time.Minute):
+		}
 		return 0
 	case "pgid":
 		return printProcessGroup()

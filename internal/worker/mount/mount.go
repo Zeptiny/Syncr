@@ -16,11 +16,13 @@
 // early when rclone exits first (Error, Unavailable when rclone's messages
 // name FUSE or WinFsp).
 //
-// Mount.Unmount stops rclone, which unmounts the folder itself: on Unix
-// the supervisor sends it SIGINT (rclone's documentation: a foreground
-// mount is stopped by SIGINT or SIGTERM) and kills it after Config.Grace;
-// on Windows the supervisor ends the process, and WinFsp removes a mount
-// whose process exited. On Linux a folder still mounted after rclone ended
+// Mount.Unmount stops rclone, which unmounts the folder itself: the
+// supervisor sends it SIGINT on Unix (rclone's documentation: a foreground
+// mount is stopped by SIGINT or SIGTERM) and CTRL_BREAK on Windows
+// (proc.Spec.Interrupt), and kills it after Config.Grace. WinFsp removes a
+// mount whose process exited, but an rclone killed within milliseconds of
+// a request to its mount can get stuck in the kernel (about 1 in 150 on a
+// Windows CI runner; none of 7,123 that got CTRL_BREAK). On Linux a folder still mounted after rclone ended
 // (it was killed) is unmounted lazily with "fusermount3 -uz" (or
 // "fusermount"). A killed rclone that does not end (Windows has held one
 // in termination, its WinFsp volume with it, for more than 29 minutes) is
@@ -312,6 +314,7 @@ func (m *Mounter) Mount(ctx context.Context, req Request) (*Mount, error) {
 			Stdout:      t.Line,
 			Stderr:      t.Line,
 			GracePeriod: m.cfg.Grace,
+			Interrupt:   true,
 		})
 		mt.out = runOutcome{res: res, err: err}
 		close(mt.ended)

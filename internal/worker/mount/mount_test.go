@@ -196,7 +196,7 @@ func TestMountLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	specs := st.started()
-	if len(specs) != 1 || specs[0].Path != "/fake/rclone" || specs[0].Dir != "/scratch" || specs[0].GracePeriod != 3*time.Second ||
+	if len(specs) != 1 || specs[0].Path != "/fake/rclone" || specs[0].Dir != "/scratch" || specs[0].GracePeriod != 3*time.Second || !specs[0].Interrupt ||
 		specs[0].Env["RCLONE_CONFIG_R2_TYPE"] != "s3" || !slices.Equal(specs[0].Args, Args(testRequest(point))) {
 		t.Errorf("started %+v", specs)
 	}

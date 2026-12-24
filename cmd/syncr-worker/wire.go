@@ -119,7 +119,7 @@ func buildWorker(ctx context.Context, cfg workerconfig.Config, deps workerDeps, 
 		dataDir:    dataDir,
 		scratchDir: paths.ScratchDir(dataDir),
 		cacheDir:   paths.CacheDir(dataDir),
-		supervisor: proc.New(proc.Options{MaxLineBytes: maxToolLineBytes, Logger: log}),
+		supervisor: proc.New(proc.Options{MaxLineBytes: maxToolLineBytes, InterruptHelper: interruptHelper(log), Logger: log}),
 	}
 	// Sweep stale remote mounts before touching anything else under dataDir
 	// or resolving tools (ADR 0020): stat on a hung FUSE mount blocks.
@@ -316,6 +316,17 @@ func (a resticMounter) Mount(ctx context.Context, req mount.Request) (restic.Mou
 		return nil, err
 	}
 	return mt, nil
+}
+
+// interruptHelper returns the program that interrupts a child on Windows:
+// the worker itself (main calls proc.InterruptMain).
+func interruptHelper(log *slog.Logger) string {
+	self, err := os.Executable()
+	if err != nil {
+		log.Warn("cannot find the worker's own executable; a mount is stopped by killing rclone on Windows", "error", err.Error())
+		return ""
+	}
+	return self
 }
 
 // buildHooks returns the hooks of the configuration over the supervisor

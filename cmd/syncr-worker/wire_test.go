@@ -31,6 +31,10 @@ import (
 const helperLineEnv = "SYNCR_WORKER_TEST_LINE_BYTES"
 
 func TestMain(m *testing.M) {
+	// buildWorker makes the running executable its interrupt helper.
+	if code, ok := proc.InterruptMain(os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	if v, ok := os.LookupEnv(helperLineEnv); ok {
 		n, _ := strconv.Atoi(v)
 		fmt.Println(strings.Repeat("x", n))
