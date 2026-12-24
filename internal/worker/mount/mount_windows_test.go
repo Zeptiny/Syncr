@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,8 +16,8 @@ import (
 )
 
 // TestWindowsMountPoint: a leftover empty folder is swept, the point must
-// not exist before rclone mounts, and a mount is ready once the folder
-// exists.
+// not exist before rclone mounts, and an ordinary folder there is not a
+// mount: WinFsp creates one before it makes it a mount point.
 func TestWindowsMountPoint(t *testing.T) {
 	t.Parallel()
 	w := windowsMount{}
@@ -34,8 +35,8 @@ func TestWindowsMountPoint(t *testing.T) {
 	if err := os.Mkdir(point, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := w.mounted(point); !ok || err != nil {
-		t.Errorf("mounted = %v, %v", ok, err)
+	if ok, err := w.mounted(point); ok || err != nil {
+		t.Errorf("mounted at an ordinary folder = %v, %v", ok, err)
 	}
 	if err := w.prepare(point); err == nil {
 		t.Error("prepare accepted an existing folder")
@@ -72,6 +73,30 @@ func TestWindowsMountPoint(t *testing.T) {
 	swept, err := w.sweepAll(t.Context(), dir)
 	if !slices.Equal(swept, []string{empty}) || err == nil {
 		t.Errorf("sweepAll = %q, %v", swept, err)
+	}
+}
+
+// TestWindowsMounted: a mount point counts as mounted once its root opens.
+// A junction stands in for WinFsp's: both are mount point reparse points.
+func TestWindowsMounted(t *testing.T) {
+	t.Parallel()
+	w := windowsMount{}
+	dir := t.TempDir()
+	point, volume := filepath.Join(dir, "point"), filepath.Join(dir, "volume")
+	if err := os.Mkdir(volume, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", point, volume).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v: %s", err, out)
+	}
+	if ok, err := w.mounted(point); !ok || err != nil {
+		t.Errorf("mounted = %v, %v", ok, err)
+	}
+	if err := os.Remove(volume); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := w.mounted(point); ok || err != nil {
+		t.Errorf("mounted without its volume = %v, %v", ok, err)
 	}
 }
 

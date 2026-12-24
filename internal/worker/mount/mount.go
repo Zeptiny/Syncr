@@ -10,8 +10,9 @@
 // supervised child (internal/worker/proc: process tree, the job's cancel,
 // time limit and the worker's shutdown) with --read-only and
 // --vfs-cache-mode off, and waits until the folder is mounted: on Linux
-// until it is listed in /proc/self/mountinfo, on Windows until it exists
-// as a folder. It polls every Config.Poll, up to Request.Timeout, and fails
+// until it is listed in /proc/self/mountinfo, on Windows until it is a
+// mount point whose root opens (WinFsp creates an ordinary empty folder
+// first, and serves it a moment later). It polls every Config.Poll, up to Request.Timeout, and fails
 // early when rclone exits first (Error, Unavailable when rclone's messages
 // name FUSE or WinFsp).
 //

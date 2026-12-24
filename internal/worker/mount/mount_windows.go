@@ -17,7 +17,8 @@ import (
 // windowsMount is the Windows platform (WinFsp): rclone creates the mount
 // point itself, a folder that must not exist yet, under a parent that
 // does; a mount is ready when the folder is a mount point that answers;
-// WinFsp removes a mount whose rclone process exited, so the only leftover is an empty folder.
+// WinFsp removes a mount whose rclone process exited, so the only leftover
+// is an empty folder.
 type windowsMount struct{}
 
 func newPlatform(*Mounter) platform {
