@@ -72,6 +72,8 @@ func (f *fixture) runEnv(extra map[string]string) (*env, *bytes.Buffer) {
 		"SYNCR_LOCAL_ROOTS": strings.Join(f.cfg.LocalRoots, ","),
 		"SYNCR_RCLONE_PATH": f.cfg.Tools.RclonePath,
 		"SYNCR_RESTIC_PATH": f.cfg.Tools.ResticPath,
+		// No trial mount with the fixture's rclone (newFixture says why).
+		"SYNCR_REMOTE_SOURCES_MOUNT": "off",
 	}
 	maps.Copy(vars, extra)
 	e, _, stderr := testEnv(vars)

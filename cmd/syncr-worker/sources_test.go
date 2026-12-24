@@ -123,6 +123,7 @@ func TestBuildWorkerReportsRemoteSources(t *testing.T) {
 func TestBuildWorkerOnThisMachine(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	f.deps.detectMount = nil // the real one; no other test may start the fixture's rclone (newFixture)
 	w, err := f.build()
 	if err != nil {
 		t.Fatal(err)

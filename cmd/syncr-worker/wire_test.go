@@ -20,6 +20,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/worker/bisyncstate"
 	workerconfig "github.com/Zeptiny/Syncr/internal/worker/config"
 	"github.com/Zeptiny/Syncr/internal/worker/localfs"
+	"github.com/Zeptiny/Syncr/internal/worker/mount"
 	"github.com/Zeptiny/Syncr/internal/worker/paths"
 	"github.com/Zeptiny/Syncr/internal/worker/proc"
 	"github.com/Zeptiny/Syncr/internal/worker/tools"
@@ -126,6 +127,14 @@ func newFixture(t *testing.T) *fixture {
 		paths: paths.Env{GOOS: runtime.GOOS, LookupEnv: func(string) (string, bool) { return "", false },
 			UserHomeDir: func() (string, error) { return "", errors.New("no home in tests") }, Geteuid: func() int { return 1000 }},
 		tools: toolsOverrides{runner: f.versions},
+		// The trial mount would start the fixture's rclone, which is no
+		// program. Windows takes such an .exe for a 16-bit one, and when
+		// two threads start one at the same time it can end this process
+		// without a message (0xc0000409, in kernel32's telemetry), so
+		// parallel tests must not.
+		detectMount: func(context.Context, *mount.Mounter, mount.DetectOptions) (bool, string) {
+			return false, "not tried in tests"
+		},
 	}
 	return f
 }

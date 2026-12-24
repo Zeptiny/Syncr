@@ -14,6 +14,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { render, type RenderResult } from "@testing-library/react";
+import { onTestFinished } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { csrfHeader } from "@/lib/transport";
@@ -55,6 +56,18 @@ export function testQueryClient(): QueryClient {
 }
 
 /**
+ * abandonLoads keeps a page that is still loading when the test ends from
+ * being shown afterwards. Vitest removes the window after a file's last
+ * test, and React throws ("window is not defined") when a load that ends
+ * later than that updates it, which fails the whole run.
+ */
+function abandonLoads(router: { startTransition: AppRouter["startTransition"] }): void {
+  onTestFinished(() => {
+    router.startTransition = () => new Promise(() => {});
+  });
+}
+
+/**
  * renderWithProviders renders a component with the app's providers. A
  * router context without routes lets it render links (such as help links)
  * at once; use renderInRouter to follow a navigation.
@@ -87,6 +100,7 @@ export function renderApp(
   transport: Transport,
 ): RenderResult & { router: AppRouter; queryClient: QueryClient } {
   const app = createApp(transport, createMemoryHistory({ initialEntries: [path] }));
+  abandonLoads(app.router);
   const result = render(<App {...app} />);
   return { ...result, router: app.router, queryClient: app.queryClient };
 }
@@ -106,6 +120,7 @@ export function renderInRouter(
     routeTree: root.addChildren([any]),
     history: createMemoryHistory({ initialEntries: [path] }),
   });
+  abandonLoads(router);
   const result = render(
     <ThemeProvider>
       <TransportProvider transport={transport}>
