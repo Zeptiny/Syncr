@@ -89,6 +89,23 @@ func (t *tree) cancel(cmd *exec.Cmd) error {
 	return nil
 }
 
+// hold returns a handle to the child of the caller's own. Until the caller
+// closes it, the child's PID cannot be reused, also once the child has
+// exited and been collected. ok is false when there is no handle to copy:
+// the child was collected already, or the run has no job.
+func (t *tree) hold() (h windows.Handle, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.proc == 0 {
+		return 0, false
+	}
+	self := windows.CurrentProcess()
+	if err := windows.DuplicateHandle(self, t.proc, self, &h, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		return 0, false
+	}
+	return h, true
+}
+
 // wait waits until the child has exited, terminates the run's job (what is
 // left of the tree, which also closes the output pipes a grandchild
 // inherited) and closes it, then collects the child (cmd.Wait).

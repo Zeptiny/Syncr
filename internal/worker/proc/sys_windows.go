@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 // createNoWindow is CREATE_NO_WINDOW: the child gets no console window. The
@@ -33,8 +35,15 @@ func (s *Supervisor) configureCmd(cmd *exec.Cmd, t *tree, interrupt bool) {
 		if !interrupt || s.interruptHelper == "" {
 			return t.cancel(cmd)
 		}
+		// The child may exit and be collected while the helper runs; the
+		// handle keeps its PID from naming another process by then.
+		held, ok := t.hold()
+		if !ok {
+			return t.cancel(cmd)
+		}
 		pid := cmd.Process.Pid
 		interruptErr := s.interruptChild(pid)
+		_ = windows.CloseHandle(held)
 		if interruptErr == nil {
 			return nil
 		}
