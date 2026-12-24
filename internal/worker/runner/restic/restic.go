@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
 	"os"
@@ -603,36 +604,46 @@ func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRc
 // not mounted leaves an empty mount point, restic saves it without an
 // error, and a few such snapshots push the real ones out of retention.
 // When only some of the paths are empty, the backup runs and s names them
-// in its warnings. It looks at the claimed paths, before restic starts, and
-// stops at the first file of each. A path that is missing or cannot be read
-// is restic's to report.
+// in its warnings. A path that does not exist holds no file either (an
+// unplugged drive can take its mount point along): beside an empty one it
+// does not make the backup worth a snapshot. When every path is missing,
+// restic refuses by itself, and what cannot be read may hold files and is
+// restic's to report. It looks at the claimed paths, before restic starts,
+// and stops at the first file of each.
 func (e *engine) checkEmpty(ctx context.Context, cmd command, s *session) error {
 	if cmd.allowEmpty || len(cmd.reads) == 0 {
 		return nil
 	}
-	var empty []string
+	var empty, missing []string
+	files := false
 	for _, p := range cmd.reads {
 		holds, err := e.cfg.Paths.HoldsFile(ctx, p.use)
 		switch {
 		case ctx.Err() != nil:
 			return fmt.Errorf("restic: not started: %w", context.Cause(ctx))
-		case err == nil && !holds && !slices.Contains(empty, p.use):
+		case errors.Is(err, fs.ErrNotExist):
+			if !slices.Contains(missing, p.use) {
+				missing = append(missing, p.use)
+			}
+		case err != nil || holds:
+			files = true
+		case !slices.Contains(empty, p.use):
 			empty = append(empty, p.use)
 		}
 	}
-	paths := make([]string, 0, len(cmd.reads))
-	for _, p := range cmd.reads {
-		if !slices.Contains(paths, p.use) {
-			paths = append(paths, p.use)
-		}
-	}
-	if len(empty) < len(paths) {
+	if files || len(empty) == 0 {
 		s.emptyPaths, s.expectFiles = empty, true
 		return nil
 	}
 	what := fmt.Sprintf("%q holds no file, at any depth", empty[0])
 	if len(empty) > 1 {
 		what = fmt.Sprintf("%q and %d more hold no file, at any depth", empty[0], len(empty)-1)
+	}
+	switch n := len(missing); {
+	case n == 1:
+		what += fmt.Sprintf(", and %q does not exist", missing[0])
+	case n > 1:
+		what += fmt.Sprintf(", and %q and %d more do not exist", missing[0], n-1)
 	}
 	return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_SOURCE_EMPTY,
 		"nothing to back up: %s, so no snapshot was made (empty snapshots would push real ones out of retention). "+

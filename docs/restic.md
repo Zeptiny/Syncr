@@ -95,8 +95,11 @@ made.
   snapshot without files, and the job has a warning that says so.
 - **If a folder may be empty,** turn on **Back up empty folders** in the
   backup's options.
+- **A path that does not exist** holds no file either: a drive that is
+  unplugged can take its folder along. A backup of an empty folder and a
+  missing one fails too.
 - A folder the worker cannot read does not count as empty: restic reports
-  it. So does a path that does not exist.
+  it.
 
 Workers older than 2.6 do not check. Backups of a remote have a
 [check of their own](#empty-folders).

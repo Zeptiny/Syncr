@@ -39,6 +39,10 @@ path in a bucket.
   every file the filters leave out.
 - Files the filters protect in the destination do not count, because the
   sync would not delete them.
+- A source that is a single file is never empty: the sync copies the file
+  and deletes nothing.
+- If the source cannot be listed, the worker tries again as often as the job
+  retries (3 times by default), then the job fails and nothing is changed.
 - If the source really may be empty, turn on **Allow an empty source**. The
   sync then empties the destination too.
 
@@ -54,6 +58,9 @@ to delete.
 - There is no limit unless you set one. A good value is a little more than
   the folder normally loses between two runs.
 - If the files should go, raise the limit, or run the job once without it.
+- rclone counts every attempt to delete a file. When the destination refuses
+  the deletions, the job fails with that reason instead: a higher limit does
+  not help then.
 
 Both need a worker of version 2.6 or later. An older one never looks for an
 empty source; a job with a delete limit is refused for it, with a message

@@ -35,6 +35,15 @@ with 10 extra files and a limit of 3):
   dry run does the same.
 - The limit is a number of files. There is no percentage for a sync, unlike
   for bisync.
+- It counts a deletion **before** it tries it, and does not reset the count
+  when it repeats the run. Three files that cannot be deleted meet a limit
+  of five at the second try, with nothing deleted.
+
+And two differences between `rclone sync` and the `rclone lsf` that looks at
+its sides first: `sync` repeats a failed run (`--retries`, 3 by default) and
+`lsf` does not, and `sync` takes a single file as its source, whatever the
+filters say (it copies the file and deletes nothing), while `lsf` refuses one
+when there are filters (`can't limit to single files when using filters: `).
 
 ## Decision
 
@@ -43,14 +52,19 @@ the worker lists the source (`rclone lsf -R --files-only` with the job's
 filters file) and stops rclone at the first file. Without one it lists the
 destination the same way. Files there: the job fails with `SOURCE_EMPTY`
 before anything is changed. None, or no such folder: there is nothing to
-lose, and the sync runs. A side that cannot be listed fails the job, since
-rclone might find it empty a moment later. Copies and moves delete nothing
-in the destination and are not checked.
+lose, and the sync runs. A listing that fails with a general or temporary
+error (exit codes 1 and 5) is tried as often as the sync would be, with the
+job's low-level retries. After that the job fails, since rclone might find
+the side empty a moment later. A source that is a file counts as one that
+holds a file. Copies and moves delete nothing in the destination and are not
+checked.
 
 **A delete limit is optional.** `max_delete` becomes `--max-delete`. The
 worker recognizes the limit by the exact message of the log line, never by
 its text anywhere in a line (file names), and fails with `SAFETY_ABORT`,
-naming how many files the sync wanted to delete. A worker that does not know
+naming how many files the sync wanted to delete. Once a deletion failed
+(`Couldn't delete: ...`), rclone's count means nothing, so the job fails with
+`EXECUTION_FAILED` and that reason instead. A worker that does not know
 the field would delete without a limit, so a definition with one needs the
 link feature `rclone.max_delete`. `allow_empty_source` needs none: an older
 worker never refuses an empty source.
@@ -58,9 +72,10 @@ worker never refuses an empty source.
 **A backup looks at its folders first.** Unless `allow_empty` is set, the
 worker walks the claimed paths before restic starts
 (`localfs.Policy.HoldsFile`), each up to the first entry that is not a
-folder. When none holds one, the job fails with `SOURCE_EMPTY`. When only
-some do not, the backup runs and a warning names them: a folder for uploads
-may well be empty next to one that never is. What the worker cannot look
+folder. When none holds one, the job fails with `SOURCE_EMPTY`; a path that
+does not exist holds none (when all of them are missing, restic refuses by
+itself). When only some do not, the backup runs and a warning names them: a
+folder for uploads may well be empty next to one that never is. What the worker cannot look
 into counts as holding files. The user's exclude patterns are restic's to
 apply, so a snapshot that ends up without files gets a warning instead.
 
@@ -97,4 +112,4 @@ and the dashboard mark such jobs.
   is unmounted in between is not caught; the delete limit helps there.
 - A sync that meets its limit has deleted as many files as the limit allows.
 - Re-check the messages above on an rclone bump
-  (`TestIntegrationSyncGuards`).
+  (`TestIntegrationSyncGuards`, `TestIntegrationSyncRetriesItsCheck`).

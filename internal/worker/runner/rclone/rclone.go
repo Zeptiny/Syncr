@@ -242,13 +242,13 @@ func (r *Runner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) 
 
 	opts := transfer.GetOptions()
 	if transfer.GetMode() == syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_SYNC && !opts.GetAllowEmptySource() {
-		if err := r.checkEmptySource(ctx, dir, args, env, sc, transfer.GetSource(), src, dst); err != nil {
+		if err := newSideCheck(r, dir, args, opts, env, sc).emptySource(ctx, transfer.GetSource(), src, dst); err != nil {
 			return res, err
 		}
 	}
 
 	t := newTracker(emit, sc)
-	var limit deleteLimit
+	limit := deleteLimit{sc: sc}
 	t.observe = limit.observe
 	pres, err := r.cfg.Supervisor.Run(ctx, proc.Spec{
 		Path:   r.cfg.Binary,

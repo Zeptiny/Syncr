@@ -392,9 +392,9 @@ func TestBackupOfEmptyFolders(t *testing.T) {
 	const photos, docs, music = "photos", "docs", "music"
 	const noFiles = "no file was saved"
 	tests := []struct {
-		name  string
-		empty []string
-		op    *syncrv1.ResticBackup
+		name           string
+		empty, missing []string
+		op             *syncrv1.ResticBackup
 		// refused: restic is not started. files is what restic reports.
 		refused  string
 		files    int
@@ -406,6 +406,12 @@ func TestBackupOfEmptyFolders(t *testing.T) {
 			refused: `photos" holds no file, at any depth, so no snapshot was made`},
 		{name: "all of them empty", empty: []string{photos, docs, music}, op: &syncrv1.ResticBackup{Paths: []string{photos, docs, music}},
 			refused: `photos" and 2 more hold no file`},
+		{name: "one empty, one missing", empty: []string{photos}, missing: []string{docs}, op: &syncrv1.ResticBackup{Paths: []string{photos, docs}},
+			refused: `photos" holds no file, at any depth, and "`},
+		{name: "one empty, two missing", empty: []string{photos}, missing: []string{docs, music}, op: &syncrv1.ResticBackup{Paths: []string{docs, photos, music}},
+			refused: `docs" and 1 more do not exist`},
+		{name: "one missing, one with files", missing: []string{docs}, op: &syncrv1.ResticBackup{Paths: []string{photos, docs}}, files: 5},
+		{name: "all of them missing: restic's to report", missing: []string{docs}, op: &syncrv1.ResticBackup{Paths: []string{docs}}, files: 1},
 		{name: "a dry run too", empty: []string{photos}, op: &syncrv1.ResticBackup{Paths: []string{photos}, DryRun: true}, refused: "nothing to back up"},
 		{name: "some of them empty", empty: []string{docs}, op: &syncrv1.ResticBackup{Paths: []string{photos, docs}}, files: 5,
 			warnings: []string{"no file was found in "}},
@@ -417,12 +423,15 @@ func TestBackupOfEmptyFolders(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			empty := map[string]bool{}
+			empty, missing := map[string]bool{}, map[string]bool{}
 			te := newTestEnv(t, func(c *Config) {
-				c.Paths = rootPolicy{root: filepath.Join(filepath.Dir(c.ScratchRoot), "roots"), empty: empty}
+				c.Paths = rootPolicy{root: filepath.Join(filepath.Dir(c.ScratchRoot), "roots"), empty: empty, missing: missing}
 			})
 			for _, p := range tt.empty {
 				empty[te.local(p)] = true
+			}
+			for _, p := range tt.missing {
+				missing[te.local(p)] = true
 			}
 			paths := make([]string, len(tt.op.GetPaths()))
 			for i, p := range tt.op.GetPaths() {

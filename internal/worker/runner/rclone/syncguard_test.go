@@ -3,6 +3,7 @@ package rclone
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -21,15 +22,21 @@ type scriptedRun struct {
 }
 
 // scriptedSupervisor answers rclone by the command and the last argument
-// (the path it lists or writes) and records what ran.
+// (the path it lists or writes) and records what ran. first are the
+// answers to a command's first runs, before runs.
 type scriptedSupervisor struct {
 	runs  map[string]scriptedRun
+	first map[string][]scriptedRun
 	specs []proc.Spec
 }
 
 func (s *scriptedSupervisor) Run(ctx context.Context, spec proc.Spec) (proc.Result, error) {
 	s.specs = append(s.specs, spec)
-	run := s.runs[spec.Args[0]+" "+spec.Args[len(spec.Args)-1]]
+	key := spec.Args[0] + " " + spec.Args[len(spec.Args)-1]
+	run := s.runs[key]
+	if first := s.first[key]; len(first) > 0 {
+		run, s.first[key] = first[0], first[1:]
+	}
 	for _, l := range run.stdout {
 		spec.Stdout(proc.Line{Data: []byte(l)})
 		if ctx.Err() != nil {
@@ -80,6 +87,10 @@ func TestSyncRefusesAnEmptySource(t *testing.T) {
 	file := scriptedRun{stdout: []string{"a/b.txt", "c.txt"}}
 	missing := scriptedRun{exit: 3, stderr: []string{`{"level":"error","msg":"error listing: directory not found"}`}}
 	broken := scriptedRun{exit: 1, stderr: []string{`{"level":"error","msg":"connection refused"}`}}
+	busy := scriptedRun{exit: 5, stderr: []string{`{"level":"error","msg":"slow down"}`}}
+	single := scriptedRun{exit: 1, stderr: []string{`{"level":"critical","msg":"can't limit to single files when using filters: /srv/dump.sql"}`}}
+	// The same words in a file's name say nothing about the source.
+	named := scriptedRun{exit: 3, stderr: []string{`{"level":"error","msg":"denied","object":"can't limit to single files when using filters: x"}`}}
 	exclude := &syncrv1.RcloneTransferOptions{Filters: []*syncrv1.FilterRule{
 		{Action: syncrv1.FilterAction_FILTER_ACTION_EXCLUDE, Pattern: "*.tmp"},
 	}}
@@ -87,6 +98,8 @@ func TestSyncRefusesAnEmptySource(t *testing.T) {
 		name string
 		opts *syncrv1.RcloneTransferOptions
 		runs map[string]scriptedRun
+		// first are the answers before runs'.
+		first map[string][]scriptedRun
 		// want are the commands that ran; code is 0 for success.
 		want []string
 		code syncrv1.JobErrorCode
@@ -103,15 +116,24 @@ func TestSyncRefusesAnEmptySource(t *testing.T) {
 		{name: "no destination yet", runs: map[string]scriptedRun{dst: missing}, want: []string{"lsf", "lsf", "sync"}},
 		{name: "missing source", runs: map[string]scriptedRun{src: missing, dst: file}, want: []string{"lsf"},
 			code: syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND, text: []string{"cannot list the source: rclone lsf failed: directory not found"}},
-		{name: "source that cannot be listed", runs: map[string]scriptedRun{src: broken, dst: file}, want: []string{"lsf"},
+		{name: "source that cannot be listed", runs: map[string]scriptedRun{src: broken, dst: file}, want: []string{"lsf", "lsf", "lsf"},
 			code: syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED, text: []string{"cannot list the source", "connection refused"}},
-		{name: "destination that cannot be listed", runs: map[string]scriptedRun{dst: broken}, want: []string{"lsf", "lsf"},
+		{name: "destination that cannot be listed", runs: map[string]scriptedRun{dst: broken}, want: []string{"lsf", "lsf", "lsf", "lsf"},
 			code: syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED, text: []string{"cannot list the destination", "connection refused"}},
+		{name: "listed at the third try", runs: map[string]scriptedRun{src: file, dst: file},
+			first: map[string][]scriptedRun{src: {broken, busy}}, want: []string{"lsf", "lsf", "lsf", "sync"}},
+		{name: "empty at the second try", runs: map[string]scriptedRun{dst: file},
+			first: map[string][]scriptedRun{src: {busy}}, want: []string{"lsf", "lsf", "lsf"}, code: syncrv1.JobErrorCode_JOB_ERROR_CODE_SOURCE_EMPTY},
+		{name: "the job's own retries", opts: &syncrv1.RcloneTransferOptions{Retries: ptr[int32](1)}, runs: map[string]scriptedRun{src: busy, dst: file},
+			want: []string{"lsf"}, code: syncrv1.JobErrorCode_JOB_ERROR_CODE_TEMPORARY, text: []string{"slow down"}},
+		{name: "a single file with filters", opts: exclude, runs: map[string]scriptedRun{src: single, dst: file}, want: []string{"lsf", "sync"}},
+		{name: "a file named like that message", opts: exclude, runs: map[string]scriptedRun{src: named, dst: file}, want: []string{"lsf"},
+			code: syncrv1.JobErrorCode_JOB_ERROR_CODE_NOT_FOUND},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			sup := &scriptedSupervisor{runs: tt.runs}
+			sup := &scriptedSupervisor{runs: tt.runs, first: tt.first}
 			_, err := newScriptedRunner(t, sup).Run(t.Context(), syncJob(tt.opts), nil)
 			if got := sup.commands(); !slices.Equal(got, tt.want) {
 				t.Errorf("rclone ran %q, want %q", got, tt.want)
@@ -137,6 +159,20 @@ func TestSyncRefusesAnEmptySource(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The check lists with the job's low-level retries, as the sync would.
+func TestSyncCheckKeepsLowLevelRetries(t *testing.T) {
+	t.Parallel()
+	sup := &scriptedSupervisor{runs: map[string]scriptedRun{"lsf src:in": {stdout: []string{"a"}}}}
+	if _, err := newScriptedRunner(t, sup).Run(t.Context(), syncJob(&syncrv1.RcloneTransferOptions{LowLevelRetries: ptr[int32](25)}), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range sup.specs {
+		if !slices.Contains(spec.Args, "--low-level-retries=25") {
+			t.Errorf("rclone %q lacks the job's low-level retries", spec.Args)
+		}
 	}
 }
 
@@ -217,6 +253,16 @@ func TestSyncStopsAtTheDeleteLimit(t *testing.T) {
 	_, _, err = run(t, limit(func(o *syncrv1.RcloneTransferOptions) { o.DryRun = true }), scriptedRun{exit: 7, stderr: []string{refused, gaveUp, stats}})
 	if runner.CodeOf(err) != syncrv1.JobErrorCode_JOB_ERROR_CODE_SAFETY_ABORT || !strings.Contains(err.Error(), "it was a dry run, so nothing was changed") {
 		t.Errorf("dry run = %v (code %v)", err, runner.CodeOf(err))
+	}
+
+	// Files that cannot be deleted use up the limit, a try at a time: the
+	// reason counts then, scrubbed, not how many rclone thinks it deleted.
+	failed := `{"level":"error","msg":"Couldn't delete: 403 denied for secret-two","object":"x1","objectType":"*sftp.Object"}`
+	_, _, err = run(t, limit(), scriptedRun{exit: 7, stderr: []string{failed, refused, gaveUp, stats}})
+	if msg := fmt.Sprint(err); runner.CodeOf(err) != syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED ||
+		!strings.Contains(msg, "could not delete files in the destination: x1: Couldn't delete: 403 denied") ||
+		strings.Contains(msg, "it would delete") || strings.Contains(msg, "secret-two") {
+		t.Errorf("failed deletions = %v (code %v)", err, runner.CodeOf(err))
 	}
 
 	// Another fatal error, or a file named like the message, is not the limit.

@@ -51,6 +51,13 @@ func TestIntegrationBackupOfAnEmptyFolder(t *testing.T) {
 		_, err := backup(&syncrv1.ResticBackup{})
 		mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_SOURCE_EMPTY)
 	}
+	// Another drive took its mount point along: that is no file either.
+	_, _, err := h.run(t.Context(), func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticBackup{ResticBackup: &syncrv1.ResticBackup{
+			Repository: h.repo(itPassword), Paths: []string{drive, h.local("gone")},
+		}}
+	})
+	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_SOURCE_EMPTY)
 	h.mustRun(func(s *syncrv1.JobSpec) {
 		s.Operation = &syncrv1.JobSpec_ResticForget{ResticForget: &syncrv1.ResticForget{
 			Repository: h.repo(itPassword), Policy: &syncrv1.ResticRetentionPolicy{KeepLast: 3}, Prune: true,

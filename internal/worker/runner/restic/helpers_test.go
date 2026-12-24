@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -134,13 +135,17 @@ func (f fakeRemotes) Env(remotes []*syncrv1.RemoteDefinition) (map[string]string
 }
 
 // rootPolicy allows paths inside root and resolves them with filepath.Clean.
-// Every path holds a file, except those empty names.
+// Every path holds a file, except those empty names and those missing
+// names, which do not exist.
 type rootPolicy struct {
-	root  string
-	empty map[string]bool
+	root           string
+	empty, missing map[string]bool
 }
 
 func (p rootPolicy) HoldsFile(ctx context.Context, path string) (bool, error) {
+	if p.missing[path] {
+		return false, &fs.PathError{Op: "stat", Path: path, Err: fs.ErrNotExist}
+	}
 	return !p.empty[path], ctx.Err()
 }
 
