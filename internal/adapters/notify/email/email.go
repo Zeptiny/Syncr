@@ -282,7 +282,7 @@ func (c *Channel) Send(ctx context.Context, cfg descriptor.Values, msg notify.Me
 	if err != nil {
 		return notify.Public(notify.Permanent(0, "the message cannot be encoded"))
 	}
-	refused, err := c.send(ctx, p, data)
+	refused, err := c.send(ctx, p, data, msg.AcceptPartial)
 	if err != nil {
 		return classify(err, redactor(cfg, p))
 	}
@@ -320,10 +320,13 @@ var (
 // codeClosing is the reply of a server that ends the connection.
 const codeClosing = 421
 
-// send delivers data to p's recipients. One refused address does not keep
-// the message from the others: send returns those the server refused, and an
-// error if it took the message for none.
-func (c *Channel) send(ctx context.Context, p config, data []byte) ([]refusal, error) {
+// send delivers data to p's recipients. An address that is refused for good
+// does not keep the message from the others: send returns those the server
+// refused, and an error if it took the message for none. One that is
+// refused only for now (a 4xx reply: greylisting, a full mailbox) does,
+// unless acceptPartial is set: send then returns the error before anyone has
+// the message, so another attempt can reach everyone.
+func (c *Channel) send(ctx context.Context, p config, data []byte, acceptPartial bool) ([]refusal, error) {
 	conn, err := c.dial(ctx, "tcp", net.JoinHostPort(p.host, strconv.Itoa(p.port)))
 	if err != nil {
 		return nil, err
@@ -398,14 +401,11 @@ func (c *Channel) send(ctx context.Context, p config, data []byte) ([]refusal, e
 			return nil, err // the connection is of no more use
 		}
 	}
-	if len(refused) == len(p.to) {
-		// Nobody would get it. It is worth another attempt if that could
-		// change for one of them.
-		for _, r := range refused {
-			if r.err.Code < 500 {
-				return nil, r.err
-			}
-		}
+	forNow := slices.IndexFunc(refused, func(r refusal) bool { return r.err.Code < 500 })
+	switch nobody := len(refused) == len(p.to); {
+	case forNow >= 0 && (nobody || !acceptPartial):
+		return nil, refused[forNow].err
+	case nobody:
 		return nil, refused[0].err
 	}
 	w, err := cl.Data()

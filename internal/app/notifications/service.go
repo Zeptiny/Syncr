@@ -31,6 +31,13 @@ const (
 	MaxBackoff  = time.Hour
 )
 
+// partialAfter is how many attempts of a delivery wait for a recipient that
+// the target refuses only for now (notify.Message.AcceptPartial). Mail
+// servers that greylist accept the same message some minutes later, and
+// with the retry delays above this waits 8 to 16 minutes. After that, one
+// full mailbox must not keep the notification from the others.
+const partialAfter = 5
+
 // PurgeInterval is how often Run purges old deliveries.
 const PurgeInterval = time.Hour
 
@@ -535,6 +542,7 @@ func (s *Service) send(ctx context.Context, d Delivery, log *slog.Logger) result
 		return result{permanent: true, reason: "the stored notification cannot be read"}
 	}
 	msg.ID = d.ID.String()
+	msg.AcceptPartial = d.Attempts > partialAfter || d.Attempts >= d.MaxAttempts
 
 	red := notify.NewRedactor(cfg)
 	sendCtx, cancel := context.WithTimeout(ctx, s.cfg.SendTimeout)

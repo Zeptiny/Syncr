@@ -889,6 +889,38 @@ func TestPartialDeliveryIsDeliveredWithItsReason(t *testing.T) {
 	}
 }
 
+// The first attempts wait for a recipient that is refused only for now, so
+// that one retry reaches everyone. Later ones, and always the last, take
+// what they can get: a full mailbox must not hold the message back for good.
+func TestLaterAttemptsAcceptAPartialSend(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		max  int
+		want []bool
+	}{
+		{8, []bool{false, false, false, false, false, true, true, true}},
+		{3, []bool{false, false, true}},
+		{1, []bool{true}},
+	} {
+		e := newEnv(t, withConfig(func(c *notifications.Config) { c.MaxAttempts = tc.max }))
+		e.contact(e.alice, "ops", true, domain.EventFailed)
+		e.job(e.alice, domain.JobFailed, domain.ScheduleID{})
+		e.plan()
+		e.ch.setOutcome(func(int, notify.Message) error { return notify.Temporary(450, "Greylisted", 0) })
+		for range tc.max {
+			e.deliver()
+			e.clock.Set(e.only().NextAttemptAt.Add(time.Hour))
+		}
+		var got []bool
+		for _, m := range e.ch.messages() {
+			got = append(got, m.AcceptPartial)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%d attempts: AcceptPartial = %v, want %v", tc.max, got, tc.want)
+		}
+	}
+}
+
 func TestMaxAttemptsIsDead(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, withConfig(func(c *notifications.Config) { c.MaxAttempts = 3 }))

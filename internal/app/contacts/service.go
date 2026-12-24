@@ -338,6 +338,7 @@ func (s *Service) SendTest(ctx context.Context, actor domain.Actor, id domain.Co
 	msg := notify.Message{
 		Version: notify.MessageVersion, ID: s.ids.NewDeliveryID().String(),
 		Event: domain.EventTest, OccurredAt: now, Test: true,
+		AcceptPartial: true, // there is no other attempt
 	}
 	msg.Title = notify.Title(msg)
 	sendCtx, cancel := context.WithTimeout(ctx, s.cfg.SendTimeout)

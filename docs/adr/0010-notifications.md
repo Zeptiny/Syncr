@@ -115,6 +115,12 @@ migration marks all earlier history as notified).
 - **Temporary errors** retry after `min(1h, 30s × 2^(attempt−1))`,
   jittered uniformly into `[d/2, d]`, or after the target's `RetryAfter`
   (capped at an hour).
+- **Several recipients.** A send that reaches only some of a contact's
+  recipients is final (`SendError.Partial`): there is one delivery for all of
+  them, and another attempt would repeat the message to those who have it. So
+  the channel does not start one while a refusal is only temporary: for the
+  first five attempts (8 to 16 minutes, enough for a server that greylists)
+  it reports a temporary failure instead, and then sends to the others.
 - **The attempt limit.** When `max_attempts` (8, about an hour) is reached,
   the delivery is dead. An attempt whose lease expired counts. If the
   reclaimed claim exceeds the limit, the delivery is dead without another

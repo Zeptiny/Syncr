@@ -38,6 +38,13 @@ type Message struct {
 	Run *RunInfo `json:"run,omitempty"`
 	// Test marks a test notification.
 	Test bool `json:"test,omitempty"`
+
+	// AcceptPartial is for the channel, not for the receiver: it says what
+	// to do when the target refuses some of the recipients only for now.
+	// If it is set, the channel sends to the others (a Partial SendError).
+	// Otherwise it sends to nobody and returns a temporary error, and the
+	// next attempt may reach everyone.
+	AcceptPartial bool `json:"-"`
 }
 
 // ScheduleInfo names the schedule of a notification.

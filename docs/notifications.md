@@ -99,10 +99,15 @@ later. Each message is `multipart/alternative` (plain text and HTML) with
 (authentication failed, no recipient accepted) fails permanently; 4xx
 replies and network errors are retried.
 
-If the server refuses only some of the addresses, the others still get the
-message. The delivery counts as delivered and is not sent again, and its
-**Last error** names the refused addresses with the server's reply codes.
-**Send test** reports them too.
+If the server refuses only some of the addresses for good (5xx), the others
+still get the message. The delivery counts as delivered and is not sent
+again, and its **Last error** names the refused addresses with the server's
+reply codes. **Send test** reports them too.
+
+An address refused only for now (4xx, for example by a server that
+greylists) holds the message back for everyone during the first five
+attempts, about 8 to 16 minutes, so that a retry can reach all of them.
+After that, and on the last attempt, the others get it.
 
 ## Webhook
 

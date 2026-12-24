@@ -425,7 +425,8 @@ func TestFailures(t *testing.T) {
 }
 
 // TestSomeRecipientsRefused: an address the server refuses does not keep
-// the message from the others, and is reported.
+// the message from the others, and is reported. One it refuses only for now
+// is waited for, unless the attempt accepts a partial send.
 func TestSomeRecipientsRefused(t *testing.T) {
 	t.Parallel()
 	ca := newCA(t)
@@ -435,21 +436,27 @@ func TestSomeRecipientsRefused(t *testing.T) {
 	tests := []struct {
 		name    string
 		refuse  map[string]error
+		wait    bool     // an attempt that is not to accept a partial send
 		to      []string // who gets it
 		partial bool
 		status  int
 		reason  string
 	}{
-		{"first refused", map[string]error{first: gone}, []string{second}, true, 550, "sent to 1 of 2 recipients; the SMTP server refused admin@example.com (550)"},
-		{"second refused", map[string]error{second: gone}, []string{first}, true, 550, "refused ops@example.com (550)"},
-		{"second busy", map[string]error{second: busy}, []string{first}, true, 450, "refused ops@example.com (450)"},
-		{"all refused", map[string]error{first: gone, second: gone}, nil, false, 550, "No such user"},
-		{"all refused, one for now", map[string]error{first: gone, second: busy}, nil, false, 450, "Greylisted"},
+		{"first refused", map[string]error{first: gone}, false, []string{second}, true, 550, "sent to 1 of 2 recipients; the SMTP server refused admin@example.com (550)"},
+		{"second refused", map[string]error{second: gone}, false, []string{first}, true, 550, "refused ops@example.com (550)"},
+		{"second busy", map[string]error{second: busy}, false, []string{first}, true, 450, "refused ops@example.com (450)"},
+		{"all refused", map[string]error{first: gone, second: gone}, false, nil, false, 550, "No such user"},
+		{"all refused, one for now", map[string]error{first: gone, second: busy}, false, nil, false, 450, "Greylisted"},
+		// Another attempt can reach everyone, as long as nobody has it.
+		{"second busy, wait", map[string]error{second: busy}, true, nil, false, 450, "Greylisted"},
+		{"first refused, wait", map[string]error{first: gone}, true, []string{second}, true, 550, "refused admin@example.com (550)"},
 	}
 	for _, tt := range tests {
 		box := &mailbox{refuse: tt.refuse}
 		port := startServer(t, ca, box, true, false)
-		err := send(t, newChannel(ca), conf(port, email.SecuritySTARTTLS, false), notifytest.SampleMessage())
+		msg := notifytest.SampleMessage()
+		msg.AcceptPartial = !tt.wait
+		err := send(t, newChannel(ca), conf(port, email.SecuritySTARTTLS, false), msg)
 		var serr *notify.SendError
 		if !errors.As(err, &serr) {
 			t.Errorf("%s: %v", tt.name, err)
