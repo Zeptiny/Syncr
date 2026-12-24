@@ -41,7 +41,7 @@ import { JobsTable } from "../jobs/jobs-table";
 import { CopyMenu } from "./copy-menu";
 import { DeleteRepositoryDialog } from "./delete-repository-dialog";
 import { DeletionBanner } from "./deletion-banner";
-import { newestHost } from "./maintenance";
+import { latestSave, newestHost } from "./maintenance";
 import { MaintenanceMenu } from "./maintenance-menu";
 import { DeletingBadge, RepositoryLocation } from "./repositories-page";
 import { RepositorySettings } from "./repository-settings";
@@ -161,6 +161,7 @@ export function RepositoryDetailPage({
     );
   }
   const s = repo.stats;
+  const saved = latestSave(s);
   const scheduleList = schedules.data?.schedules ?? [];
   const others = (active.data?.jobs ?? []).filter((j) => j.id !== repo.deletionJobId);
   const setTab = (t: string) =>
@@ -270,9 +271,10 @@ export function RepositoryDetailPage({
             label="Latest snapshot"
             value={<RelativeTime date={tsDate(s?.latestSnapshotAt)} empty="None" />}
             sub={
-              s?.lastBackup ? (
+              saved.job ? (
                 <span className="inline-flex items-center gap-1.5">
-                  last backup <StatusBadge job={s.lastBackup.status} className="h-5 px-2" />
+                  last {saved.copied ? "copy" : "backup"}{" "}
+                  <StatusBadge job={saved.job.status} className="h-5 px-2" />
                 </span>
               ) : (
                 "no backup run yet"

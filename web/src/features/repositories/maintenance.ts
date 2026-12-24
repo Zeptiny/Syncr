@@ -7,7 +7,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 
 import type { Job, RunJobRequestSchema, Worker } from "@/gen/syncr/v1/api_pb";
 import { JobErrorCode, type ResticSnapshot } from "@/gen/syncr/v1/link_pb";
-import type { RepositoryStats } from "@/gen/syncr/v1/restic_pb";
+import type { RepositoryJobRef, RepositoryStats } from "@/gen/syncr/v1/restic_pb";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { toNumber, tsDate } from "@/lib/format";
 import { isRemoteTag, REMOTE_TAG_PREFIX } from "@/lib/remote-sources";
@@ -400,4 +400,22 @@ export function storageFigures(s: RepositoryStats | undefined): StorageFigures |
     measuredAt: tsDate(s.statsRefreshedAt),
     stale: s.statsStale,
   };
+}
+
+/** LatestSave is what last put snapshots into a repository. */
+export interface LatestSave {
+  job?: RepositoryJobRef;
+  /** copied tells a copy into the repository from a backup. */
+  copied: boolean;
+}
+
+/**
+ * latestSave picks the newer of a repository's last backup and the last
+ * copy into it: a second repository is filled by copies and may never have
+ * had a backup of its own.
+ */
+export function latestSave(s: RepositoryStats | undefined): LatestSave {
+  const at = (j: RepositoryJobRef | undefined) => tsDate(j?.createdAt)?.getTime() ?? 0;
+  if (s?.lastCopy && at(s.lastCopy) > at(s.lastBackup)) return { job: s.lastCopy, copied: true };
+  return { job: s?.lastBackup, copied: false };
 }

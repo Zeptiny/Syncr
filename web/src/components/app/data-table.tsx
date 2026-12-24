@@ -140,7 +140,10 @@ export function DataTable<T>({
         {row.getVisibleCells().map((cell) => (
           <td
             key={cell.id}
-            className={cn("h-12 px-4 py-2 align-middle", cell.column.columnDef.meta?.className)}
+            className={cn(
+              "h-12 px-3 py-2 align-middle first:pl-4 last:pr-4 2xl:px-4",
+              cell.column.columnDef.meta?.className,
+            )}
           >
             {flexRender(cell.column.columnDef.cell, cell.getContext())}
           </td>
@@ -167,7 +170,7 @@ export function DataTable<T>({
                     scope="col"
                     aria-sort={ariaSort?.(h.column.id)}
                     className={cn(
-                      "h-9 px-4 text-left text-xs font-medium whitespace-nowrap text-muted-foreground",
+                      "h-9 px-3 text-left text-xs font-medium whitespace-nowrap text-muted-foreground first:pl-4 last:pr-4 2xl:px-4",
                       h.column.columnDef.meta?.className,
                     )}
                   >

@@ -248,9 +248,9 @@ export function RecentFailures({
                   {p.job.schedule?.name && (
                     <span className="inline-flex items-center gap-1">
                       <CalendarClock className="size-3" aria-hidden />
-                      {p.job.schedule.name}:{" "}
+                      {p.job.schedule.name}:
                     </span>
-                  )}
+                  )}{" "}
                   {p.job.error
                     ? `${errorCodeLabel(p.job.error.code)}. ${p.job.error.message}`
                     : "No details."}
