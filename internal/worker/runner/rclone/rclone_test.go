@@ -29,11 +29,22 @@ type fakeSupervisor struct {
 	called  bool
 	spec    proc.Spec
 	dirSeen bool // the scratch dir existed while the child "ran"
+	// filters are the lines of the run's --filter-from file.
+	filters []string
 }
 
 func (f *fakeSupervisor) Run(_ context.Context, spec proc.Spec) (proc.Result, error) {
 	f.called = true
-	f.spec = spec
+	f.spec, f.filters = spec, nil
+	for _, a := range spec.Args {
+		if file, ok := strings.CutPrefix(a, "--filter-from="); ok {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				return proc.Result{ExitCode: -1}, err
+			}
+			f.filters = strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		}
+	}
 	if _, err := os.Stat(spec.Env[rcloneenv.EnvConfig]); err == nil {
 		f.dirSeen = true
 	}

@@ -9,7 +9,8 @@
 // fixed for its lifetime (one Outbox per worker process). Append assigns
 // every event the next seq, starting at 1, and a timestamp. Seqs strictly
 // increase in append order. The first event of every epoch is the Hello
-// passed to New.
+// passed to New; ResendHello appends it again, once the controller asks for
+// it because its record of the worker lacks it.
 //
 // # Acknowledgement
 //
@@ -64,6 +65,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"uuid"
 
@@ -120,6 +122,8 @@ type Outbox struct {
 	head, acked int64
 	// coalesced counts Progress events removed by coalescing.
 	coalesced int64
+	// hello is the payload New was given, for ResendHello. It never changes.
+	hello *syncrv1.Hello
 	// changed is closed and replaced whenever events are dropped, waking
 	// WaitCapacity and WaitDrained.
 	changed chan struct{}
@@ -147,8 +151,33 @@ func New(hello *syncrv1.Hello, opts Options) *Outbox {
 	if hello == nil {
 		hello = &syncrv1.Hello{}
 	}
+	o.hello = hello
 	o.appendLocked(&syncrv1.Event{Payload: &syncrv1.Event_Hello{Hello: hello}})
 	return o
+}
+
+// ResendHello appends the epoch's Hello again, with a new seq, unless one is
+// still waiting to be acked. It reports whether it appended one.
+func (o *Outbox) ResendHello() bool {
+	o.mu.Lock()
+	pending := slices.ContainsFunc(o.events, func(ev *syncrv1.Event) bool { return ev.GetHello() != nil })
+	if !pending {
+		o.appendLocked(&syncrv1.Event{Payload: &syncrv1.Event_Hello{Hello: o.hello}})
+	}
+	o.mu.Unlock()
+	if pending {
+		return false
+	}
+	o.wake()
+	return true
+}
+
+// wake tells the consumer that there is a new event (Notify).
+func (o *Outbox) wake() {
+	select {
+	case o.notify <- struct{}{}:
+	default:
+	}
 }
 
 // Epoch returns the outbox's epoch.
@@ -156,7 +185,7 @@ func (o *Outbox) Epoch() string { return o.epoch }
 
 // Append adds ev at the end of the outbox and returns its seq. Append sets
 // ev's Seq and Time and takes ownership of ev: the caller must not modify it
-// afterwards. Hello events are refused (the Hello is passed to New), as are
+// afterwards. Hello events are refused (see New and ResendHello), as are
 // events without a payload. Append never blocks; see the package
 // documentation for how Progress events are coalesced under backlog.
 func (o *Outbox) Append(ev *syncrv1.Event) (int64, error) {
@@ -164,7 +193,7 @@ func (o *Outbox) Append(ev *syncrv1.Event) (int64, error) {
 	case nil:
 		return 0, fmt.Errorf("%w: no payload", ErrInvalidEvent)
 	case *syncrv1.Event_Hello:
-		return 0, fmt.Errorf("%w: hello is only the first event of an epoch", ErrInvalidEvent)
+		return 0, fmt.Errorf("%w: a hello is appended by New and ResendHello only", ErrInvalidEvent)
 	}
 	o.mu.Lock()
 	if len(o.events) >= o.coalesceAt {
@@ -173,10 +202,7 @@ func (o *Outbox) Append(ev *syncrv1.Event) (int64, error) {
 	seq := o.appendLocked(ev)
 	o.mu.Unlock()
 
-	select {
-	case o.notify <- struct{}{}:
-	default:
-	}
+	o.wake()
 	return seq, nil
 }
 

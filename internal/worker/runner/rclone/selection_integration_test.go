@@ -166,6 +166,51 @@ func TestIntegrationSelectionFilters(t *testing.T) {
 	}
 }
 
+// TestIntegrationManyFilters runs a copy with as many filter rules as the
+// API allows, long ones: more than fits a command line, on Linux too. Its
+// last rules name files whose names mean something else to rclone as a line
+// of a file, or as a pattern: they must still match exactly those files,
+// not the one beside each that a misread rule would match.
+func TestIntegrationManyFilters(t *testing.T) {
+	it := newITest(t)
+	src, dst := it.dir(t, "src"), it.dir(t, "dst")
+	beside := map[string]string{
+		" lead": "lead", "#hash": "hash", "; semi": "semi", "$HOME": "HOME", "!bang": "bang", "- dash": "dash",
+		"br[ack]et": "bracket", "{a,b}": "a", "über 日本": "uber", "last-999": "last-99",
+	}
+	if runtime.GOOS != "windows" { // not file names there
+		maps.Copy(beside, map[string]string{
+			"trail ": "trail", "nbsp\u00a0": "nbsp", `esc\ `: "esc", " ": "x", "st*r": "star", "wh?t": "what", `back\slash`: "backslash", `end\`: "end",
+		})
+	}
+	rules := []*syncrv1.FilterRule{}
+	want := map[string][]byte{}
+	for name, other := range beside {
+		for _, n := range []string{name, other} {
+			if err := os.WriteFile(filepath.Join(src, n), []byte(n), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want[other] = []byte(other)
+		if strings.TrimSpace(name) == "" {
+			rules = append(rules, exclude(`/`+name)) // a blank pattern is refused
+			continue
+		}
+		rules = append(rules, exclude(globName(name, "linux")))
+	}
+	filler := strings.Repeat("x", 3000)
+	many := make([]*syncrv1.FilterRule, 0, maxFilters)
+	for i := range maxFilters - len(rules) {
+		many = append(many, exclude("/"+filler+strconv.Itoa(i)))
+	}
+	if _, _, err := it.run(t.Context(), t, modeCopy, local(src), local(dst), &syncrv1.RcloneTransferOptions{Filters: append(many, rules...)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := tree(t, dst); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("arrived %q\nwant    %q", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+}
+
 // foldersBelow lists the folders below dir, slash-separated and sorted.
 func foldersBelow(t *testing.T, dir string) []string {
 	t.Helper()

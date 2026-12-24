@@ -13,8 +13,12 @@ version: there is no upgrade path from it (see the
 ## 1. The controller
 
 **Back up the database first.** The controller migrates the schema when it
-starts, and a migrated database cannot be used by the older version. With
-the quick start's compose file:
+starts, and a migrated database cannot be used by the older version: to go
+back, restore the backup. A controller that finds a database of a newer
+version stops with *the database belongs to a newer version of Syncr* and
+changes nothing. Versions up to 2.5.0-rc.1 do not check this and start
+anyway; never let one run on a migrated database, because it does not know
+what the newer version stored. With the quick start's compose file:
 
 ```sh
 docker compose exec -T postgres pg_dump -U syncr -d syncr -Fc > syncr-$(date +%F).dump
@@ -23,7 +27,10 @@ docker compose exec -T postgres pg_dump -U syncr -d syncr -Fc > syncr-$(date +%F
 Keep `SYNCR_SECRETS_KEY` with the backup: without it the stored secrets of
 remotes, repositories and workers cannot be read. To restore, start an
 empty Postgres and use `pg_restore -U syncr -d syncr --clean --if-exists`
-before starting the controller of that backup's version.
+before starting the controller of that backup's version. Workers reconnect
+by themselves and report again what they can run. A worker older than the
+controller may not know how: if it stays online but takes no jobs, restart
+its service.
 
 **Containers** (the compose file pulls `ghcr.io/zeptiny/syncr-controller`):
 

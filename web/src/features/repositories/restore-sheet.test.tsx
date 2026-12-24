@@ -190,6 +190,19 @@ describe("RestoreSheet", () => {
       subfolder: "",
     });
   });
+  it.each<[string, RestoreWhat, boolean]>([
+    ["a whole snapshot", { mode: "snapshot" }, true],
+    ["a folder", { mode: "folder", folder: "/srv/photos" }, true],
+    ["selected items", { mode: "items", paths: ["/srv/photos/2026"] }, false],
+    ["items back in place", { mode: "original", paths: ["/srv/photos/2026"] }, false],
+  ])("offers excludes only where restic takes them: %s", async (_name, what, offered) => {
+    open(m5.ids.photosVault, what);
+    await screen.findByLabelText("Target folder");
+    expect(screen.queryAllByRole("button", { name: /^Exclude|Add an exclude/ })).toHaveLength(
+      offered ? 1 : 0,
+    );
+  });
+
   it("offers no hooks section when the worker defines none", async () => {
     open(m5.ids.photosVault, { mode: "snapshot" });
     await screen.findByRole("combobox", { name: "Worker" });

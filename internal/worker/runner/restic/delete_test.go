@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/worker/proc"
@@ -46,7 +47,11 @@ type fakeBackend struct {
 	missing bool
 	// config is the reply of "cat config"; nil replies the golden config.
 	config *reply
-	locks  []string
+	// locks are the lock IDs "restic list locks" prints until "restic
+	// unlock" ran, and left those it prints after it; lock is what "restic
+	// cat lock" prints.
+	locks, left, lock []string
+	unlocked          bool
 	// fail makes "rclone delete" of that part fail.
 	fail string
 	// rmdirFails makes "rclone rmdir" of the location fail.
@@ -200,13 +205,20 @@ func (b *fakeBackend) handle(c call) reply {
 	f := parseFlags(b.t, c.args)
 	switch c.tool + " " + c.verb {
 	case "restic cat":
+		if slices.Contains(c.args, "lock") {
+			return reply{stdout: b.lock}
+		}
 		if b.config != nil {
 			return *b.config
 		}
 		return reply{stdout: fixture(b.t, "cat_config.out")}
 	case "restic unlock":
+		b.unlocked = true
 		return reply{}
 	case "restic list":
+		if b.unlocked {
+			return reply{stdout: b.left}
+		}
 		return reply{stdout: b.locks}
 	case "rclone lsjson":
 		if !b.exists(dir) {
@@ -339,7 +351,7 @@ func TestDeleteDataDeletesThePartsInOrder(t *testing.T) {
 		t.Errorf("deletions =\n  %q\nwant\n  %q", got, want)
 	}
 	// Verification and the lock check come before anything is deleted.
-	if got := sup.verbs()[:3]; !slices.Equal(got, []string{"restic cat", "restic unlock", "restic list"}) {
+	if got := sup.verbs()[:4]; !slices.Equal(got, []string{"restic cat", "restic list", "restic unlock", "restic list"}) {
 		t.Errorf("first calls = %v", got)
 	}
 	out := res.Output.GetResticDeleteData()
@@ -622,6 +634,36 @@ func TestDeleteDataVerification(t *testing.T) {
 			name: "locked by another client", b: func() *fakeBackend {
 				b := newBackend(fullRepository()...)
 				b.locks = fixture(t, "list_locks.out")
+				b.left, b.lock = b.locks, lockJSON(t, "nas-02", "ada", time.Now())
+				return b
+			}(),
+			want: syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED,
+			check: func(t *testing.T, _ *syncrv1.ResticDeleteDataOutput, err error) {
+				if !strings.Contains(err.Error(), "another restic client is using the repository") {
+					t.Errorf("message = %q", err)
+				}
+			},
+		},
+		{
+			// restic takes a live lock of another user of the worker's
+			// machine for a stale one, and unlock would remove it.
+			name: "locked by another user of the worker's machine", b: func() *fakeBackend {
+				b := newBackend(fullRepository()...)
+				b.locks = fixture(t, "list_locks.out")[:1]
+				b.lock = lockJSON(t, "worker-01", "ada", time.Now())
+				return b
+			}(),
+			want: syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED,
+			check: func(t *testing.T, _ *syncrv1.ResticDeleteDataOutput, err error) {
+				if !strings.Contains(err.Error(), "was made on this worker's machine by user ada") || !strings.Contains(err.Error(), "nothing was deleted") {
+					t.Errorf("message = %q", err)
+				}
+			},
+		},
+		{
+			name: "a lock that cannot be read", b: func() *fakeBackend {
+				b := newBackend(fullRepository()...)
+				b.locks, b.lock = fixture(t, "list_locks.out")[:1], []string{"not a lock"}
 				return b
 			}(),
 			want: syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED,

@@ -1128,7 +1128,7 @@ func testJobAndScheduleRepository(t *testing.T, s Store) {
 		mustCreateJob(t, s, j)
 	}
 	unknown := repoJob(t, 4, w.ID, alice, repoID(t, 99), restic.KindBackup)
-	wantErr(t, "CreateJob(unknown repository)", s.CreateJob(ctx, unknown), domain.ErrNotFound)
+	wantErr(t, "CreateJob(unknown repository)", createJobErr(s, unknown), domain.ErrNotFound)
 
 	got, err := s.GetJob(ctx, onRepo.ID)
 	if err != nil || got.RepositoryID != r.ID {

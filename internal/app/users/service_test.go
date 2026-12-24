@@ -523,7 +523,7 @@ func TestDeleteUser(t *testing.T) {
 		ID: domain.NewJobID(), WorkerID: w.ID, OwnerID: owner.ID, Kind: "rclone_transfer", Status: domain.JobQueued,
 		Definition: []byte(`{}`), CreatedAt: t0(), QueuedAt: t0(), ExitCode: -1, Version: 1,
 	}
-	if err := e.store.CreateJob(e.ctx(), j); err != nil {
+	if _, err := e.store.CreateJob(e.ctx(), j); err != nil {
 		t.Fatal(err)
 	}
 	err := e.svc.Delete(e.ctx(), root.Actor(), owner.ID)

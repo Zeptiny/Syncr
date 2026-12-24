@@ -1,3 +1,4 @@
+import { Code } from "@connectrpc/connect";
 import { useQuery } from "@connectrpc/connect-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Loader2, RefreshCw, Search, SearchX } from "lucide-react";
@@ -19,7 +20,7 @@ import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { ProbeEntryType, type ResticSnapshot } from "@/gen/syncr/v1/link_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
 import { useBackendMap, useBackends } from "@/hooks/use-backends";
-import { fieldViolations } from "@/lib/errors";
+import { fieldViolations, hasCode } from "@/lib/errors";
 import { formatBytes, formatDateTime, tsDate } from "@/lib/format";
 import { scanErrorText } from "@/lib/scans";
 import { cn } from "@/lib/utils";
@@ -131,8 +132,11 @@ export function SearchPage({
   };
   const current: FindSearch = { q, snapshot, icase, worker };
 
-  if (repoQ.error) return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
-  if (backendsQ.error)
+  // A failed refetch must not take away what is on screen or typed, unless
+  // the repository is gone.
+  if (repoQ.error && (!repoQ.data || hasCode(repoQ.error, Code.NotFound)))
+    return <ErrorState error={repoQ.error} onRetry={() => void repoQ.refetch()} />;
+  if (backendsQ.error && !backendsQ.data)
     return <ErrorState error={backendsQ.error} onRetry={() => void backendsQ.refetch()} />;
   if (!repo || !backendsQ.data)
     return (

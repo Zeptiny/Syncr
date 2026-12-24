@@ -415,6 +415,12 @@ func (h *jobHandler) ListJobs(ctx context.Context, req *connect.Request[syncrv1.
 	if f.CreatedBefore, err = optTime("created_before", m.GetCreatedBefore()); err != nil {
 		return nil, err
 	}
+	if f.FinishedAfter, err = optTime("finished_after", m.GetFinishedAfter()); err != nil {
+		return nil, err
+	}
+	if f.FinishedBefore, err = optTime("finished_before", m.GetFinishedBefore()); err != nil {
+		return nil, err
+	}
 	limit, err := clampPageSize(m.GetPageSize(), jobs.DefaultPageSize, jobs.MaxPageSize)
 	if err != nil {
 		return nil, invalid(err.Error())

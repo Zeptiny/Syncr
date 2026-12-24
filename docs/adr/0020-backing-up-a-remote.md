@@ -202,7 +202,10 @@ listing and the source's files are copied in.
   the docs point to the mount, a filter or `discard_mirror`. The first run
   of either method reads everything (egress); later runs read what changed.
 - A remote without stable modification times makes every file look
-  changed through a mount; the mirror keeps its own times.
+  changed through a mount; the mirror keeps its own times. Where rclone
+  cannot set times (WebDAV with the vendor other or sharepoint, some FTP
+  servers), it compares by size only, so a mirror misses a change that keeps
+  a file's size; the docs say so.
 - The mount needs setup outside Syncr: `fuse3` (shipped in the worker
   image), a `NoNewPrivileges=no` drop-in for the systemd user service,
   `/dev/fuse`, `SYS_ADMIN` and an unconfined AppArmor profile in Docker,

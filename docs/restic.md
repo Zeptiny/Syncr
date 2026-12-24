@@ -58,7 +58,7 @@ Under **Jobs, Run a job** (or a repository's buttons), and under
 | Job | What it does |
 |---|---|
 | **Backup** | Saves folders of the worker (inside its `local_roots`) as a snapshot. Options: exclude patterns, tags, a host name, skip cache folders, stay on one file system, skip files above a size, dry run. Or saves a folder of one of your remotes ([below](#back-up-a-folder-of-a-remote)). |
-| **Retention** | `restic forget` with a policy: keep the last N, or N hourly, daily, weekly, monthly, yearly snapshots, snapshots with certain tags, or everything within a period such as `1y6m`. With **prune**, the data no snapshot needs any more is removed too. |
+| **Retention** | `restic forget` with a policy: keep the last N, or N hourly, daily, weekly, monthly, yearly snapshots, snapshots with certain tags, or everything within a period such as `1y6m`. With **prune**, the data no snapshot needs any more is removed too. When no snapshot matches (a new repository, a tag nothing has yet), the job succeeds and removes nothing. |
 | **Prune** | Removes unneeded data without changing which snapshots exist. |
 | **Check** | Verifies the repository's structure, and reads back a share of the data (0 to 100 %). |
 | **Copy snapshots** | Copies the snapshots of the repository into another of yours (`restic copy`), skipping those the other holds a copy of already: a second copy off site ([below](#copy-snapshots-to-a-second-repository)). Options: only snapshots with certain tags, of a host or of certain paths. |
@@ -90,6 +90,24 @@ first: a dump, or a stop. Every job above, restores included, can run
 operator defines them in the worker's configuration; the job's form offers
 them by name. If a hook before the backup fails, no snapshot is written and
 the job fails. See [hooks](hooks.md).
+
+**A folder to back up that is itself a link** (a symbolic link, or a
+junction on Windows) is backed up as the folder it leads to, which must be
+inside the worker's `local_roots` too. restic alone would save the link and
+none of the files. The snapshot then has the folder's own path: when
+`/home/ada/Photos` leads to `/mnt/disk/photos`, that is
+`/mnt/disk/photos`, so:
+
+- Exclude patterns with a full path, and the path filter of a
+  [copy](#which-snapshots-are-copied), must name `/mnt/disk/photos`.
+- Retention groups snapshots by host and paths. When the link leads to
+  another folder later, the new snapshots are a group of their own: "keep
+  the last 7" then keeps 7 of each group, and the old group stays until
+  you forget its snapshots.
+- **Restore to original location** writes to `/mnt/disk/photos`.
+
+Links inside a folder that is backed up are saved as links; what they lead
+to is not.
 
 ### Windows: volume snapshots (VSS)
 
@@ -129,8 +147,8 @@ to it first, in one of two ways (**How the worker reads it**):
 | Disk on the worker | As large as the folder (after the filters) | None |
 | Works on | Every worker | Linux with FUSE 3, Windows with WinFsp ([below](#what-a-worker-needs-for-the-mount)) |
 | Each run after the first | rclone downloads what changed; restic reads what changed | restic reads what changed, through the mount |
-| Remotes without stable modification times | Fine (the mirror keeps its own) | Every file looks changed: everything is read again on every run |
-| FTP servers that cannot set modification times | **Misses a change that keeps a file's size** ([below](#ftp-sources)) | Sees a change when the server lists a new time |
+| Remotes on which rclone cannot set modification times: WebDAV with the vendor Other or SharePoint, some FTP servers | **Misses a change that keeps a file's size** ([below](#ftp-and-webdav-sources)) | Sees a change when the server lists a new time |
+| Servers that list other times on every run | rclone may download files again that did not change | Every file looks changed: everything is read again on every run |
 | An interrupted run | The partial mirror is kept and reused | Nothing is left (stale mounts are swept) |
 
 - **Mirror** runs `rclone sync` of the folder into the worker's data
@@ -167,18 +185,26 @@ missing"), and the form disables a method or a worker that cannot, with
 the reason. A worker older than 2.2 shows as outdated: it cannot run these
 backups (`worker_outdated`).
 
-### FTP sources
+### FTP and WebDAV sources
 
-On an FTP server that cannot set modification times (no MFMT; rclone's
-own `rclone serve ftp` is one), rclone compares files by size only. A file
-changed on the server without changing its size is then never copied into
-the mirror: every later snapshot keeps its old content, and the job still
-succeeds. The mount method shows restic the times the server lists, so it
-sees such a change when the listed time changes (to the second with MLSD
-or MDTM, to the minute or the day with a plain listing). The FTP section
-of [remotes](remotes.md#ftp--ftps) says what to do: use SFTP or WebDAV if
-the server offers them, turn on **Set times with MDTM** on vsftpd, use the
-mount method, or delete the mirror after each run.
+rclone compares files by size only on a remote where it cannot set
+modification times:
+
+- a [WebDAV](remotes.md#webdav) remote with the vendor **Other** (the
+  default) or one of the SharePoint ones, whatever the server can do;
+- an [FTP](remotes.md#ftp--ftps) server without MFMT (rclone's own
+  `rclone serve ftp` is one);
+- an encrypted remote or a union that stores its data on one of these.
+
+A file changed on the server without changing its size is then never copied
+into the mirror: every later snapshot keeps its old content, and the job
+still succeeds. The mount method shows restic the times the server lists,
+so it sees such a change when the listed time changes (on FTP, to the
+second with MLSD or MDTM, to the minute or the day with a plain listing).
+
+What to do: choose the vendor **Nextcloud** or **ownCloud** when the server
+is one, turn on **Set times with MDTM** on vsftpd, use SFTP if the server
+offers it, use the mount method, or delete the mirror after each run.
 
 ### Skipping files
 
@@ -411,7 +437,12 @@ From the snapshot browser:
   original paths below the target.
 - **Restore to original location** (a row's menu, or the tray) writes the
   selected items back where they were. It is not offered for a
-  [snapshot of a remote](#restoring).
+  [snapshot of a remote](#restoring), nor for a snapshot the repository's
+  list does not have (the page lists the snapshots again once).
+
+**Exclude** patterns leave files out of a restore of a whole snapshot or
+of a folder. They cannot be used with selected items (restic takes either
+the items or the excludes): restore the folder that holds them instead.
 
 The target is a folder of the worker, inside its `local_roots`. The sheet
 proposes the worker and target you used last for this repository (kept in
@@ -545,7 +576,10 @@ then still lists the snapshots it changed before.
 
 When the prune after a forget stops before it changed anything (for
 example with [Index repair needed](#repair-the-index)), the job fails, but
-the snapshots are forgotten already: the job's page still lists them.
+the snapshots are forgotten already: the job's page still lists them. The
+same goes for a forget or a retention that could remove only some of its
+snapshots (the storage refused the others): the job fails, its message
+gives the first reason, and its page lists those that are gone.
 
 **Edit tags…**, in the same places, adds and removes tags on the chosen
 snapshots ([below](#snapshot-tags)).
@@ -643,7 +677,8 @@ minutes, or made on the same machine by a restic process that is no longer
 running. If it removed one, the worker runs restic again, once, and the job
 gets a warning: *removed 1 stale lock left by an earlier restic run, then
 ran restic again*. A backup of a remote runs restic again on the same
-mirror or mount. Data deletion and unlock jobs do not do this.
+mirror or mount. Data deletion and unlock jobs do not do this: a deletion
+removes stale locks before it starts, with the same care (below).
 
 On its own machine, restic checks whether the process that made a lock
 still runs, and it cannot check another user's process: it takes such a
@@ -1039,7 +1074,10 @@ repository's name. Then:
    already queued or running on the repository.
 3. The job opens the repository with its password and checks that it is
    the repository Syncr knows (restic's repository ID) and that no other
-   restic client holds a lock. If any of that fails, nothing is deleted.
+   restic client holds a lock. Stale locks do not count, but a lock the
+   worker cannot judge does ([locks](#locks)): remove it on the machine
+   that made it, or with **Remove stale locks…**, then delete again. If any
+   of that fails, nothing is deleted.
 4. It deletes only restic's own files: the files named like restic's in
    `locks`, `snapshots`, `index`, `data` and `keys`, and `config` last,
    and removes those folders once they are empty. Other files in the same

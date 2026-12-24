@@ -10,6 +10,7 @@ import (
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/link"
+	"github.com/Zeptiny/Syncr/internal/worker/runner"
 	"github.com/Zeptiny/Syncr/internal/worker/runner/scrub"
 )
 
@@ -533,6 +534,75 @@ func TestForgetKeptWhenPruneStops(t *testing.T) {
 				t.Errorf("output = %v, kept %v, warnings %q; want removed %v", res.Output, res.Kept, res.Warnings, tc.removed)
 			}
 		})
+	}
+}
+
+// TestForgetPartlyDone: a forget that could not remove every snapshot
+// (exit code 3) fails with what 3 means for a forget, restic's reason and
+// no Go stack trace, and keeps the snapshots it did remove. One that
+// removed none keeps nothing.
+func TestForgetPartlyDone(t *testing.T) {
+	t.Parallel()
+	const (
+		stuck   = "30e8bda770e23aaf9c0913983e0d3faca596242c680c0a4ef34ea628417e1aaf"
+		removed = "31ebf014"
+	)
+	policy := remoteSpec(func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticForget{ResticForget: &syncrv1.ResticForget{
+			Repository: remoteRepo(), Policy: &syncrv1.ResticRetentionPolicy{KeepLast: 1},
+		}}
+	})
+	chosen := func(ids ...string) *syncrv1.JobSpec {
+		return remoteSpec(func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticForgetSnapshots{ResticForgetSnapshots: &syncrv1.ResticForgetSnapshots{
+				Repository: remoteRepo(), SnapshotIds: ids,
+			}}
+		})
+	}
+	run := func(spec *syncrv1.JobSpec, stdout []string) (runner.Result, error) {
+		te := newTestEnv(t)
+		te.sup.exited(exitIncomplete).there = []string{stuck}
+		te.sup.stdout, te.sup.stderr = stdout, fixture(t, "forget_remove_failed.err")
+		res, _, err := te.run(spec)
+		mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED)
+		return res, err
+	}
+
+	res, err := run(policy, fixture(t, "forget_remove_failed.out"))
+	want := "restic forget: some snapshots could not be removed (exit code 3): failed to remove one or more snapshots; " +
+		"Remove(<snapshot/30e8bda770>) failed: remove /srv/repo/snapshots/" + stuck + ": operation not permitted"
+	if err.Error() != want {
+		t.Errorf("error =\n%q\nwant\n%q", err, want)
+	}
+	out := res.Output.GetResticForget()
+	if ids := out.GetRemovedSnapshotIds(); !res.Kept || len(ids) != 1 || !strings.HasPrefix(ids[0], removed) || out.GetKeptCount() != 1 {
+		t.Errorf("kept %v, output %v; want the removed snapshot", res.Kept, res.Output)
+	}
+
+	gone := strings.Repeat("0", 64)
+	res, _ = run(chosen(stuck, testSnapID1, gone), nil)
+	if ids := res.Output.GetResticForgetSnapshots().GetRemovedSnapshotIds(); !res.Kept || !slices.Equal(ids, []string{testSnapID1}) || len(res.Warnings) != 1 {
+		t.Errorf("chosen, one of them gone: kept %v, removed %v, warnings %q", res.Kept, ids, res.Warnings)
+	}
+	if res, _ = run(chosen(stuck), nil); res.Kept || res.Output != nil {
+		t.Errorf("none removed: kept %v, output %v", res.Kept, res.Output)
+	}
+}
+
+// TestWithoutStack: the frames of Go stack traces go, the message parts
+// between them and everything else stay.
+func TestWithoutStack(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"":                                      "",
+		"Fatal: wrong password or no key found": "Fatal: wrong password or no key found",
+		"failed\nmain.init\n\t/restic/cmd/restic/cmd_forget.go:67\nruntime.goexit\n\t/usr/local/go/src/runtime/asm_amd64.s:1771":                              "failed",
+		"open /x: no\ngithub.com/restic/restic/internal/fs.(*Local).Open\n\t/restic/internal/fs/local.go:12\nReadFile failed\nmain.main\n\t/restic/main.go:3": "open /x: no\nReadFile failed",
+		"two lines\n\tindented, not a frame": "two lines\n\tindented, not a frame",
+	} {
+		if got := withoutStack(in); got != want {
+			t.Errorf("withoutStack(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

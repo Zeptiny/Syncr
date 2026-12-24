@@ -1,5 +1,5 @@
 import { Code, ConnectError } from "@connectrpc/connect";
-import { useMutation, useQuery } from "@connectrpc/connect-query";
+import { createQueryOptions, useMutation, useQuery, useTransport } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { RefreshCw, ShieldAlert } from "lucide-react";
@@ -18,12 +18,14 @@ import {
   planRecovery,
   recoveryFor,
   resyncModeLabel,
+  sameSettings,
   scheduleWorker,
   withOneShot,
   type OneShot,
   type Recovery,
   type RecoveryBlock,
   type RecoveryPlan,
+  type ScheduleLike,
 } from "./bisync-definition";
 
 /** recoveryHint says what a failed two-way sync means and what to do about it. */
@@ -37,6 +39,16 @@ export function recoveryHint(r: Recovery): string {
       return "Nothing was changed. Check that the drive is mounted and the path is right, and with Check access on, that both folders hold their RCLONE_TEST file. No override skips this check: the next run goes ahead once both folders are there.";
   }
 }
+
+/** newerJobs is the ListJobs request for the two-way syncs a worker got since job (planRecovery's newer). */
+const newerJobs = (job: Job, workerId: string) => ({
+  workerId,
+  kinds: ["rclone_bisync"],
+  createdAfter: job.createdAt,
+  pageSize: 100,
+});
+
+const isGone = (err: unknown) => !!err && ConnectError.from(err).code === Code.NotFound;
 
 /** BisyncRecoveryProps configures BisyncRecovery. */
 export interface BisyncRecoveryProps {
@@ -61,13 +73,21 @@ export interface BisyncRecoveryProps {
  * and only a hint after SIDE_UNAVAILABLE. The job page and the schedule
  * page share it. planRecovery decides what an action runs, and whether
  * it is offered at all: never on a run that a newer run of the pair, or a
- * change of its schedule, superseded. Both actions ask first, then run
- * that definition once with resync or force set (RunJob) and open the new
- * job.
+ * change of its schedule, superseded. Both actions ask first. Once
+ * confirmed, the plan is made again from fresh answers, since the page may
+ * have been open for hours: only when it still says the same does that
+ * definition run once with resync or force set (RunJob), and the new job
+ * opens.
  */
-export function BisyncRecovery({ job, canRun, schedule, workers }: BisyncRecoveryProps) {
+export function BisyncRecovery(props: BisyncRecoveryProps) {
+  // Another failed run starts anew: a dialog open for the last one closes.
+  return <JobRecovery key={props.job.id} {...props} />;
+}
+
+function JobRecovery({ job, canRun, schedule, workers }: BisyncRecoveryProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const run = useMutation(JobService.method.runJob);
   const [asking, setAsking] = useState<OneShot | undefined>();
   const from = schedule ? "schedule" : "job";
@@ -83,14 +103,12 @@ export function BisyncRecovery({ job, canRun, schedule, workers }: BisyncRecover
   const ownSchedule = schedule ? undefined : own.data?.schedule;
   // A deleted schedule leaves the job on its own; any other error, or none
   // yet, leaves it undecided.
-  const ownGone = !!own.error && ConnectError.from(own.error).code === Code.NotFound;
+  const ownGone = isGone(own.error);
   const ownPending = !schedule && !!job.scheduleId && !ownSchedule && !ownGone;
   const workerId = schedule ? scheduleWorker(schedule) : job.workerId;
-  const newer = useQuery(
-    JobService.method.listJobs,
-    { workerId, kinds: ["rclone_bisync"], createdAfter: job.createdAt, pageSize: 100 },
-    { enabled: acts && !!workerId },
-  );
+  const newer = useQuery(JobService.method.listJobs, newerJobs(job, workerId), {
+    enabled: acts && !!workerId,
+  });
   if (!recovery) return null;
   const plan: RecoveryPlan = (acts &&
     planRecovery({
@@ -110,16 +128,63 @@ export function BisyncRecovery({ job, canRun, schedule, workers }: BisyncRecover
   const settings =
     target?.from === "schedule" ? "the schedule's current settings" : "this job's settings";
 
+  // planAgain asks for the schedule and the pair's newer runs again and
+  // plans from them. The answers also reach the queries above, so the page
+  // shows what the plan says.
+  const planAgain = async (): Promise<RecoveryPlan | undefined> => {
+    let latest: ScheduleLike | undefined;
+    if (job.scheduleId || schedule) {
+      try {
+        const res = await queryClient.fetchQuery({
+          ...createQueryOptions(
+            ScheduleService.method.getSchedule,
+            { scheduleId: schedule?.id ?? job.scheduleId },
+            { transport },
+          ),
+          staleTime: 0,
+        });
+        latest = res.schedule;
+      } catch (err) {
+        // A deleted schedule leaves its job on its own.
+        if (schedule || !isGone(err)) throw err;
+      }
+    }
+    const jobs = await queryClient.fetchQuery({
+      ...createQueryOptions(
+        JobService.method.listJobs,
+        newerJobs(job, schedule ? scheduleWorker(latest) : job.workerId),
+        { transport },
+      ),
+      staleTime: 0,
+    });
+    return planRecovery({
+      job,
+      from,
+      schedule: latest,
+      newer: { jobs: jobs.jobs, complete: !jobs.nextPageToken },
+    });
+  };
+
   const start = async (what: OneShot) => {
     if (!target) return;
+    const again = await planAgain();
+    if (!again?.run) {
+      toast.warning("Nothing was started", { description: blockedText(again?.block) });
+      return;
+    }
+    if (
+      again.run.workerId !== target.workerId ||
+      !sameSettings(again.run.definition, target.definition)
+    )
+      throw new Error(
+        "The schedule was changed just now. Read again what would run, then confirm.",
+      );
     const res = await run.mutateAsync({
       workerId: target.workerId,
       definition: withOneShot(target.definition, what),
     });
-    await Promise.all([
-      invalidateService(queryClient, JobService),
-      invalidateService(queryClient, ScheduleService),
-    ]);
+    void invalidateService(queryClient, JobService);
+    void invalidateService(queryClient, ScheduleService);
     toast.success(what === "resync" ? "Resync queued" : "Run past the safety check queued");
     if (res.job) await navigate({ to: "/jobs/$jobId", params: { jobId: res.job.id } });
   };
@@ -196,6 +261,13 @@ export function BisyncRecovery({ job, canRun, schedule, workers }: BisyncRecover
       </ConfirmDialog>
     </div>
   );
+}
+
+/** blockedText says briefly why a confirmed action did not start; the page then says where to act. */
+function blockedText(block: RecoveryBlock | undefined): string {
+  return block?.why === "newer"
+    ? "The pair has run again since."
+    : "The schedule changed since this run.";
 }
 
 /** Blocked says why a failed run offers no action, and where to act instead. */

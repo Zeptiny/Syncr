@@ -24,6 +24,7 @@ import { JobService, type Worker } from "@/gen/syncr/v1/api_pb";
 import type { ResticRestoreOverwrite, ResticSnapshot } from "@/gen/syncr/v1/link_pb";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
 import { HelpLink } from "@/features/docs/doc-link";
+import { useBusy } from "@/hooks/use-busy";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { formatDateTime, tsDate } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
@@ -43,6 +44,7 @@ import {
   outdatedHost,
   loadRestoreTarget,
   pickRestoreWorker,
+  restoresItems,
   restoreSummary,
   shortId,
   toRestoreRequest,
@@ -61,7 +63,8 @@ export interface RestoreSheetProps {
   repository: Repository;
   /**
    * snapshot is the one restored from; only its ID is required. Its tags
-   * tell a snapshot of a remote, which has no original location.
+   * tell a snapshot of a remote, which has no original location; without
+   * them it may be one, so none is offered.
    */
   snapshot: Pick<ResticSnapshot, "id"> & Partial<Pick<ResticSnapshot, "host" | "time" | "tags">>;
   /**
@@ -106,6 +109,7 @@ function Body({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const run = useMutation(JobService.method.runJob);
+  const { busy, run: once } = useBusy();
   // The worker and the target start as proposals; once the user chooses,
   // their choice stays. The proposals are made once (the target once per
   // worker), so a background refetch of the workers cannot move the
@@ -161,14 +165,16 @@ function Body({
   // The hooks are the chosen worker's: another worker offers others.
   const hooksTarget = { workers: worker?.info ? [worker] : [] };
   const showHooks = hasHooks(rest.hooks) || hooksEmptyText(rest.hooks, hooksTarget) === undefined;
-  const original = what.mode === "folder" && !fromRemote ? treeToLocal(what.folder, os) : undefined;
+  const original =
+    what.mode === "folder" && snapshot.tags && !fromRemote
+      ? treeToLocal(what.folder, os)
+      : undefined;
   const outside = target.trim() !== "" && roots.length > 0 && !isWithinRoots(target, roots, os);
   // Back to the original location only where the worker may write, and
   // only by a worker that can.
   const blocked = toOriginal && (fromRemote || outside || tooOld);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     const local = validateRestore(what, state);
     if (toOriginal && fromRemote) local.form = `${REMOTE_RESTORE_HINT}.`;
     else if (tooOld && !local.worker) local.worker = TOO_OLD;
@@ -178,11 +184,9 @@ function Body({
     if (Object.keys(local).length) return;
     try {
       const res = await run.mutateAsync(toRestoreRequest(repo.id, snapshot, what, state));
-      if (!toOriginal) saveRestoreTarget(repo.id, { workerId, target: target.trim() });
-      await Promise.all([
-        invalidateService(queryClient, JobService),
-        invalidateService(queryClient, ResticService),
-      ]);
+      if (!toOriginal) saveRestoreTarget(repo.id, { workerId, target });
+      void invalidateService(queryClient, JobService);
+      void invalidateService(queryClient, ResticService);
       toast.success("Restore queued");
       onOpenChange(false);
       if (res.job) await navigate({ to: "/jobs/$jobId", params: { jobId: res.job.id } });
@@ -203,7 +207,14 @@ function Body({
   };
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="flex min-h-full flex-col">
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void once(submit);
+      }}
+      noValidate
+      className="flex min-h-full flex-col"
+    >
       <SheetHeader className="border-b">
         <SheetTitle>Restore from snapshot {shortId(snapshot.id)}</SheetTitle>
         <SheetDescription>
@@ -221,7 +232,7 @@ function Body({
           </h3>
           <div className="rounded-md border bg-muted/40 px-3 py-2.5 text-[13px]">
             <div className="font-medium first-letter:uppercase">{whatLabel(what)}</div>
-            {(what.mode === "items" || what.mode === "original") && (
+            {restoresItems(what) && (
               <ul className="mt-1.5 flex max-h-28 flex-col gap-0.5 overflow-y-auto font-mono text-[12px] text-muted-foreground">
                 {what.paths.map((p) => (
                   <li key={p} className="truncate" title={p}>
@@ -281,6 +292,7 @@ function Body({
           help="A folder on the worker, inside one of its allowed folders. It is created if missing."
         >
           <PathInput
+            exact
             id="restore-target"
             value={target}
             onChange={setTypedTarget}
@@ -327,18 +339,20 @@ function Body({
           onChange={(verify) => setRest((p) => ({ ...p, verify }))}
         />
 
-        <FieldShell
-          id="restore-excludes"
-          label="Exclude"
-          optional
-          help="Patterns of files to leave out, such as *.tmp."
-        >
-          <PatternList
+        {!restoresItems(what) && (
+          <FieldShell
             id="restore-excludes"
-            value={rest.excludes}
-            onChange={(excludes) => setRest((p) => ({ ...p, excludes }))}
-          />
-        </FieldShell>
+            label="Exclude"
+            optional
+            help="Patterns of files to leave out, such as *.tmp."
+          >
+            <PatternList
+              id="restore-excludes"
+              value={rest.excludes}
+              onChange={(excludes) => setRest((p) => ({ ...p, excludes }))}
+            />
+          </FieldShell>
+        )}
 
         {showHooks && (
           <section className="flex flex-col gap-3" aria-labelledby="restore-hooks">
@@ -377,8 +391,8 @@ function Body({
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" disabled={run.isPending || repo.deleting || blocked}>
-            {run.isPending ? "Queuing…" : "Start restore"}
+          <Button type="submit" disabled={busy || repo.deleting || blocked}>
+            {busy ? "Queuing…" : "Start restore"}
           </Button>
         </div>
       </SheetFooter>

@@ -22,6 +22,7 @@ import {
 import { errorCodeLabel, kindLabel } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
+import { attentionRule } from "../schedules/list";
 import { runState } from "../schedules/run-state";
 import type { DashboardRangeKey } from "./search";
 
@@ -150,9 +151,10 @@ export function ActivityGroups({
               to="/jobs"
               search={{
                 ...(by === "kind" ? { kind: g.key } : { worker: g.key }),
-                // Only the finished jobs, as the row counts them.
+                // Only the finished jobs, by when they finished, as the row counts them.
                 status: finishedParam,
                 period,
+                time: "finished",
                 all: allUsers || undefined,
               }}
               className="flex flex-col gap-1.5 px-5 py-2.5 hover:bg-accent/50"
@@ -236,7 +238,13 @@ export function FailureReasons({
           <li key={r.code}>
             <Link
               to="/jobs"
-              search={{ status: failedParam, kind: single, period, all: allUsers || undefined }}
+              search={{
+                status: failedParam,
+                kind: single,
+                period,
+                time: "finished",
+                all: allUsers || undefined,
+              }}
               className="flex flex-col gap-1.5 px-5 py-2.5 hover:bg-accent/50"
               // The jobs list cannot filter by cause: say what the link opens.
               aria-label={`${errorCodeLabel(r.code)}: ${formatCount(n)} jobs. ${opens}`}
@@ -267,17 +275,19 @@ export function FailureReasons({
   );
 }
 
-/** scheduleCounts sums the schedules up for the panel's header. */
+/**
+ * scheduleCounts sums the schedules up for the panel's header. What needs
+ * attention is what the Schedules page says does.
+ */
 export function scheduleCounts(list: ScheduleHealth[]): {
   healthy: number;
-  failing: number;
+  attention: number;
   paused: number;
   neverRan: number;
 } {
-  const out = { healthy: 0, failing: 0, paused: 0, neverRan: 0 };
+  const out = { healthy: 0, attention: 0, paused: 0, neverRan: 0 };
   for (const s of list) {
-    const st = runState(s.latestRun);
-    if (st?.problem) out.failing++;
+    if (attentionRule(s.enabled, s.pausedReason, s.latestRun)) out.attention++;
     else if (!s.enabled) out.paused++;
     else if (!s.latestRun) out.neverRan++;
     else out.healthy++;
@@ -313,7 +323,7 @@ export function ScheduleHealthList({
   const c = scheduleCounts(schedules);
   const parts = [
     { n: c.healthy, label: "healthy", cls: "bg-success" },
-    { n: c.failing, label: "need attention", cls: "bg-danger" },
+    { n: c.attention, label: "need attention", cls: "bg-danger" },
     { n: c.neverRan, label: "not run yet", cls: "bg-neutral/45" },
     { n: c.paused, label: "paused", cls: "bg-neutral/25" },
   ];

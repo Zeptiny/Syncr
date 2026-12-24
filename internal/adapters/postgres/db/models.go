@@ -102,6 +102,7 @@ type Job struct {
 	TimeLimitNs        int64
 	HookRuns           []byte
 	SourceRepositoryID pgtype.UUID
+	EndedAt            pgtype.Timestamptz
 }
 
 type JobRemote struct {

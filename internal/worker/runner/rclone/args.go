@@ -3,9 +3,14 @@ package rclone
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
+	"github.com/Zeptiny/Syncr/internal/worker/runner"
 	"github.com/Zeptiny/Syncr/internal/worker/runner/rclonetool"
 )
 
@@ -38,33 +43,32 @@ func command(mode syncrv1.RcloneTransferMode) (string, error) {
 }
 
 // buildArgs returns rclone's arguments for a transfer from src to dst (both
-// already validated rclone paths). Every option maps to one fixed flag; the
-// only user-controlled text that reaches the command line is filter patterns
-// (as the value of a --filter=... argument) and the two paths, which follow
-// "--" so they are never parsed as flags.
-func buildArgs(mode syncrv1.RcloneTransferMode, opts *syncrv1.RcloneTransferOptions, src, dst string) ([]string, error) {
+// already validated rclone paths), and its filter lines, which the caller
+// passes in a file (withFilters). Every option maps to one fixed flag; the
+// only user-controlled text that reaches the command line is the two paths,
+// which follow "--" so they are never parsed as flags.
+func buildArgs(mode syncrv1.RcloneTransferMode, opts *syncrv1.RcloneTransferOptions, src, dst string) (args, filters []string, err error) {
 	cmd, err := command(mode)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	flags, err := optionFlags(mode, opts)
+	flags, filters, err := optionFlags(mode, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	args := make([]string, 0, 1+len(baseFlags())+len(flags)+3)
+	args = make([]string, 0, 1+len(baseFlags())+len(flags)+4)
 	args = append(args, cmd)
 	args = append(args, baseFlags()...)
 	args = append(args, flags...)
-	return append(args, "--", src, dst), nil
+	return append(args, "--", src, dst), filters, nil
 }
 
-// optionFlags validates opts and maps them to flags. A nil opts means rclone
-// defaults.
-func optionFlags(mode syncrv1.RcloneTransferMode, opts *syncrv1.RcloneTransferOptions) ([]string, error) {
+// optionFlags validates opts and maps them to flags, and their filter rules
+// to filter lines. A nil opts means rclone defaults.
+func optionFlags(mode syncrv1.RcloneTransferMode, opts *syncrv1.RcloneTransferOptions) (flags, filters []string, err error) {
 	if opts == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	var flags []string
 	var errs []error
 	intFlag := func(name string, v *int32, lo, hi int32) {
 		if v == nil {
@@ -133,35 +137,45 @@ func optionFlags(mode syncrv1.RcloneTransferMode, opts *syncrv1.RcloneTransferOp
 	intFlag("retries", opts.Retries, 1, maxRetries)
 	intFlag("low-level-retries", opts.LowLevelRetries, 0, maxLowLevelRetries)
 
-	filters, err := filterFlags(opts.GetFilters())
-	if err != nil {
+	if filters, err = filterLines(opts.GetFilters()); err != nil {
 		errs = append(errs, err)
 	}
-	flags = append(flags, filters...)
-
 	if err := errors.Join(errs...); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return flags, nil
+	return flags, filters, nil
 }
 
-// filterFlags maps filter rules to --filter=<+|-> <pattern> arguments, in
-// order. The "=" form keeps a rule starting with "-" from being read as a
-// flag.
-func filterFlags(rules []*syncrv1.FilterRule) ([]string, error) {
-	lines, err := filterLines(rules)
-	if err != nil {
-		return nil, err
+// filtersFileName is a transfer's filters file in the job's scratch
+// directory.
+const filtersFileName = "filters.txt"
+
+// withFilters writes the filter lines to the filters file in dir, the job's
+// scratch directory, and returns args with the flag that names it before
+// their "--". Without lines it returns args as they are: rclone moves a
+// whole folder at once only when no filter is set. A line break would end a
+// rule early, so it is refused: the user's rules have none (filterLines),
+// but one that keeps rclone out of the worker's own folders could, from a
+// folder's name.
+func withFilters(dir string, args, lines []string) ([]string, error) {
+	if len(lines) == 0 {
+		return args, nil
 	}
-	for i, l := range lines {
-		lines[i] = "--filter=" + l
+	for _, l := range lines {
+		if strings.ContainsAny(l, "\r\n") {
+			return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED, "the filter rule %q contains a line break", l)
+		}
 	}
-	return lines, nil
+	file := filepath.Join(dir, filtersFileName)
+	if err := os.WriteFile(file, rclonetool.FiltersFile(lines), 0o600); err != nil {
+		return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "write the filters file: %w", err)
+	}
+	return slices.Insert(slices.Clip(args), slices.Index(args, "--"), "--filter-from="+file), nil
 }
 
 // filterLines checks filter rules and returns them as rclone filter lines
-// ("+ pattern" or "- pattern"), in order: the values of --filter, and the
-// lines of a two-way sync's filters file (rclonetool.FilterLines).
+// ("+ pattern" or "- pattern"), in order: the lines of a transfer's and a
+// two-way sync's filters file (rclonetool.FilterLines).
 func filterLines(rules []*syncrv1.FilterRule) ([]string, error) {
 	return rclonetool.FilterLines(rules)
 }

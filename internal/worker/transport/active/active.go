@@ -215,10 +215,15 @@ func New(core Core, opts Options) (*Transport, error) {
 }
 
 // defaultClient verifies the controller against rootCAs (nil: the system
-// roots), uses the environment's proxy settings and refuses redirects.
+// roots), uses the environment's proxy settings and refuses redirects. It
+// speaks only HTTP/1.1 (ADR 0002): an HTTP/2 connection that died without a
+// word (a NAT that forgot it) takes every later call down with it, since a
+// call that times out leaves it in use.
 func defaultClient(rootCAs *x509.CertPool) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone() //nolint:errcheck,forcetypeassert // DefaultTransport is an *http.Transport
 	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: rootCAs}
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
 	return &http.Client{
 		Transport: tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error {

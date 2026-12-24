@@ -53,7 +53,7 @@ To check the archive against the release's `checksums.txt` before
 installing it by hand (elevated PowerShell):
 
 ```powershell
-$base = 'https://github.com/Zeptiny/Syncr/releases/latest/download'   # or releases/download/<tag>, e.g. v2.0.0 or v2.0.0-rc.1
+$base = 'https://github.com/Zeptiny/Syncr/releases/latest/download'   # or releases/download/<tag>, e.g. v2.6.0 or v2.5.0-rc.1
 $t = Join-Path $env:TEMP 'syncr-download'; New-Item -ItemType Directory -Force $t | Out-Null
 Invoke-WebRequest -UseBasicParsing -Uri "$base/checksums.txt" -OutFile "$t\checksums.txt"
 Invoke-WebRequest -UseBasicParsing -Uri "$base/syncr-worker_windows_amd64.zip" -OutFile "$t\syncr-worker_windows_amd64.zip"

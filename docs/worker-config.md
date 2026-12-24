@@ -214,7 +214,13 @@ resolving its links (`path_not_allowed` outside the roots), and also:
   writes, the folders the links in its folder lead to count too): such a
   job fails with `temporary`, and so does a restore or move that would
   start beside one. Run it again when the other job has ended. Other jobs
-  share their folders.
+  share their folders. A job checks its paths again once its folders are
+  its own: if a link on one leads elsewhere by then, it fails with
+  `path_not_allowed`, or, when the new place is allowed too, with
+  `temporary` (a backup or restore was planned for the old one).
+- **A path on a union remote** with a local folder is checked too, joined
+  with that folder: a link in it may not lead out of `local_roots` or to
+  the worker's own folders. This also holds for browsing the remote.
 - **The worker's own folders and files** are refused to every job, folder
   listing and folder size, even inside `local_roots`: the data directory,
   the tools directory, the config file and the TLS files

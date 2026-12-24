@@ -11,6 +11,8 @@ import {
   type MessageInitShape,
 } from "@bufbuild/protobuf";
 
+import type { HistoryState } from "@tanstack/react-router";
+
 import { JobDefinitionSchema, type JobDefinition } from "@/gen/syncr/v1/api_pb";
 
 import { definitionState, type EditableKind, type JobDefinitionState } from "./definition";
@@ -35,7 +37,27 @@ declare module "@tanstack/history" {
   interface HistoryState {
     /** jobDraft prefills /jobs/new or /schedules/new (see jobs/drafts.ts). */
     jobDraft?: JobDraft;
+    /** jobForm names the form of /jobs/new across its own changes of the URL (see jobFormOf). */
+    jobForm?: string;
   }
+}
+
+/** EntryState is a history entry's state, with the key the router gives every entry. */
+type EntryState = HistoryState & { __TSR_key?: string };
+
+/**
+ * jobFormOf names the form /jobs/new shows for a history entry. Every way
+ * into the page is an entry of its own and opens a new form, also when the
+ * page is open already; the entries the form makes itself, to show its
+ * kind in the URL (sameJobForm), belong to the form.
+ */
+export function jobFormOf(state: EntryState): string | undefined {
+  return state.jobForm ?? state.__TSR_key;
+}
+
+/** sameJobForm is the history state for a change of /jobs/new's URL that keeps the form. */
+export function sameJobForm(prev: EntryState): HistoryState {
+  return { jobForm: jobFormOf(prev) };
 }
 
 const cases: Record<EditableKind, JobDefinition["operation"]["case"]> = {

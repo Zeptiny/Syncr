@@ -14,27 +14,49 @@ import (
 	"github.com/Zeptiny/Syncr/internal/domain"
 )
 
+// concurrencyKeyLockClass is the first key of the transaction-level advisory
+// locks CreateJob takes per concurrency key (LockConcurrencyKeys); the
+// second is the key's hash. Locks with two keys are a space of their own in
+// Postgres, apart from the one-key locks of the store (migrationLockID,
+// controllerLockID, firstUserLockID). "SYNK" in ASCII.
+const concurrencyKeyLockClass int32 = 0x53594e4b
+
 // CreateJob implements jobs.Repository. The job and its remotes are
 // inserted in one transaction. The job insert is guarded by a WHERE EXISTS
 // on the worker in the same statement, so a missing or removed worker
 // inserts nothing and reports ErrNotFound; a missing owner, remote or
 // schedule violates a foreign key (ErrNotFound) and rolls everything back.
-func (s *Store) CreateJob(ctx context.Context, j jobs.Job) error {
+//
+// A job with concurrency keys first takes the advisory lock of each of them
+// until the transaction ends, so of two jobs sharing a key the second is
+// inserted after the first is committed, and sees it when the insert picks
+// its created_at. Nothing else takes these locks, and they are taken before
+// any row is locked, so a transaction holding rows never waits for them.
+func (s *Store) CreateJob(ctx context.Context, j jobs.Job) (jobs.Job, error) {
 	op := fmt.Sprintf("create job %s", j.ID)
 	// Errors are mapped once, below: pgx errors keep their SQLSTATE through
 	// the wrapping.
 	params, err := createJobParams(j)
 	if err != nil {
-		return fmt.Errorf("%s: %w", op, err)
+		return jobs.Job{}, fmt.Errorf("%s: %w", op, err)
 	}
+	var row db.Job
 	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		n, err := q.CreateJob(ctx, params)
+		if len(params.ConcurrencyKeys) > 0 {
+			if err := q.LockConcurrencyKeys(ctx, db.LockConcurrencyKeysParams{
+				Class: concurrencyKeyLockClass, Keys: params.ConcurrencyKeys,
+			}); err != nil {
+				return fmt.Errorf("lock the concurrency keys: %w", err)
+			}
+		}
+		var err error
+		row, err = q.CreateJob(ctx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("worker %s: %w", j.WorkerID, domain.ErrNotFound)
+		}
 		if err != nil {
 			return err
-		}
-		if n == 0 {
-			return fmt.Errorf("worker %s: %w", j.WorkerID, domain.ErrNotFound)
 		}
 		for _, id := range j.RemoteIDs {
 			if err := q.InsertJobRemote(ctx, db.InsertJobRemoteParams{JobID: pgID(j.ID), RemoteID: pgID(id)}); err != nil {
@@ -43,7 +65,15 @@ func (s *Store) CreateJob(ctx context.Context, j jobs.Job) error {
 		}
 		return nil
 	})
-	return mapErr(op, err)
+	if err != nil {
+		return jobs.Job{}, mapErr(op, err)
+	}
+	stored, err := jobFrom(row)
+	if err != nil {
+		return jobs.Job{}, fmt.Errorf("%s: %w", op, err)
+	}
+	stored.RemoteIDs = sortedUniqueIDs(j.RemoteIDs)
+	return stored, nil
 }
 
 func createJobParams(j jobs.Job) (db.CreateJobParams, error) {
@@ -66,6 +96,7 @@ func createJobParams(j jobs.Job) (db.CreateJobParams, error) {
 		DispatchedAt:       pgOptTime(j.DispatchedAt),
 		StartedAt:          pgOptTime(j.StartedAt),
 		FinishedAt:         pgOptTime(j.FinishedAt),
+		EndedAt:            pgOptTime(j.EndedAt),
 		Requeues:           int32(j.Requeues), //nolint:gosec // G115: a requeue count, bounded by the retry policy
 		StatBytes:          j.Stats.Bytes,
 		StatTotalBytes:     j.Stats.TotalBytes,
@@ -156,6 +187,7 @@ func (s *Store) UpdateJob(ctx context.Context, j jobs.Job) (jobs.Job, error) {
 		DispatchedAt:      pgOptTime(j.DispatchedAt),
 		StartedAt:         pgOptTime(j.StartedAt),
 		FinishedAt:        pgOptTime(j.FinishedAt),
+		EndedAt:           pgOptTime(j.EndedAt),
 		Requeues:          int32(j.Requeues), //nolint:gosec // G115: a requeue count, bounded by the retry policy
 		StatBytes:         j.Stats.Bytes,
 		StatTotalBytes:    j.Stats.TotalBytes,
@@ -214,8 +246,9 @@ func (s *Store) ListJobs(ctx context.Context, f jobs.ListFilter) ([]jobs.Job, er
 		Query:         query,
 		CreatedAfter:  pgOptTime(f.CreatedAfter),
 		CreatedBefore: pgOptTime(f.CreatedBefore),
-		Before:        pgOptID(f.Before),
-		RowLimit:      limitArg(f.Limit),
+		FinishedAfter: pgOptTime(f.FinishedAfter), FinishedBefore: pgOptTime(f.FinishedBefore),
+		Before:   pgOptID(f.Before),
+		RowLimit: limitArg(f.Limit),
 	})
 	if err != nil {
 		return nil, mapErr("list jobs", err)

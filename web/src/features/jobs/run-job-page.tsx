@@ -20,6 +20,7 @@ import {
 import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
 import { useBackendMap } from "@/hooks/use-backends";
+import { useBusy } from "@/hooks/use-busy";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 import { isResticKind } from "@/lib/status";
@@ -36,7 +37,7 @@ import {
   type DefinitionErrors,
   type EditableKind,
 } from "./definition";
-import { draftRunJob, type ParsedDraft, type RunJobState } from "./drafts";
+import { draftRunJob, sameJobForm, type ParsedDraft, type RunJobState } from "./drafts";
 import { noChecksumLookup, type NoChecksumLookup } from "./checksums";
 import { copyWorkerProblem } from "./copy-definition";
 import { JobDefinitionEditor } from "./job-definition-editor";
@@ -117,6 +118,7 @@ export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
   const remotes = useQuery(RemoteService.method.listRemotes, {});
   const repositories = useQuery(ResticService.method.listRepositories, {});
   const run = useMutation(JobService.method.runJob);
+  const { busy, run: once } = useBusy();
   const [s, setS] = useState<RunJobState>(() =>
     from ? fromJob(from) : draft ? draftRunJob(draft) : emptyRunJob(kind, repository),
   );
@@ -125,8 +127,7 @@ export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
   const [formError, setFormError] = useState<string | undefined>();
   const worker = workers.data?.workers.find((w) => w.id === s.workerId);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     setFormError(undefined);
     const local = validateRunJob(
       s,
@@ -137,8 +138,8 @@ export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
     if (Object.keys(local).length) return;
     try {
       const res = await run.mutateAsync(toRunJobRequest(s, worker?.info?.os));
-      await invalidateService(queryClient, JobService);
-      if (isResticKind(s.definition.kind)) await invalidateService(queryClient, ResticService);
+      void invalidateService(queryClient, JobService);
+      if (isResticKind(s.definition.kind)) void invalidateService(queryClient, ResticService);
       toast.success(isDryRun(s.definition) ? "Dry run queued" : "Job queued");
       if (res.job) await navigate({ to: "/jobs/$jobId", params: { jobId: res.job.id } });
     } catch (err) {
@@ -166,7 +167,14 @@ export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
           )
         }
       />
-      <form onSubmit={(e) => void submit(e)} noValidate className="flex max-w-5xl flex-col gap-6">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void once(submit);
+        }}
+        noValidate
+        className="flex max-w-5xl flex-col gap-6"
+      >
         <JobDefinitionEditor
           value={s.definition}
           onChange={(definition) => setS((p) => ({ ...p, definition }))}
@@ -180,6 +188,7 @@ export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
             void navigate({
               to: "/jobs/new",
               search: (prev) => ({ ...prev, kind: k === "rclone_transfer" ? undefined : k }),
+              state: sameJobForm,
               replace: true,
             })
           }
@@ -211,8 +220,8 @@ export function RunJobPage({ from, draft, kind, repository }: RunJobPageProps) {
           <Button type="button" variant="outline" onClick={() => void navigate({ to: "/jobs" })}>
             Cancel
           </Button>
-          <Button type="submit" disabled={run.isPending}>
-            {run.isPending ? "Queuing…" : isDryRun(s.definition) ? "Start dry run" : "Run job"}
+          <Button type="submit" disabled={busy}>
+            {busy ? "Queuing…" : isDryRun(s.definition) ? "Start dry run" : "Run job"}
           </Button>
         </div>
       </form>

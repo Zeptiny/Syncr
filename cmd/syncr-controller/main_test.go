@@ -388,6 +388,40 @@ func TestRunWiresAPIAndLink(t *testing.T) {
 	}
 }
 
+// TestHealthcheckCallsTheConfiguredAddress: a controller that listens on one
+// address only does not answer on 127.0.0.1.
+func TestHealthcheckCallsTheConfiguredAddress(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ listen, addr string }{
+		{"127.0.0.2:0", "127.0.0.2"},
+		{"[::1]:0", "[::1]"},
+		{"127.0.0.1:0", ""},
+		{"127.0.0.1:0", "0.0.0.0"},
+	} {
+		l, err := net.Listen("tcp", tt.listen)
+		if err != nil {
+			t.Logf("skipping %s: %v", tt.listen, err) // no IPv6, or no second loopback address (macOS)
+			continue
+		}
+		srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/healthz" {
+				w.WriteHeader(http.StatusNotFound)
+			}
+		})}
+		go func() { _ = srv.Serve(l) }()
+		t.Cleanup(func() { _ = srv.Close() })
+		_, port, err := net.SplitHostPort(l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		env := devEnv(map[string]string{"SYNCR_HTTP_ADDR": tt.addr + ":" + port})
+		if err := run(t.Context(), []string{"-healthcheck"}, &out, io.Discard, envOf(env), nil); err != nil || strings.TrimSpace(out.String()) != "ok" {
+			t.Errorf("listening on %s, SYNCR_HTTP_ADDR %s:%s: %v, output %q", tt.listen, tt.addr, port, err, out.String())
+		}
+	}
+}
+
 func TestHealthcheckFailsWhenNothingListens(t *testing.T) {
 	t.Parallel()
 	l, err := net.Listen("tcp", "127.0.0.1:0")

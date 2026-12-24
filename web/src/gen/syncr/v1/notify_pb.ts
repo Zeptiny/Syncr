@@ -636,8 +636,8 @@ export type Delivery = Message<"syncr.v1.Delivery"> & {
   createdAt?: Timestamp | undefined;
 
   /**
-   * Why the last attempt failed (never contains secrets); empty if none
-   * did.
+   * Why the last attempt failed, or which recipients a delivered one did not
+   * reach; empty if there is nothing to report. Never contains secrets.
    *
    * @generated from field: string last_error = 11;
    */

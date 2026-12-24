@@ -69,7 +69,7 @@ var milestone4Tables = []string{"contacts", "schedules", "schedule_remotes", "sc
 var milestone5Tables = []string{"restic_repositories", "restic_snapshots"}
 
 // allVersions are the versions of the embedded migrations.
-var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
 
 func columnExists(t *testing.T, s *Store, table, column string) bool {
 	t.Helper()
@@ -127,6 +127,37 @@ func TestMigrateConcurrent(t *testing.T) {
 	}
 	if got := appliedVersions(t, stores[0]); !slices.Equal(got, allVersions) {
 		t.Errorf("applied versions = %v, want %v (each migration applied once)", got, allVersions)
+	}
+}
+
+// TestMigrateRefusesNewerSchema: a database that a newer version migrated
+// is refused with a message that says so, and nothing in it changes.
+func TestMigrateRefusesNewerSchema(t *testing.T) {
+	s := openStore(t, createDB(t, true))
+	ctx := t.Context()
+	newest := allVersions[len(allVersions)-1]
+	if _, err := s.pool.Exec(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)", newest+1); err != nil {
+		t.Fatal(err)
+	}
+	before := appliedVersions(t, s)
+	err := s.Migrate(ctx)
+	if !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("Migrate = %v, want ErrNewerSchema", err)
+	}
+	for _, want := range []string{fmt.Sprintf("version %d,", newest+1), fmt.Sprintf("up to %d;", newest), "docs/upgrade.md"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not say %q: %v", want, err)
+		}
+	}
+	if got := appliedVersions(t, s); !slices.Equal(got, before) {
+		t.Errorf("applied versions = %v, want %v unchanged", got, before)
+	}
+	// Back on the version the binary knows, it migrates (nothing) again.
+	if _, err := s.pool.Exec(ctx, "DELETE FROM goose_db_version WHERE version_id = $1", newest+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Errorf("Migrate at its own version: %v", err)
 	}
 }
 
@@ -206,7 +237,7 @@ func TestMigrateUsersRemotesDown(t *testing.T) {
 	if err := s.CreateWorker(ctx, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateJob(ctx, newTestJob(w.ID, seedUser(t, s))); err != nil {
+	if _, err := s.CreateJob(ctx, newTestJob(w.ID, seedUser(t, s))); err != nil {
 		t.Fatal(err)
 	}
 	p, closeDB, err := s.migrationProvider()
@@ -370,7 +401,7 @@ func TestMigrateResticDown(t *testing.T) {
 	if err := s.CreateWorker(ctx, w); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateJob(ctx, newTestJob(w.ID, owner)); err != nil {
+	if _, err := s.CreateJob(ctx, newTestJob(w.ID, owner)); err != nil {
 		t.Fatal(err)
 	}
 	// Version 7 data the down migration drops: a repository with a cached
@@ -560,7 +591,7 @@ func TestMigrateJobHooks(t *testing.T) {
 	}
 	j := newTestJob(w.ID, seedUser(t, s))
 	j.HookRuns = []jobs.HookRun{{Name: "stop-app", Phase: domain.HookBefore, Status: domain.HookSucceeded, Output: "stopped"}}
-	if err := s.CreateJob(ctx, j); err != nil {
+	if _, err := s.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.GetJob(ctx, j.ID); err != nil || len(got.HookRuns) != 1 || got.HookRuns[0] != j.HookRuns[0] {
@@ -981,6 +1012,64 @@ func TestMigrateResticCopy(t *testing.T) {
 	}
 	if _, err := p.Up(ctx); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+}
+
+// TestMigrateJobEndedAt checks migration 00017: it adds jobs.ended_at and
+// its index, down removes both and up restores them. A job that ended
+// before it has no EndedAt, and the dispatch timeout of a job waiting for
+// its key falls back to its FinishedAt.
+func TestMigrateJobEndedAt(t *testing.T) {
+	s := openStore(t, createDB(t, true))
+	ctx := t.Context()
+	w := newTestWorker()
+	if err := s.CreateWorker(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedUser(t, s)
+	head, waiter := newTestJob(w.ID, owner), newTestJob(w.ID, owner)
+	head.ConcurrencyKeys, waiter.ConcurrencyKeys = []string{"k"}, []string{"k"}
+	for _, j := range []*jobs.Job{&head, &waiter} {
+		var err error
+		if *j, err = s.CreateJob(ctx, *j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finished := waiter.CreatedAt.Add(time.Hour)
+	head.Status, head.FinishedAt, head.EndedAt = domain.JobSucceeded, finished, finished.Add(24*time.Hour)
+	if _, err := s.UpdateJob(ctx, head); err != nil {
+		t.Fatal(err)
+	}
+
+	p, closeDB, err := s.migrationProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.DownTo(ctx, 16); err != nil {
+		t.Fatalf("down to 16: %v", err)
+	}
+	if columnExists(t, s, "jobs", "ended_at") {
+		t.Error("down left jobs.ended_at")
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	if got := appliedVersions(t, s); !slices.Equal(got, allVersions) {
+		t.Errorf("applied versions = %v, want %v", got, allVersions)
+	}
+
+	got, err := s.GetJob(ctx, head.ID)
+	if err != nil || !got.EndedAt.IsZero() || !got.FinishedAt.Equal(finished) {
+		t.Errorf("a job from before the migration: finished %v, ended %v, %v", got.FinishedAt, got.EndedAt, err)
+	}
+	for _, tt := range []struct {
+		before time.Time
+		want   int
+	}{{finished, 0}, {finished.Add(time.Second), 1}} {
+		if js, err := s.ListQueuedJobs(ctx, tt.before, -1); err != nil || len(js) != tt.want {
+			t.Errorf("ListQueuedJobs(%v) = %d jobs, %v; want %d", tt.before, len(js), err, tt.want)
+		}
 	}
 }
 

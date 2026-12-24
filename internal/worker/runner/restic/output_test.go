@@ -212,6 +212,39 @@ func TestForgetNothingRemoved(t *testing.T) {
 	}
 }
 
+// TestForgetMatchesNothing: restic prints nothing and exits 0 when no
+// snapshot matched a forget's filters or the repository has none, which is
+// an empty result. A snapshot it cannot load ends it with exit code 1 (0.19
+// exited 0 then too), which fails the job.
+func TestForgetMatchesNothing(t *testing.T) {
+	t.Parallel()
+	forget := func(te *testEnv) (runner.Result, error) {
+		res, _, err := te.run(specWith([]*syncrv1.RemoteDefinition{s3Remote()}, func(s *syncrv1.JobSpec) {
+			s.Operation = &syncrv1.JobSpec_ResticForget{ResticForget: &syncrv1.ResticForget{
+				Repository: remoteRepo(), Policy: &syncrv1.ResticRetentionPolicy{KeepLast: 1}, Tags: []string{"nightly"},
+			}}
+		}))
+		return res, err
+	}
+	te := newTestEnv(t)
+	te.sup.exited(0)
+	res, err := forget(te)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := res.Output.GetResticForget(); out == nil || len(out.GetRemovedSnapshotIds()) != 0 || out.GetKeptCount() != 0 {
+		t.Errorf("output = %v, want an empty result", res.Output)
+	}
+
+	te = newTestEnv(t)
+	te.sup.exited(exitFatal).stderr = fixture(t, "snapshots_unreadable.err")
+	res, err = forget(te)
+	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_EXECUTION_FAILED)
+	if res.Output != nil || !strings.Contains(err.Error(), "failed to load snapshot 616cc5ca") {
+		t.Errorf("output %v, error %v", res.Output, err)
+	}
+}
+
 func TestSnapshotsFixture(t *testing.T) {
 	t.Parallel()
 	s, _ := replay(t, kindSnapshots, "snapshots.out")

@@ -10,7 +10,8 @@
 //     rcloneenv, in a per-job scratch directory with an empty config file,
 //     so the host's rclone configuration is never read;
 //   - every RcloneTransferOptions field maps to one fixed flag after range
-//     checks (see buildArgs);
+//     checks (see buildArgs); filter rules are passed in a file
+//     (withFilters);
 //   - paths follow "--", remote paths are "<alias>:<path>" with a validated
 //     alias, and local paths must pass the local path policy;
 //   - a local folder rclone writes into (a destination, a two-way sync's
@@ -18,7 +19,9 @@
 //     jobs may not write (localfs.Policy.WriteAreas), and the job records
 //     the local folders it uses (localfs.Claims): it fails with TEMPORARY
 //     beside a restore into an overlapping folder, and a move with a local
-//     source runs beside no other job on its folders.
+//     source runs beside no other job on its folders;
+//   - once a folder is claimed, the path policy must accept it again: until
+//     then a restore could have changed where a link on its path leads.
 //
 // The Prober (probe.go, probe_measure.go) answers the probe operations
 // list_remote, about and measure_remote with the same validation,
@@ -194,15 +197,10 @@ func (r *Runner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) 
 	if err != nil {
 		return res, err
 	}
-	args, err := buildArgs(transfer.GetMode(), transfer.GetOptions(), src, dst)
+	args, filters, err := buildArgs(transfer.GetMode(), transfer.GetOptions(), src, dst)
 	if err != nil {
 		return res, runner.Fail(syncrv1.JobErrorCode_JOB_ERROR_CODE_INVALID_SPEC, err)
 	}
-	rules, err := r.reservedRules(src, dst)
-	if err != nil {
-		return res, err
-	}
-	args = withRules(args, rules)
 	sc := scrub.New(env.Secrets())
 	// Encrypted sides: the password first (a wrong one fails whatever the
 	// path), then a source folder must be in its parent's listing.
@@ -220,11 +218,22 @@ func (r *Runner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) 
 	claim := r.cfg.Claims.Take(Kind)
 	defer claim.Release()
 	move := transfer.GetMode() == syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_MOVE
-	exclusive := move && len(localDirs(transfer.GetSource(), src, env)) > 0
-	if err := r.claim(ctx, claim, "source", localDirs(transfer.GetSource(), src, env), false, exclusive); err != nil {
+	srcDirs, dstDirs := localDirs(transfer.GetSource(), src, env), localDirs(transfer.GetDestination(), dst, env)
+	exclusive := move && !srcDirs.empty()
+	if err := r.claim(ctx, claim, "source", srcDirs, false, exclusive); err != nil {
 		return res, err
 	}
-	if err := r.claim(ctx, claim, "destination", localDirs(transfer.GetDestination(), dst, env), true, exclusive); err != nil {
+	if err := r.claim(ctx, claim, "destination", dstDirs, true, exclusive); err != nil {
+		return res, err
+	}
+	// The rules follow the links on the sides' paths, so they are made once
+	// the sides are claimed.
+	rules, err := r.reservedRules(src, dst)
+	if err != nil {
+		return res, err
+	}
+	// The first rule that matches decides, so the user's follow them.
+	if args, err = withFilters(dir, args, append(rules, filters...)); err != nil {
 		return res, err
 	}
 
@@ -298,29 +307,47 @@ func (r *Runner) location(role string, loc *syncrv1.Location, env *rcloneenv.Env
 	return rcloneenv.RemotePath(alias, path), nil
 }
 
+// sideDirs are the local folders of one side of a job.
+type sideDirs struct {
+	// local is the path of a local location, "" for one on a remote.
+	local string
+	// union are the local upstreams of a union (rcloneenv.Env.LocalPaths),
+	// joined with the location's path on it.
+	union []string
+}
+
+func (d sideDirs) empty() bool { return d.local == "" && len(d.union) == 0 }
+
 // localDirs returns the local folders of a validated location whose rclone
-// path is path: the path itself for a local location, the local upstreams
-// of a union (rcloneenv.Env.LocalPaths), else none.
-func localDirs(loc *syncrv1.Location, path string, env *rcloneenv.Env) []string {
+// path is path.
+func localDirs(loc *syncrv1.Location, path string, env *rcloneenv.Env) sideDirs {
 	if loc.GetRemote() == "" {
-		return []string{path}
+		return sideDirs{local: path}
 	}
-	return env.LocalPaths(loc.GetRemote(), loc.GetPath())
+	return sideDirs{union: env.LocalPaths(loc.GetRemote(), loc.GetPath())}
 }
 
 // claim adds the local folders dirs of one side (role) to the job's claim,
-// exclusively or not. A side rclone writes (writes) is checked for links
-// first (PathPolicy.WriteAreas), and every folder those links lead to is
-// claimed too, before it is checked. Errors: TEMPORARY when another job
-// uses an overlapping folder, PATH_NOT_ALLOWED when a folder may not be
+// exclusively or not, and checks each once it is claimed (allowed): until
+// then another job could change where the links on its path lead. A side
+// rclone writes (writes) is then checked for links in it
+// (PathPolicy.WriteAreas), and every folder those links lead to is claimed
+// too, before it is checked. Errors: TEMPORARY when another job uses an
+// overlapping folder, PATH_NOT_ALLOWED when a folder may not be used,
 // written or checked, ctx's when it ended.
-func (r *Runner) claim(ctx context.Context, claim *localfs.Claim, role string, dirs []string, writes, exclusive bool) error {
-	for _, dir := range dirs {
-		var err error
-		if writes {
-			err = r.cfg.Paths.WriteAreas(ctx, dir, func(folder string) error { return claim.Add(folder, exclusive) })
-		} else {
-			err = claim.Add(dir, exclusive)
+func (r *Runner) claim(ctx context.Context, claim *localfs.Claim, role string, dirs sideDirs, writes, exclusive bool) error {
+	add := func(folder string) error { return claim.Add(folder, exclusive) }
+	all := dirs.union
+	if dirs.local != "" {
+		all = []string{dirs.local}
+	}
+	for _, dir := range all {
+		err := add(dir)
+		if err == nil {
+			err = r.allowed(dir, dirs.local == "")
+		}
+		if err == nil && writes {
+			err = r.cfg.Paths.WriteAreas(ctx, dir, add)
 		}
 		switch {
 		case err == nil:
@@ -333,6 +360,22 @@ func (r *Runner) claim(ctx context.Context, claim *localfs.Claim, role string, d
 		}
 	}
 	return nil
+}
+
+// allowed checks a local folder rclone uses against the path policy. The
+// policy accepted a union's upstreams without the path a location adds to
+// them, which can go through a link, so such a folder (union) must not hold
+// what the worker keeps for its own use either: filters cannot keep rclone
+// out of it there (rcloneenv.ReservedHolder refuses such an upstream).
+func (r *Runner) allowed(dir string, union bool) error {
+	if _, err := r.cfg.Paths.Resolve(dir); err != nil || !union {
+		return err
+	}
+	held, err := localfs.Holds(dir, r.cfg.Reserved)
+	if err == nil && held != "" {
+		err = fmt.Errorf("%s holds %s, which the worker keeps for its own use", dir, held)
+	}
+	return err
 }
 
 // scratchDir creates the job's private directory under cfg.ScratchDir.

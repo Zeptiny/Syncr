@@ -4328,9 +4328,14 @@ type ListJobsRequest struct {
 	// Only jobs launched by this schedule; empty means any.
 	ScheduleId string `protobuf:"bytes,11,opt,name=schedule_id,json=scheduleId,proto3" json:"schedule_id,omitempty"`
 	// Only jobs on this restic repository; empty means any.
-	RepositoryId  string `protobuf:"bytes,12,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RepositoryId string `protobuf:"bytes,12,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	// Only jobs that finished at or after finished_after and before
+	// finished_before; unset means no bound. With either, unfinished jobs are
+	// left out. The dashboard counts jobs by this time.
+	FinishedAfter  *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=finished_after,json=finishedAfter,proto3" json:"finished_after,omitempty"`
+	FinishedBefore *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=finished_before,json=finishedBefore,proto3" json:"finished_before,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ListJobsRequest) Reset() {
@@ -4445,6 +4450,20 @@ func (x *ListJobsRequest) GetRepositoryId() string {
 		return x.RepositoryId
 	}
 	return ""
+}
+
+func (x *ListJobsRequest) GetFinishedAfter() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FinishedAfter
+	}
+	return nil
+}
+
+func (x *ListJobsRequest) GetFinishedBefore() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FinishedBefore
+	}
+	return nil
 }
 
 // ListJobsResponse is one page of jobs, newest first.
@@ -5207,7 +5226,7 @@ const file_syncr_v1_api_proto_rawDesc = "" +
 	"\rGetJobRequest\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"1\n" +
 	"\x0eGetJobResponse\x12\x1f\n" +
-	"\x03job\x18\x01 \x01(\v2\r.syncr.v1.JobR\x03job\"\xcb\x03\n" +
+	"\x03job\x18\x01 \x01(\v2\r.syncr.v1.JobR\x03job\"\xd3\x04\n" +
 	"\x0fListJobsRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12/\n" +
 	"\bstatuses\x18\x02 \x03(\x0e2\x13.syncr.v1.JobStatusR\bstatuses\x12\x1b\n" +
@@ -5223,7 +5242,9 @@ const file_syncr_v1_api_proto_rawDesc = "" +
 	" \x01(\bR\ballUsers\x12\x1f\n" +
 	"\vschedule_id\x18\v \x01(\tR\n" +
 	"scheduleId\x12#\n" +
-	"\rrepository_id\x18\f \x01(\tR\frepositoryId\"]\n" +
+	"\rrepository_id\x18\f \x01(\tR\frepositoryId\x12A\n" +
+	"\x0efinished_after\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\rfinishedAfter\x12C\n" +
+	"\x0ffinished_before\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x0efinishedBefore\"]\n" +
 	"\x10ListJobsResponse\x12!\n" +
 	"\x04jobs\x18\x01 \x03(\v2\r.syncr.v1.JobR\x04jobs\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\")\n" +
@@ -5477,52 +5498,54 @@ var file_syncr_v1_api_proto_depIdxs = []int32{
 	4,   // 74: syncr.v1.ListJobsRequest.statuses:type_name -> syncr.v1.JobStatus
 	67,  // 75: syncr.v1.ListJobsRequest.created_after:type_name -> google.protobuf.Timestamp
 	67,  // 76: syncr.v1.ListJobsRequest.created_before:type_name -> google.protobuf.Timestamp
-	33,  // 77: syncr.v1.ListJobsResponse.jobs:type_name -> syncr.v1.Job
-	33,  // 78: syncr.v1.CancelJobResponse.job:type_name -> syncr.v1.Job
-	33,  // 79: syncr.v1.WatchJobResponse.job:type_name -> syncr.v1.Job
-	66,  // 80: syncr.v1.WatchJobResponse.progress:type_name -> syncr.v1.JobProgress
-	66,  // 81: syncr.v1.ListJobSamplesResponse.samples:type_name -> syncr.v1.JobProgress
-	67,  // 82: syncr.v1.JobProgress.time:type_name -> google.protobuf.Timestamp
-	73,  // 83: syncr.v1.JobProgress.stats:type_name -> syncr.v1.JobStats
-	7,   // 84: syncr.v1.SystemService.GetInfo:input_type -> syncr.v1.GetInfoRequest
-	11,  // 85: syncr.v1.WorkerAdminService.CreateEnrollmentToken:input_type -> syncr.v1.CreateEnrollmentTokenRequest
-	13,  // 86: syncr.v1.WorkerAdminService.GetEnrollmentToken:input_type -> syncr.v1.GetEnrollmentTokenRequest
-	16,  // 87: syncr.v1.WorkerAdminService.GetPassiveInstallCommands:input_type -> syncr.v1.GetPassiveInstallCommandsRequest
-	19,  // 88: syncr.v1.WorkerAdminService.RegisterPassiveWorker:input_type -> syncr.v1.RegisterPassiveWorkerRequest
-	21,  // 89: syncr.v1.WorkerAdminService.ListWorkers:input_type -> syncr.v1.ListWorkersRequest
-	23,  // 90: syncr.v1.WorkerAdminService.GetWorker:input_type -> syncr.v1.GetWorkerRequest
-	25,  // 91: syncr.v1.WorkerAdminService.RenameWorker:input_type -> syncr.v1.RenameWorkerRequest
-	27,  // 92: syncr.v1.WorkerAdminService.RemoveWorker:input_type -> syncr.v1.RemoveWorkerRequest
-	31,  // 93: syncr.v1.WorkerAdminService.SetWorkerLabels:input_type -> syncr.v1.SetWorkerLabelsRequest
-	29,  // 94: syncr.v1.WorkerAdminService.GetWorkerUpgradeCommands:input_type -> syncr.v1.GetWorkerUpgradeCommandsRequest
-	54,  // 95: syncr.v1.JobService.RunJob:input_type -> syncr.v1.RunJobRequest
-	56,  // 96: syncr.v1.JobService.GetJob:input_type -> syncr.v1.GetJobRequest
-	58,  // 97: syncr.v1.JobService.ListJobs:input_type -> syncr.v1.ListJobsRequest
-	60,  // 98: syncr.v1.JobService.CancelJob:input_type -> syncr.v1.CancelJobRequest
-	62,  // 99: syncr.v1.JobService.WatchJob:input_type -> syncr.v1.WatchJobRequest
-	64,  // 100: syncr.v1.JobService.ListJobSamples:input_type -> syncr.v1.ListJobSamplesRequest
-	8,   // 101: syncr.v1.SystemService.GetInfo:output_type -> syncr.v1.GetInfoResponse
-	12,  // 102: syncr.v1.WorkerAdminService.CreateEnrollmentToken:output_type -> syncr.v1.CreateEnrollmentTokenResponse
-	14,  // 103: syncr.v1.WorkerAdminService.GetEnrollmentToken:output_type -> syncr.v1.GetEnrollmentTokenResponse
-	17,  // 104: syncr.v1.WorkerAdminService.GetPassiveInstallCommands:output_type -> syncr.v1.GetPassiveInstallCommandsResponse
-	20,  // 105: syncr.v1.WorkerAdminService.RegisterPassiveWorker:output_type -> syncr.v1.RegisterPassiveWorkerResponse
-	22,  // 106: syncr.v1.WorkerAdminService.ListWorkers:output_type -> syncr.v1.ListWorkersResponse
-	24,  // 107: syncr.v1.WorkerAdminService.GetWorker:output_type -> syncr.v1.GetWorkerResponse
-	26,  // 108: syncr.v1.WorkerAdminService.RenameWorker:output_type -> syncr.v1.RenameWorkerResponse
-	28,  // 109: syncr.v1.WorkerAdminService.RemoveWorker:output_type -> syncr.v1.RemoveWorkerResponse
-	32,  // 110: syncr.v1.WorkerAdminService.SetWorkerLabels:output_type -> syncr.v1.SetWorkerLabelsResponse
-	30,  // 111: syncr.v1.WorkerAdminService.GetWorkerUpgradeCommands:output_type -> syncr.v1.GetWorkerUpgradeCommandsResponse
-	55,  // 112: syncr.v1.JobService.RunJob:output_type -> syncr.v1.RunJobResponse
-	57,  // 113: syncr.v1.JobService.GetJob:output_type -> syncr.v1.GetJobResponse
-	59,  // 114: syncr.v1.JobService.ListJobs:output_type -> syncr.v1.ListJobsResponse
-	61,  // 115: syncr.v1.JobService.CancelJob:output_type -> syncr.v1.CancelJobResponse
-	63,  // 116: syncr.v1.JobService.WatchJob:output_type -> syncr.v1.WatchJobResponse
-	65,  // 117: syncr.v1.JobService.ListJobSamples:output_type -> syncr.v1.ListJobSamplesResponse
-	101, // [101:118] is the sub-list for method output_type
-	84,  // [84:101] is the sub-list for method input_type
-	84,  // [84:84] is the sub-list for extension type_name
-	84,  // [84:84] is the sub-list for extension extendee
-	0,   // [0:84] is the sub-list for field type_name
+	67,  // 77: syncr.v1.ListJobsRequest.finished_after:type_name -> google.protobuf.Timestamp
+	67,  // 78: syncr.v1.ListJobsRequest.finished_before:type_name -> google.protobuf.Timestamp
+	33,  // 79: syncr.v1.ListJobsResponse.jobs:type_name -> syncr.v1.Job
+	33,  // 80: syncr.v1.CancelJobResponse.job:type_name -> syncr.v1.Job
+	33,  // 81: syncr.v1.WatchJobResponse.job:type_name -> syncr.v1.Job
+	66,  // 82: syncr.v1.WatchJobResponse.progress:type_name -> syncr.v1.JobProgress
+	66,  // 83: syncr.v1.ListJobSamplesResponse.samples:type_name -> syncr.v1.JobProgress
+	67,  // 84: syncr.v1.JobProgress.time:type_name -> google.protobuf.Timestamp
+	73,  // 85: syncr.v1.JobProgress.stats:type_name -> syncr.v1.JobStats
+	7,   // 86: syncr.v1.SystemService.GetInfo:input_type -> syncr.v1.GetInfoRequest
+	11,  // 87: syncr.v1.WorkerAdminService.CreateEnrollmentToken:input_type -> syncr.v1.CreateEnrollmentTokenRequest
+	13,  // 88: syncr.v1.WorkerAdminService.GetEnrollmentToken:input_type -> syncr.v1.GetEnrollmentTokenRequest
+	16,  // 89: syncr.v1.WorkerAdminService.GetPassiveInstallCommands:input_type -> syncr.v1.GetPassiveInstallCommandsRequest
+	19,  // 90: syncr.v1.WorkerAdminService.RegisterPassiveWorker:input_type -> syncr.v1.RegisterPassiveWorkerRequest
+	21,  // 91: syncr.v1.WorkerAdminService.ListWorkers:input_type -> syncr.v1.ListWorkersRequest
+	23,  // 92: syncr.v1.WorkerAdminService.GetWorker:input_type -> syncr.v1.GetWorkerRequest
+	25,  // 93: syncr.v1.WorkerAdminService.RenameWorker:input_type -> syncr.v1.RenameWorkerRequest
+	27,  // 94: syncr.v1.WorkerAdminService.RemoveWorker:input_type -> syncr.v1.RemoveWorkerRequest
+	31,  // 95: syncr.v1.WorkerAdminService.SetWorkerLabels:input_type -> syncr.v1.SetWorkerLabelsRequest
+	29,  // 96: syncr.v1.WorkerAdminService.GetWorkerUpgradeCommands:input_type -> syncr.v1.GetWorkerUpgradeCommandsRequest
+	54,  // 97: syncr.v1.JobService.RunJob:input_type -> syncr.v1.RunJobRequest
+	56,  // 98: syncr.v1.JobService.GetJob:input_type -> syncr.v1.GetJobRequest
+	58,  // 99: syncr.v1.JobService.ListJobs:input_type -> syncr.v1.ListJobsRequest
+	60,  // 100: syncr.v1.JobService.CancelJob:input_type -> syncr.v1.CancelJobRequest
+	62,  // 101: syncr.v1.JobService.WatchJob:input_type -> syncr.v1.WatchJobRequest
+	64,  // 102: syncr.v1.JobService.ListJobSamples:input_type -> syncr.v1.ListJobSamplesRequest
+	8,   // 103: syncr.v1.SystemService.GetInfo:output_type -> syncr.v1.GetInfoResponse
+	12,  // 104: syncr.v1.WorkerAdminService.CreateEnrollmentToken:output_type -> syncr.v1.CreateEnrollmentTokenResponse
+	14,  // 105: syncr.v1.WorkerAdminService.GetEnrollmentToken:output_type -> syncr.v1.GetEnrollmentTokenResponse
+	17,  // 106: syncr.v1.WorkerAdminService.GetPassiveInstallCommands:output_type -> syncr.v1.GetPassiveInstallCommandsResponse
+	20,  // 107: syncr.v1.WorkerAdminService.RegisterPassiveWorker:output_type -> syncr.v1.RegisterPassiveWorkerResponse
+	22,  // 108: syncr.v1.WorkerAdminService.ListWorkers:output_type -> syncr.v1.ListWorkersResponse
+	24,  // 109: syncr.v1.WorkerAdminService.GetWorker:output_type -> syncr.v1.GetWorkerResponse
+	26,  // 110: syncr.v1.WorkerAdminService.RenameWorker:output_type -> syncr.v1.RenameWorkerResponse
+	28,  // 111: syncr.v1.WorkerAdminService.RemoveWorker:output_type -> syncr.v1.RemoveWorkerResponse
+	32,  // 112: syncr.v1.WorkerAdminService.SetWorkerLabels:output_type -> syncr.v1.SetWorkerLabelsResponse
+	30,  // 113: syncr.v1.WorkerAdminService.GetWorkerUpgradeCommands:output_type -> syncr.v1.GetWorkerUpgradeCommandsResponse
+	55,  // 114: syncr.v1.JobService.RunJob:output_type -> syncr.v1.RunJobResponse
+	57,  // 115: syncr.v1.JobService.GetJob:output_type -> syncr.v1.GetJobResponse
+	59,  // 116: syncr.v1.JobService.ListJobs:output_type -> syncr.v1.ListJobsResponse
+	61,  // 117: syncr.v1.JobService.CancelJob:output_type -> syncr.v1.CancelJobResponse
+	63,  // 118: syncr.v1.JobService.WatchJob:output_type -> syncr.v1.WatchJobResponse
+	65,  // 119: syncr.v1.JobService.ListJobSamples:output_type -> syncr.v1.ListJobSamplesResponse
+	103, // [103:120] is the sub-list for method output_type
+	86,  // [86:103] is the sub-list for method input_type
+	86,  // [86:86] is the sub-list for extension type_name
+	86,  // [86:86] is the sub-list for extension extendee
+	0,   // [0:86] is the sub-list for field type_name
 }
 
 func init() { file_syncr_v1_api_proto_init() }

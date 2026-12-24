@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
+	"github.com/Zeptiny/Syncr/internal/worker/runner"
 )
 
 const (
@@ -30,7 +31,7 @@ func exclude(p string) *syncrv1.FilterRule {
 func TestBuildArgsDefaults(t *testing.T) {
 	t.Parallel()
 	for mode, cmd := range map[syncrv1.RcloneTransferMode]string{modeCopy: "copy", modeSync: "sync", modeMove: "move"} {
-		got, err := buildArgs(mode, nil, "src:a", "/data/b")
+		got, _, err := buildArgs(mode, nil, "src:a", "/data/b")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +61,7 @@ func TestBuildArgsAllOptions(t *testing.T) {
 		LowLevelRetries:              ptr[int32](0),
 		Filters:                      []*syncrv1.FilterRule{exclude("*.tmp"), include("/photos/**"), exclude("-rf --config x"), exclude("**")},
 	}
-	got, err := buildArgs(modeSync, opts, "a:", "b:")
+	got, filters, err := buildArgs(modeSync, opts, "a:", "b:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,17 +70,19 @@ func TestBuildArgsAllOptions(t *testing.T) {
 		"--transfers=8", "--checkers=16", "--bwlimit=1048576B",
 		"--dry-run", "--checksum", "--ignore-existing", "--update", "--create-empty-src-dirs", "--track-renames", "--fast-list",
 		"--max-transfer=5368709120B", "--max-duration=1h30m0.5s", "--retries=1", "--low-level-retries=0",
-		"--filter=- *.tmp", "--filter=+ /photos/**", "--filter=- -rf --config x", "--filter=- **",
 		"--", "a:", "b:",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("buildArgs() =\n%q\nwant\n%q", got, want)
 	}
+	if want := []string{"- *.tmp", "+ /photos/**", "- -rf --config x", "- **"}; !slices.Equal(filters, want) {
+		t.Errorf("filters = %q, want %q", filters, want)
+	}
 }
 
 func TestBuildArgsMoveOnlyAndUnlimited(t *testing.T) {
 	t.Parallel()
-	got, err := buildArgs(modeMove, &syncrv1.RcloneTransferOptions{
+	got, _, err := buildArgs(modeMove, &syncrv1.RcloneTransferOptions{
 		DeleteEmptySrcDirs:           true,
 		SizeOnly:                     true,
 		BandwidthLimitBytesPerSecond: ptr[int64](0), // unlimited: no flag
@@ -97,9 +100,20 @@ func TestBuildArgsMoveOnlyAndUnlimited(t *testing.T) {
 	}
 }
 
+// TestWithFiltersRefusesLineBreaks: a line break would end a rule early.
+func TestWithFiltersRefusesLineBreaks(t *testing.T) {
+	t.Parallel()
+	for _, l := range []string{"- /a\nb/**", "- /a\rb/**"} {
+		_, err := withFilters(t.TempDir(), []string{"copy", "--", "a:", "b:"}, []string{"+ x", l})
+		if runner.CodeOf(err) != syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED {
+			t.Errorf("%q: %v", l, err)
+		}
+	}
+}
+
 func TestBuildArgsPathsFollowDoubleDash(t *testing.T) {
 	t.Parallel()
-	got, err := buildArgs(modeCopy, nil, "src:-rf", "dst:--config=/etc/x")
+	got, _, err := buildArgs(modeCopy, nil, "src:-rf", "dst:--config=/etc/x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +160,7 @@ func TestBuildArgsRejects(t *testing.T) {
 		"too many filters":            {modeCopy, &syncrv1.RcloneTransferOptions{Filters: slices.Repeat([]*syncrv1.FilterRule{include("x")}, maxFilters+1)}},
 	}
 	for name, tt := range tests {
-		if got, err := buildArgs(tt.mode, tt.opts, "a:", "b:"); err == nil {
+		if got, _, err := buildArgs(tt.mode, tt.opts, "a:", "b:"); err == nil {
 			t.Errorf("%s: buildArgs() = %q, want an error", name, got)
 		}
 	}
@@ -154,7 +168,7 @@ func TestBuildArgsRejects(t *testing.T) {
 
 func TestBuildArgsReportsAllProblems(t *testing.T) {
 	t.Parallel()
-	_, err := buildArgs(modeCopy, &syncrv1.RcloneTransferOptions{Transfers: ptr[int32](0), Retries: ptr[int32](0)}, "a:", "b:")
+	_, _, err := buildArgs(modeCopy, &syncrv1.RcloneTransferOptions{Transfers: ptr[int32](0), Retries: ptr[int32](0)}, "a:", "b:")
 	if err == nil || !strings.Contains(err.Error(), "transfers") || !strings.Contains(err.Error(), "retries") {
 		t.Errorf("err = %v, want both problems", err)
 	}

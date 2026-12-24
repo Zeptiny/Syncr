@@ -92,6 +92,7 @@ export function RemoteFolderFields({
         help="Relative to the remote's root. Leave it empty to back up the whole remote."
       >
         <PathInput
+          exact
           id={folderId}
           value={s.path}
           onChange={(path) => onChange({ ...s, path })}
@@ -124,7 +125,7 @@ export function RemoteFolderFields({
 /** methodHelp is the design's comparison of the two methods, short. */
 const methodHelp: Record<"mirror" | "mount", string> = {
   mirror:
-    "Keeps a copy of the folder on the worker and brings it up to date before each backup. Needs disk space for the folder (after filters); works on every worker, also with remotes that don't keep modification times. An interrupted run's copy is reused.",
+    "Keeps a copy of the folder on the worker and brings it up to date before each backup. Needs disk space for the folder (after filters); works on every worker. An interrupted run's copy is reused. On WebDAV (vendor Other or SharePoint) and some FTP servers it misses a change that keeps a file's size.",
   mount:
     "Reads the folder through rclone mount: no disk space on the worker. Needs FUSE 3 on Linux or WinFsp on Windows. With remotes that don't keep modification times, every file is read again each run.",
 };
@@ -258,7 +259,7 @@ export function RemoteMethodFields({
                 id={`${idPrefix}-source-fast`}
                 label="Fast listing"
                 help={mirror ? "Fewer API calls on object stores, more memory." : "Mirror only."}
-                checked={s.fastList}
+                checked={mirror && s.fastList}
                 onChange={(v) => set("fastList", v)}
                 disabled={!mirror}
               />

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +30,13 @@ const (
 	BaseBackoff = 30 * time.Second
 	MaxBackoff  = time.Hour
 )
+
+// partialAfter is how many attempts of a delivery wait for a recipient that
+// the target refuses only for now (notify.Message.AcceptPartial). Mail
+// servers that greylist accept the same message some minutes later, and
+// with the retry delays above this waits 8 to 16 minutes. After that, one
+// full mailbox must not keep the notification from the others.
+const partialAfter = 5
 
 // PurgeInterval is how often Run purges old deliveries.
 const PurgeInterval = time.Hour
@@ -416,6 +424,8 @@ func (s *Service) DeliverDue(ctx context.Context) (int, error) {
 
 // result is the outcome of one send.
 type result struct {
+	// delivered: the channel accepted the notification; reason then names
+	// the recipients that did not get it, if any.
 	delivered bool
 	// gone: the contact (and with it the delivery) was deleted.
 	gone bool
@@ -441,7 +451,7 @@ func (s *Service) attempt(ctx context.Context, d Delivery) {
 		// The last attempt's lease expired: its deliverer died or hung.
 		r = result{permanent: true, reason: "the last attempt did not finish"}
 	} else {
-		r = s.send(ctx, d, log)
+		r = s.sendSafely(ctx, d, log)
 	}
 	if r.gone {
 		log.DebugContext(ctx, "notification dropped: its contact was deleted")
@@ -452,7 +462,7 @@ func (s *Service) attempt(ctx context.Context, d Delivery) {
 	c := Completion{ID: d.ID, Attempts: d.Attempts, At: now, LastError: r.reason}
 	switch {
 	case r.delivered:
-		c.Status, c.LastError = StatusDelivered, ""
+		c.Status = StatusDelivered
 	case r.interrupted:
 		// Our own shutdown, not the target's fault: whatever attempt this
 		// was, even the last one, it does not count. Give it back and retry
@@ -479,6 +489,10 @@ func (s *Service) attempt(ctx context.Context, d Delivery) {
 	}
 	switch c.Status {
 	case StatusDelivered:
+		if r.reason != "" {
+			log.WarnContext(ctx, "notification delivered, but not to every recipient", "status", r.status, "reason", cmp.Or(r.detail, r.reason))
+			return
+		}
 		log.InfoContext(ctx, "notification delivered")
 	case StatusDead:
 		log.WarnContext(ctx, "notification failed for good", "status", r.status, "reason", cmp.Or(r.detail, r.reason))
@@ -486,6 +500,21 @@ func (s *Service) attempt(ctx context.Context, d Delivery) {
 		log.WarnContext(ctx, "notification attempt failed; retrying", "status", r.status, "reason", cmp.Or(r.detail, r.reason),
 			"next_attempt_at", c.NextAttemptAt.Format(time.RFC3339))
 	}
+}
+
+// sendSafely is send, with a panic turned into a permanent failure: attempts
+// run in goroutines of their own, where a panic would end the controller,
+// and again after every restart, since the delivery stays due.
+func (s *Service) sendSafely(ctx context.Context, d Delivery, log *slog.Logger) (r result) {
+	defer func() {
+		if v := recover(); v != nil {
+			// The panic value may quote the contact's secrets, so only its
+			// type is logged.
+			log.ErrorContext(ctx, "sending a notification panicked", "panic_type", fmt.Sprintf("%T", v), "stack", string(debug.Stack()))
+			r = result{permanent: true, reason: "the controller failed to send the notification (internal error; see its log)"}
+		}
+	}()
+	return s.send(ctx, d, log)
 }
 
 // send resolves d's contact and sends its message.
@@ -513,6 +542,7 @@ func (s *Service) send(ctx context.Context, d Delivery, log *slog.Logger) result
 		return result{permanent: true, reason: "the stored notification cannot be read"}
 	}
 	msg.ID = d.ID.String()
+	msg.AcceptPartial = d.Attempts > partialAfter || d.Attempts >= d.MaxAttempts
 
 	red := notify.NewRedactor(cfg)
 	sendCtx, cancel := context.WithTimeout(ctx, s.cfg.SendTimeout)
@@ -534,6 +564,14 @@ func (s *Service) send(ctx context.Context, d Delivery, log *slog.Logger) result
 		// The channel redacted the reply; this is the safety net for what it
 		// did not think of.
 		reason = red.Redact(reason)
+		if serr.Partial {
+			// Sending it again would repeat it to those who have it.
+			r := result{delivered: true, status: serr.Status, reason: reason, detail: reason}
+			if !serr.Public && !s.isAdmin(ctx, d.OwnerID, log) {
+				r.reason = notify.GenericPartialReason
+			}
+			return r
+		}
 		r := result{permanent: serr.Permanent, retryAfter: serr.RetryAfter, status: serr.Status, reason: reason, detail: reason}
 		if !serr.Public && !s.isAdmin(ctx, d.OwnerID, log) {
 			// What a destination answered (refused, filtered, TLS or HTTP

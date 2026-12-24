@@ -30,6 +30,8 @@ type Jobs interface {
 	CancelUnconfirmed(ctx context.Context, workerID domain.WorkerID, id domain.JobID, epoch string) (jobs.Job, bool, error)
 	Abandon(ctx context.Context, workerID domain.WorkerID, id domain.JobID, epoch string, e jobs.JobError) (jobs.Job, bool, error)
 	FailQueued(ctx context.Context, id domain.JobID, queuedBefore time.Time, e jobs.JobError) (jobs.Job, bool, error)
+	// ReleaseWorkerJobs ends the unfinished jobs of a removed worker.
+	ReleaseWorkerJobs(ctx context.Context, workerID domain.WorkerID) error
 }
 
 // SpecBuilder builds the worker spec of a queued job from its stored

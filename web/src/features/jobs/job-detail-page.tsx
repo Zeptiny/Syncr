@@ -36,6 +36,7 @@ import { JobErrorCode, ResticRemoteSourceMethod } from "@/gen/syncr/v1/link_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
 import { UserService } from "@/gen/syncr/v1/users_pb";
 import { useBackendMap } from "@/hooks/use-backends";
+import { useBusy } from "@/hooks/use-busy";
 import { useNow } from "@/hooks/use-now";
 import { useSession } from "@/hooks/use-session";
 import { phaseTail, useWatchJob, type JobSample, type WatchResult } from "@/hooks/use-watch-job";
@@ -290,6 +291,7 @@ export function JobDetailPage({
   const users = useQuery(UserService.method.listUsers, {}, { enabled: isAdmin && foreign });
   const cancel = useMutation(JobService.method.cancelJob);
   const rerun = useMutation(JobService.method.runJob);
+  const { busy: rerunning, run: once } = useBusy();
   const [cancelling, setCancelling] = useState(false);
   // Only an unfinished job's clock moves: a finished page stays still.
   const now = useNow(1000, !!job && !isTerminal(job.status)).getTime();
@@ -377,9 +379,9 @@ export function JobDetailPage({
       workerId: job.workerId,
       definition: withoutOneShot(job.definition),
     });
-    await invalidateService(queryClient, JobService);
+    void invalidateService(queryClient, JobService);
     // A restic job changes its repository's state (running jobs, snapshots).
-    if (isResticKind(job.kind)) await invalidateService(queryClient, ResticService);
+    if (isResticKind(job.kind)) void invalidateService(queryClient, ResticService);
     toast.success("Job queued again");
     if (res.job) await navigate({ to: "/jobs/$jobId", params: { jobId: res.job.id } });
   };
@@ -444,8 +446,10 @@ export function JobDetailPage({
             )}
             {terminal && !foreign && isEditableKind(job.kind) && (
               <Button
-                onClick={() => void runAgain().catch((e: unknown) => toast.error(String(e)))}
-                disabled={rerun.isPending}
+                onClick={() =>
+                  void once(runAgain).catch((e: unknown) => toast.error(errorMessage(e)))
+                }
+                disabled={rerunning}
               >
                 <RotateCw aria-hidden />
                 Run again

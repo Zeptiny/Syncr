@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/app/jobs"
@@ -75,7 +76,9 @@ func NewDataDeleter(d DeleterDeps) (*DataDeleter, error) {
 
 // Pick implements restic.Deletions: it chooses the worker of the deletion
 // job without changing anything. workerID, if set, must be online and able
-// to run the kind. Otherwise a remote on a worker's local filesystem needs
+// to run the kind on the remote (its backend may need a link feature, see
+// jobkind.BackendFeature, as may its members' or its wrapped remote's).
+// Otherwise a remote on a worker's local filesystem needs
 // one (*domain.ValidationError on "worker_id"), and any other remote gets
 // an online worker that runs the kind with its features: the worker of the
 // owner's newest succeeded job on the remote first (its restic cache is
@@ -94,7 +97,13 @@ func (d *DataDeleter) Pick(ctx context.Context, owner domain.UserID, remoteID do
 	if !ok {
 		return domain.WorkerID{}, fmt.Errorf("%s: remote %w", what, domain.ErrNotFound)
 	}
-	required := d.kinds.RequiredFeatures(deleteDataKind)
+	required := slices.Clone(d.kinds.RequiredFeatures(deleteDataKind))
+	for _, r := range rs { // the remote, and what it is made of or stored in
+		if f := jobkind.BackendFeature(r.Type); f != "" && !slices.Contains(required, f) {
+			required = append(required, f)
+		}
+	}
+	slices.Sort(required)
 	if !workerID.IsZero() {
 		w, err := d.workers.Get(ctx, workerID)
 		found := err == nil && !w.Removed()

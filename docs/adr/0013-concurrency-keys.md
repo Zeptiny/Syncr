@@ -38,6 +38,37 @@ validated when the job is created (at most 8, each
 the job (`jobs.concurrency_keys`). They never change, so later edits of a
 definition or a kind cannot change who waits for whom.
 
+### Creation order per key is fixed when a job is stored
+
+The gate below compares creation times, so a job must never be stored with
+an earlier creation time than a job of its keys that is already there.
+The controller's clock alone does not ensure that: two jobs created at the
+same moment can be committed in the other order (of 3,000 concurrent pairs
+in a test, 200 to 700 both started), and a clock that is set back gives a
+new job an earlier time than a running one. So the store decides
+(`jobs.Repository.CreateJob`):
+
+- A transaction that creates a job with keys first takes a
+  transaction-level advisory lock per key (`pg_advisory_xact_lock` with two
+  arguments: a class of its own and the key's hash), in the order of the
+  hashes. Creations that share a key therefore run one after the other;
+  creations with other keys do not wait, except for the rare hash collision.
+  The migration, controller and first-user locks use the one-argument form,
+  a separate space in Postgres.
+- With the locks held, `created_at` becomes the caller's time or one
+  microsecond after the newest **unfinished** job that shares a key,
+  whichever is later. The job service returns and publishes the stored time.
+
+The locks cannot deadlock with row locks: nothing else takes them, and they
+are taken before the transaction locks any row. Every path that creates jobs
+goes through this one method: the API, the scheduler's launch and the
+deletion of a repository's data.
+
+After a clock was set back by an hour, a new job on a busy key can show a
+creation time up to an hour ahead. It is still queued now (`queued_at` and
+the dispatch timeout keep the clock's time), and its queue wait is left out
+of the statistics, as for every job accepted before its creation time.
+
 ### Head of line per key, decided from stored state only
 
 A queued job J is sent to its worker only if there is no **unfinished** job
@@ -53,7 +84,8 @@ properties:
 - **Deterministic.** Among the unfinished jobs that share a key exactly
   one, the oldest, is the head.
 - **Race-free.** Every controller and every poll computes the same head. An
-  older job cannot appear later, because creation order is fixed.
+  older job cannot appear later, because the store fixes the creation order
+  of the jobs that share a key (above).
 - **Exclusive.** Only the head is ever sent, and it stays the head until it
   is finished. A job that was sent but waits in its worker's own queue
   still holds its keys.
@@ -75,9 +107,17 @@ only logged: active workers poll again within 25 s and passive loops within
 ### The dispatch timeout counts from becoming the head
 
 A keyed job is a dispatch-timeout candidate only if no older sharer is
-unfinished **and** none finished at or after the timeout's cutoff. A job
+unfinished **and** none ended at or after the timeout's cutoff. A job
 that waits behind others therefore never times out for waiting, and once it
 is the head its worker gets the full 15 minutes.
+
+When a job ended is the controller's own time (`jobs.ended_at`, set with
+every terminal status), not `finished_at`, which is the worker's. A worker
+that was offline reports a result hours late, and a worker's clock may be
+wrong; either way the waiting job must get its full time from the moment
+the controller let it through. Jobs that ended before that column existed
+only have `finished_at`, which is used for them. `ended_at` is not shown
+anywhere.
 
 ### What users see
 
@@ -130,6 +170,10 @@ overlap policy covers the common case. If it is needed later, an opt-in
 
 ## Alternatives considered
 
+- **Blocking on any dispatched or running sharer, whatever its age,**
+  instead of fixing the creation order. A job is dispatched only once its
+  worker accepts it, so a younger job whose `StartJob` is on its way would
+  still be missed.
 - **A lock table with leases.** It needs renewal, expiry and recovery after
   crashes, and a second source of truth next to the job status. The jobs
   table already says who holds a key.

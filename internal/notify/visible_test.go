@@ -32,6 +32,14 @@ func TestSendErrorVisible(t *testing.T) {
 		t.Error("Public changed the original error")
 	}
 
+	var some *notify.SendError
+	if !errors.As(notify.Partial(550, "sent to 1 of 2 recipients"), &some) || !some.Partial || some.Permanent {
+		t.Fatalf("Partial = %+v", some)
+	}
+	if st, r := some.Visible(false); st != 0 || r != notify.GenericPartialReason {
+		t.Errorf("Visible(user, partial) = (%d, %q)", st, r)
+	}
+
 	plain := errors.New("plain")
 	if got := notify.Public(plain); !errors.Is(got, plain) {
 		t.Errorf("Public(non-SendError) = %v", got)

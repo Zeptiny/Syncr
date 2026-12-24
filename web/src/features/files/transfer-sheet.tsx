@@ -25,6 +25,7 @@ import { JobService, WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { HelpLink } from "@/features/docs/doc-link";
 import { useBackendMap } from "@/hooks/use-backends";
+import { useBusy } from "@/hooks/use-busy";
 import { errorMessage, fieldViolations } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 import { pathCrumbs } from "@/lib/paths";
@@ -99,6 +100,7 @@ function Body({
   const workersQ = useQuery(WorkerAdminService.method.listWorkers, {});
   const remotesQ = useQuery(RemoteService.method.listRemotes, {});
   const run = useMutation(JobService.method.runJob);
+  const { busy, run: once } = useBusy();
   const workers = workersQ.data?.workers ?? [];
   const remotes = remotesQ.data?.remotes ?? [];
 
@@ -134,7 +136,7 @@ function Body({
     setErrors({});
     try {
       const res = await run.mutateAsync(transferRequest(p, op, conflict, dryRun));
-      await invalidateService(queryClient, JobService);
+      void invalidateService(queryClient, JobService);
       const job = res.job;
       const what = `${itemsText(n)} into ${endpointText(p.destination, workers, remotes)}`;
       const verb = dryRun ? "Preview" : op === "move" ? "Move" : "Copy";
@@ -179,11 +181,11 @@ function Body({
     const p = plan();
     if (!p) return;
     if (op === "move") setConfirming(p);
-    else void start(p, false).catch(() => {});
+    else void once(() => start(p, false)).catch(() => {});
   };
   const preview = () => {
     const p = plan();
-    if (p) void start(p, true).catch(() => {});
+    if (p) void once(() => start(p, true)).catch(() => {});
   };
   const openEditor = () => {
     const p = plan();
@@ -325,12 +327,12 @@ function Body({
             <FilePen aria-hidden />
             Open in the job editor
           </Button>
-          <Button type="button" variant="outline" disabled={run.isPending} onClick={preview}>
+          <Button type="button" variant="outline" disabled={busy} onClick={preview}>
             <Eye aria-hidden />
             Preview
           </Button>
-          <Button type="submit" disabled={run.isPending || rule.kind === "refused"}>
-            {run.isPending ? "Queuing…" : op === "move" ? "Move…" : "Copy"}
+          <Button type="submit" disabled={busy || rule.kind === "refused"}>
+            {busy ? "Queuing…" : op === "move" ? "Move…" : "Copy"}
           </Button>
         </div>
       </SheetFooter>

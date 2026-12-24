@@ -1,5 +1,6 @@
 import { WorkerStatus, type Worker } from "@/gen/syncr/v1/api_pb";
 
+import { exactPath } from "./paths";
 import { isWithinRoots } from "./restic-paths";
 
 /**
@@ -33,7 +34,7 @@ export function allowedFoldersHelp(
  * also resolves links), so the UI warns and never blocks.
  */
 export function allowedFoldersWarning(paths: string[], workers: Worker[]): string | undefined {
-  const typed = paths.map((p) => p.trim()).filter((p) => p !== "");
+  const typed = paths.filter((p) => exactPath(p) !== "");
   const outsideOf = (w: Worker) =>
     typed.filter((p) => !isWithinRoots(p, w.info?.localRoots ?? [], w.info?.os));
   const failing = workers.filter((w) => w.info && outsideOf(w).length > 0);

@@ -1225,8 +1225,8 @@ type Delivery struct {
 	DeliveredAt *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=delivered_at,json=deliveredAt,proto3" json:"delivered_at,omitempty"`
 	// When it was planned.
 	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	// Why the last attempt failed (never contains secrets); empty if none
-	// did.
+	// Why the last attempt failed, or which recipients a delivered one did not
+	// reach; empty if there is nothing to report. Never contains secrets.
 	LastError string `protobuf:"bytes,11,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
 	// The notification's title.
 	Title string `protobuf:"bytes,12,opt,name=title,proto3" json:"title,omitempty"`

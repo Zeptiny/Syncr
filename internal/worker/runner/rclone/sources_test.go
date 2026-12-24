@@ -102,17 +102,11 @@ func TestTransferKeepsOutOfSources(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := sup.spec.Args
-			var filters []string
-			for _, a := range args {
-				if f, ok := strings.CutPrefix(a, "--filter="); ok {
-					filters = append(filters, f)
-				}
-			}
 			want := append(slices.Clone(tt.want), "+ *.txt", "- **")
-			if !slices.Equal(filters, want) || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--exclude-if-present") }) {
-				t.Errorf("filters = %q, want %q (args %q)", filters, want, args)
+			if !slices.Equal(sup.filters, want) || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--exclude-if-present") }) {
+				t.Errorf("filters = %q, want %q (args %q)", sup.filters, want, args)
 			}
-			if i := slices.Index(args, "--"); i < 0 || slices.IndexFunc(args, func(a string) bool { return strings.HasPrefix(a, "--filter=") }) > i {
+			if i := slices.Index(args, "--"); i < 1 || args[i-1] != "--filter-from="+filepath.Join(sup.spec.Dir, filtersFileName) {
 				t.Errorf("args = %q", args)
 			}
 		})

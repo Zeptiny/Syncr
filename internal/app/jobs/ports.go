@@ -21,7 +21,16 @@ type Repository interface {
 	// the remotes, a non-zero ScheduleID, RepositoryID or SourceRepositoryID
 	// does not exist (foreign keys; deleted remotes and repositories still
 	// exist).
-	CreateJob(ctx context.Context, j Job) error
+	//
+	// It returns the stored job, whose CreatedAt may differ from j's: a job
+	// with ConcurrencyKeys is created after every unfinished job that
+	// shares one of them. If j.CreatedAt is not after the newest of these,
+	// it becomes that one's plus a microsecond. Creations that share a key
+	// run one after the other (Postgres: an advisory lock per key until the
+	// transaction ends), so neither two concurrent ones nor a clock that
+	// moved back can store a job that is older than one already there: the
+	// order of the keys (ListJobBlockers) is the order of creation.
+	CreateJob(ctx context.Context, j Job) (Job, error)
 
 	// GetJob returns a job. ErrNotFound if missing. Every method returning
 	// jobs returns them with their RemoteIDs (sorted by ID), SearchText,
@@ -32,7 +41,7 @@ type Repository interface {
 	// UpdateJob is an optimistic, version-checked update: if the stored
 	// job's Version equals j.Version, it writes every mutable field of j
 	// (Status, Epoch, CancelRequestedAt, QueuedAt, DispatchedAt, StartedAt,
-	// FinishedAt, Requeues, TimeLimit, Stats, Error, Warnings, ExitCode,
+	// FinishedAt, EndedAt, Requeues, TimeLimit, Stats, Error, Warnings, ExitCode,
 	// Output), sets
 	// Version = j.Version + 1 and returns the stored job. The immutable
 	// fields (ID, WorkerID, OwnerID, Kind, Definition, CreatedAt,
@@ -46,8 +55,9 @@ type Repository interface {
 
 	// ListJobs returns at most f.Limit (negative: no limit) jobs matching
 	// every set field of f, by ID descending (IDs are UUIDv7, so newest
-	// first). f.Before and f.CreatedBefore are exclusive, f.CreatedAfter is
-	// inclusive. f.Query is a literal substring of SearchText: "%", "_" and
+	// first). f.Before, f.CreatedBefore and f.FinishedBefore are exclusive,
+	// f.CreatedAfter and f.FinishedAfter inclusive; an unfinished job matches
+	// no finish time. f.Query is a literal substring of SearchText: "%", "_" and
 	// "\" in it match themselves. f.AllUsers is ignored (the service has
 	// resolved it into f.OwnerID).
 	ListJobs(ctx context.Context, f ListFilter) ([]Job, error)
@@ -62,9 +72,9 @@ type Repository interface {
 	// ascending: the candidates of the dispatch timeout. It is key-aware: a
 	// job with ConcurrencyKeys is a candidate only if no older job (by
 	// CreatedAt, then ID) sharing one of its keys is unfinished (queued,
-	// dispatched or running) or finished at or after before. So a job
-	// waiting behind an older sharer never times out, and its timeout
-	// counts from when it became the head of its keys.
+	// dispatched or running) or freed the keys (Job.KeysFreedAt) at or after
+	// before. So a job waiting behind an older sharer never times out, and
+	// its timeout counts from when it became the head of its keys.
 	ListQueuedJobs(ctx context.Context, before time.Time, limit int) ([]Job, error)
 
 	// ListJobBlockers returns, for each job of ids that has concurrency

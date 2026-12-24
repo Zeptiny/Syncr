@@ -24,6 +24,7 @@ import {
   type RetentionPolicyState,
 } from "@/lib/retention";
 
+import { exactPaths } from "@/lib/paths";
 import { MAX_REMOTE_SOURCE_TAGS, REMOTE_TAG_PREFIX } from "@/lib/remote-sources";
 
 import {
@@ -147,7 +148,7 @@ export function validateBackup(s: BackupState): Errors {
     const tags = remoteTagsProblem(clean(s.tags));
     if (tags) e.tags = tags;
   } else {
-    const paths = clean(s.paths);
+    const paths = exactPaths(s.paths);
     if (paths.length === 0) e.paths = "Add at least one folder or file to back up.";
     else if (paths.some((p) => !isAbsolute(p)))
       e.paths = "Enter absolute paths on the worker, such as /srv/data.";
@@ -194,8 +195,9 @@ export function toBackup(s: BackupState): MessageInitShape<typeof ResticBackupDe
     };
   return {
     repositoryId: s.repositoryId,
-    paths: clean(s.paths),
-    excludes: clean(s.excludes),
+    paths: exactPaths(s.paths),
+    // Like paths: restic takes a pattern as it is, spaces included.
+    excludes: exactPaths(s.excludes),
     tags: clean(s.tags),
     host: s.host.trim(),
     useFsSnapshot: s.useFsSnapshot,

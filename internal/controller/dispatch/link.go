@@ -25,6 +25,10 @@ const (
 	cancelPrefix = "cancel:"
 )
 
+// helloCommandID is the ID of a SendHello command. Acks are scoped to the
+// epoch, so one ID is enough.
+const helloCommandID = "hello"
+
 // maxAttempts bounds compare-and-swap retries on the worker's epoch.
 const maxAttempts = 8
 
@@ -210,6 +214,7 @@ func (s *Service) ingest(ctx context.Context, sess *session, w workers.Worker, e
 	slices.SortStableFunc(sorted, func(a, b *syncrv1.Event) int { return cmp.Compare(a.GetSeq(), b.GetSeq()) })
 
 	cursor, applied := w.Link.AckSeq, w.Link.AckSeq
+	hasHello := w.InfoCurrent()
 	var applyErr error
 	for _, ev := range sorted {
 		if ev.GetSeq() <= applied {
@@ -219,6 +224,7 @@ func (s *Service) ingest(ctx context.Context, sess *session, w workers.Worker, e
 			break
 		}
 		if h := ev.GetHello(); h != nil {
+			hasHello, sess.lacksHello = true, false
 			if s.probes != nil {
 				// The probes this process cannot run fail now instead of
 				// waiting for their timeout.
@@ -245,6 +251,14 @@ func (s *Service) ingest(ctx context.Context, sess *session, w workers.Worker, e
 	}
 	if applyErr != nil {
 		return cursor, applyErr
+	}
+	if !hasHello && !sess.lacksHello {
+		// The Hello is the oldest event a process has, so one that reports
+		// without it has it acked already, to a record of the worker that
+		// is not this one. Ask for it (see commands).
+		sess.lacksHello = true
+		s.log.InfoContext(ctx, "the worker's record lacks its current process; asking it to report again", "worker_id", w.ID.String(), "epoch", epoch)
+		s.hub.Wake(w.ID)
 	}
 	if state != nil {
 		snapSeq := state.GetLastSeq()
@@ -321,6 +335,8 @@ func (s *Service) ack(ctx context.Context, sess *session, workerID domain.Worker
 			}
 		case strings.HasPrefix(cmdID, cancelPrefix):
 			sess.cancelAcked[strings.TrimPrefix(cmdID, cancelPrefix)] = true
+		case cmdID == helloCommandID:
+			sess.helloAcked = true
 		default:
 			s.log.DebugContext(ctx, "ignoring ack of unknown command", "worker_id", workerID.String(), "command_id", cmdID)
 		}
@@ -350,7 +366,8 @@ func (s *Service) ack(ctx context.Context, sess *session, workerID domain.Worker
 // the previous process's, maybe another version. Storing the Hello wakes
 // the worker's long poll if a derivation was held back, and fails the
 // probes the process cannot run (ProbeBroker.refuse; derivations repeat
-// that for probes queued on the previous process's Info meanwhile).
+// that for probes queued on the previous process's Info meanwhile). If the
+// worker reported without it, a SendHello after the cancels asks for it.
 func (s *Service) commands(ctx context.Context, sess *session, w workers.Worker, epoch string) ([]*syncrv1.Command, error) {
 	js, err := s.jobs.Unfinished(ctx, w.ID)
 	if err != nil {
@@ -373,6 +390,11 @@ func (s *Service) commands(ctx context.Context, sess *session, w workers.Worker,
 	cancels = cancels[:min(len(cancels), s.cfg.MaxCommands)]
 	if !w.InfoCurrent() {
 		sess.awaitsHello = true
+		if sess.lacksHello && !sess.helloAcked && len(cancels) < s.cfg.MaxCommands {
+			cancels = append(cancels, &syncrv1.Command{
+				Id: helloCommandID, Command: &syncrv1.Command_SendHello{SendHello: &syncrv1.SendHello{}},
+			})
+		}
 		return cancels, nil
 	}
 	if s.probes != nil {

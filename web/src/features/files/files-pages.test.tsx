@@ -15,7 +15,7 @@ const rowsOf = (grid: HTMLElement) => within(grid).getAllByRole("row").slice(1);
 
 describe("files search params", () => {
   it("keeps paths and the worker, nothing else", () => {
-    expect(validateWorkerFilesSearch({ path: " /srv/docs ", x: 1 })).toEqual({ path: "/srv/docs" });
+    expect(validateWorkerFilesSearch({ path: "/srv/docs", x: 1 })).toEqual({ path: "/srv/docs" });
     expect(validateWorkerFilesSearch({ path: "" })).toEqual({ path: undefined });
     expect(validateRemoteFilesSearch({ path: "/restic/", worker: "w1" })).toEqual({
       path: "restic",

@@ -305,9 +305,11 @@ type GetRepositoryRow struct {
 // A repository (deleted ones included) with its statistics: the cached
 // snapshots, the newest backup and check jobs (by ID: UUIDv7, creation
 // order), the schedules that use it and its change mark (what makes the
-// snapshot cache stale, as RepositoryChangeMark). The LEFT JOIN LATERAL
-// columns may be NULL (no snapshot, no job): coalesce gives sqlc non-null
-// types, and the job's NULL id (Valid false) means "none".
+// snapshot cache stale, as RepositoryChangeMark). The job lookups go by
+// jobs_repository_kind_idx, so none of them reads the rows of the
+// repository's job history. The LEFT JOIN LATERAL columns may be NULL (no
+// snapshot, no job): coalesce gives sqlc non-null types, and the job's NULL
+// id (Valid false) means "none".
 func (q *Queries) GetRepository(ctx context.Context, arg GetRepositoryParams) (GetRepositoryRow, error) {
 	row := q.db.QueryRow(ctx, getRepository, arg.MutatingKinds, arg.ID)
 	var i GetRepositoryRow
@@ -833,7 +835,7 @@ type RepositoryChangeMarkRow struct {
 // jobs of kinds (the mutating kinds) on it that ended after a worker had
 // accepted them, and their newest finish (NULL if none). A copy counts for
 // its destination (repository_id) only: it changes no snapshot of its
-// source. Index jobs_repository_idx.
+// source. Index jobs_repository_kind_idx, which holds every column read.
 func (q *Queries) RepositoryChangeMark(ctx context.Context, arg RepositoryChangeMarkParams) (RepositoryChangeMarkRow, error) {
 	row := q.db.QueryRow(ctx, repositoryChangeMark, arg.RepositoryID, arg.Kinds)
 	var i RepositoryChangeMarkRow

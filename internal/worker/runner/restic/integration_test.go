@@ -279,6 +279,16 @@ func runLifecycle(t *testing.T, h *harness) {
 	})
 	mustFail(t, err, syncrv1.JobErrorCode_JOB_ERROR_CODE_ALREADY_EXISTS)
 
+	// Retention on a repository without snapshots keeps and removes none.
+	noSnapshots, _ := h.mustRun(func(s *syncrv1.JobSpec) {
+		s.Operation = &syncrv1.JobSpec_ResticForget{ResticForget: &syncrv1.ResticForget{
+			Repository: h.repo(itPassword), Policy: &syncrv1.ResticRetentionPolicy{KeepLast: 1}, Prune: true,
+		}}
+	})
+	if out := noSnapshots.Output.GetResticForget(); out == nil || len(out.GetRemovedSnapshotIds()) != 0 || out.GetKeptCount() != 0 {
+		t.Errorf("forget without snapshots = %v", noSnapshots.Output)
+	}
+
 	// A dry run creates nothing.
 	dry, _ := h.backup(&syncrv1.ResticBackup{Paths: []string{src}, DryRun: true})
 	if dry.Output.GetResticBackup().GetSnapshotId() != "" {
@@ -380,6 +390,9 @@ func runLifecycle(t *testing.T, h *harness) {
 	}
 	if got := h.snapshots(&syncrv1.ResticSnapshots{}); len(got) != 2 {
 		t.Fatalf("dry-run forget removed snapshots: %v", got)
+	}
+	if out := forgetOp(&syncrv1.ResticForget{Policy: policy, Tags: []string{"nope"}}).Output.GetResticForget(); out == nil || len(out.GetRemovedSnapshotIds()) != 0 {
+		t.Errorf("forget with a filter that matches nothing = %v", out)
 	}
 	fres := forgetOp(&syncrv1.ResticForget{Policy: policy, Host: "it-host", Tags: []string{"nightly"}})
 	if ids := fres.Output.GetResticForget().GetRemovedSnapshotIds(); len(ids) != 1 || ids[0] != b1.GetSnapshotId() {

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -11,7 +11,7 @@ import {
 import * as m5 from "@/mock/m5";
 import * as fx from "@/test/fixtures";
 import { m5Api } from "@/test/m5-api";
-import { renderApp } from "@/test/render";
+import { beforeUnary, renderApp } from "@/test/render";
 
 const now = Date.now();
 
@@ -127,6 +127,105 @@ describe("repository pages, on the mock", { timeout: 30_000 }, () => {
     // Saved: the field is empty again (the page shows the new version).
     await waitFor(() => expect(screen.getByLabelText("New password")).toHaveValue(""));
     expect(document.body).not.toHaveTextContent("right-one");
+  });
+
+  it("keeps what is typed in one half of the settings while the other is saved", async () => {
+    const user = userEvent.setup();
+    const api = m5Api(now);
+    const { queryClient } = renderApp(
+      `/repositories/${m5.ids.photosVault}?tab=settings`,
+      api.transport,
+    );
+    const name = () => screen.getByLabelText("Name");
+    const description = () => screen.getByLabelText(/^Description/);
+    const password = () => screen.getByLabelText("New password");
+    await user.type(await screen.findByLabelText("New password"), "half-typed");
+    await user.clear(description());
+    await user.type(description(), "Family photos");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved Photos vault")).toBeInTheDocument();
+    expect(password()).toHaveValue("half-typed");
+    expect(description()).toHaveValue("Family photos");
+
+    // And the other way round: the new password leaves the new name alone.
+    await user.type(name(), " 2");
+    await user.clear(password());
+    await user.type(password(), "right-one");
+    await user.click(screen.getByRole("button", { name: "Update password" }));
+    await waitFor(() => expect(password()).toHaveValue(""));
+    expect(name()).toHaveValue("Photos vault 2");
+    expect(api.of<UpdateRepositoryRequest>("UpdateRepository").at(-1)).toMatchObject({
+      name: "Photos vault",
+      description: "Family photos",
+      password: "right-one",
+    });
+
+    // A change made elsewhere shows where nothing is typed.
+    const { repo } = api.repo(m5.ids.photosVault);
+    repo.name = "Renamed elsewhere";
+    repo.description = "From another tab";
+    repo.version++;
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(description()).toHaveValue("From another tab"));
+    expect(name()).toHaveValue("Photos vault 2");
+    // Where something is, a notice says what saving would replace.
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The name was changed elsewhere to “Renamed elsewhere”. Saving replaces it with what you entered here.",
+    );
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(api.of<UpdateRepositoryRequest>("UpdateRepository").at(-1)).toMatchObject({
+        name: "Photos vault 2",
+        description: "From another tab",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("asks again after a conflict, with the change it would replace", async () => {
+    const user = userEvent.setup();
+    const api = m5Api(now);
+    renderApp(`/repositories/${m5.ids.photosVault}?tab=settings`, api.transport);
+    const description = await screen.findByLabelText(/^Description/);
+    await user.clear(description);
+    await user.type(description, "Typed here");
+    // Changed elsewhere, and this page has not heard of it yet.
+    const { repo } = api.repo(m5.ids.photosVault);
+    repo.description = "From another tab";
+    repo.version++;
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText(/The description was changed elsewhere to “From another tab”/),
+    ).toBeInTheDocument();
+    expect(repo.description).toBe("From another tab");
+    expect(description).toHaveValue("Typed here");
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(repo.description).toBe("Typed here"));
+    await waitFor(() =>
+      expect(screen.queryByText(/was changed elsewhere/)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("does not take its own save for a change made elsewhere", async () => {
+    const user = userEvent.setup();
+    const api = m5Api(now);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const transport = beforeUnary(api.transport, async (method) => {
+      if (method === "UpdateRepository") await held;
+    });
+    renderApp(`/repositories/${m5.ids.photosVault}?tab=settings`, transport);
+    const description = await screen.findByLabelText(/^Description/);
+    await user.clear(description);
+    await user.type(description, "First");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.type(description, " and more");
+    release();
+    await waitFor(() => expect(api.repo(m5.ids.photosVault).repo.description).toBe("First"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled());
+    expect(description).toHaveValue("First and more");
+    expect(screen.queryByText(/was changed elsewhere/)).not.toBeInTheDocument();
   });
 
   it("lists repositories; a deleting one offers only its deletion job", async () => {

@@ -36,9 +36,11 @@ type RemoteEnv interface {
 }
 
 // PathPolicy enforces the worker's admin-configured local_roots. Resolve
-// returns the cleaned, absolute, symlink-resolved path to use, or an error if
-// path is not allowed. It is applied to backup sources, local repositories
-// and restore targets. WriteAreas checks a folder restic (or the rclone it
+// checks where path leads through symbolic links and returns it cleaned, as
+// written, so that restic records the paths people chose, or an error if it
+// is not allowed. It is applied to backup sources (one that is itself a link
+// is backed up as the folder it leads to, engine.followLink), local
+// repositories and restore targets. WriteAreas checks a folder restic (or the rclone it
 // starts) writes into, a repository, for links that lead where jobs may
 // not write, and visits each folder the tool can reach there. The
 // implementation lives in internal/worker/localfs.
@@ -241,12 +243,14 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 		}
 		res.Output = out
 	}
-	forgot := (r.kind == kindForget || r.kind == kindForgetSnapshots) && s.prunePlanFailed()
+	forget := r.kind == kindForget || r.kind == kindForgetSnapshots
+	forgot := forget && (s.prunePlanFailed() || s.removalFailed(res.ExitCode))
 	if err != nil && (forgot || len(s.tagChanges) > 0) {
 		// The forget removed its snapshots before the prune stopped in its
-		// checks, or the tag gave some snapshots new IDs before restic met
-		// one it could not load: that stands, and the job reports it.
-		if out, oerr := s.output(job.Spec); oerr == nil {
+		// checks, or all but those restic could not remove; or the tag gave
+		// some snapshots new IDs before restic met one it could not load:
+		// that stands, and the job reports it.
+		if out, oerr := s.output(job.Spec); oerr == nil && (!forget || removedAny(out)) {
 			res.Output, res.Kept = out, true
 			res.Warnings = append(res.Warnings, s.warnings()...)
 		}
@@ -259,6 +263,11 @@ func (r *kindRunner) Run(ctx context.Context, job runner.Job, emit runner.EmitFu
 	}
 	res.Warnings = runner.LimitWarnings(res.Warnings)
 	return res, err
+}
+
+// removedAny reports whether out, a forget's, names a removed snapshot.
+func removedAny(out *syncrv1.JobOutput) bool {
+	return len(out.GetResticForget().GetRemovedSnapshotIds())+len(out.GetResticForgetSnapshots().GetRemovedSnapshotIds()) > 0
 }
 
 // unlockRunner executes restic_unlock: runs restic unlock [--remove-all],
@@ -421,6 +430,11 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 		env[name] = scratch
 	}
 
+	patterns, err := e.patternFiles(scratch, cmd)
+	if err != nil {
+		return res, s, sc, err
+	}
+
 	argv := []string{"--repo=" + repo}
 	if viaRclone || fromViaRclone {
 		// restic gives --from-repo the same extended options.
@@ -437,6 +451,7 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 	if from != "" {
 		argv = append(argv, "--from-repo="+from)
 	}
+	argv = append(argv, patterns...)
 	argv = append(argv, cmd.args...)
 
 	stdout := s.stdout
@@ -481,17 +496,24 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 }
 
 // checkLocal checks the local folders of an invocation and records them in
-// its claim (a job's; probes have none):
+// its claim (a job's; probes have none). Each folder is claimed first and
+// then checked against the path policy again, although the command was
+// planned with an accepted path: until it is claimed, a restore or a move
+// could change where the links on its path lead.
 //
 //   - a repository restic may write (every command without --no-lock), a
 //     local one or a union's local upstreams, is checked for links that
 //     lead where jobs may not write (PathPolicy.WriteAreas), and each
 //     folder restic or rclone can reach there is claimed, before it is
-//     checked; a repository read with --no-lock is only claimed;
+//     checked; the links in a repository read with --no-lock are not
+//     looked at. A union's upstreams joined with the repository's path on
+//     it must not hold what the worker keeps for its own use
+//     (checkUnionDir);
 //   - so is a copy's source (from, fromViaRclone): restic only reads its
 //     snapshots, but writes its lock file into it, as a check or a restore
 //     does into their repository. The repository an init copies the
-//     chunker parameters of is opened without a lock, and only claimed;
+//     chunker parameters of is opened without a lock, like one read with
+//     --no-lock;
 //   - a backup's paths are claimed;
 //   - a restore's target is claimed exclusively: restic recreates the
 //     snapshot's links there, so no other job may use an overlapping
@@ -499,9 +521,9 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 //     link it finds where it restores an item, and never writes through
 //     one.
 //
-// Errors: TEMPORARY when another job uses an overlapping folder,
-// PATH_NOT_ALLOWED when a folder may not be written or checked, ctx's when
-// it ended.
+// Errors: TEMPORARY when another job uses an overlapping folder, or changed
+// where a path leads (recheck), PATH_NOT_ALLOWED when a folder may not be
+// used, written or checked, ctx's when it ended.
 func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRclone bool, from string, fromViaRclone bool) error {
 	add := func(exclusive bool) func(string) error {
 		return func(folder string) error {
@@ -525,20 +547,20 @@ func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRc
 	checkRepo := func(what string, r *syncrv1.ResticRepository, value string, viaRclone, readOnly bool) error {
 		dirs := []string{value}
 		if viaRclone {
-			dirs = nil
-			if lp, ok := e.cfg.Remotes.(LocalPather); ok {
-				loc := r.GetLocation()
-				var err error
-				if dirs, err = lp.LocalPaths(x.remotes, loc.GetRemote(), loc.GetPath()); err != nil {
-					return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INVALID_SPEC, "%s remote: %w", what, err)
-				}
+			loc := r.GetLocation()
+			var err error
+			if dirs, err = e.unionDirs(x.remotes, loc.GetRemote(), loc.GetPath()); err != nil {
+				return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INVALID_SPEC, "%s remote: %w", what, err)
 			}
 		}
 		for _, dir := range dirs {
-			var err error
-			if readOnly {
-				err = add(false)(dir)
-			} else {
+			err := add(false)(dir)
+			if err == nil && viaRclone {
+				err = e.checkUnionDir(dir)
+			} else if err == nil {
+				_, err = e.cfg.Paths.Resolve(dir)
+			}
+			if err == nil && !readOnly {
 				err = e.cfg.Paths.WriteAreas(ctx, dir, add(false))
 			}
 			if err != nil {
@@ -556,16 +578,47 @@ func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRc
 		}
 	}
 	for _, p := range cmd.reads {
-		if err := add(false)(p); err != nil {
-			return fail("backup path", err)
+		if err := add(false)(p.use); err != nil {
+			return fail(p.what, err)
+		}
+		if err := e.recheck(p); err != nil {
+			return err
 		}
 	}
-	if cmd.target != "" {
-		if err := add(true)(cmd.target); err != nil {
-			return fail("restore target", err)
+	if cmd.target != nil {
+		if err := add(true)(cmd.target.use); err != nil {
+			return fail(cmd.target.what, err)
 		}
+		return e.recheck(*cmd.target)
 	}
 	return nil
+}
+
+// unionDirs returns the local folders that the remote alias of remotes uses
+// at path: a union's local upstreams, joined with path (LocalPather); none
+// for other remotes.
+func (e *engine) unionDirs(remotes []*syncrv1.RemoteDefinition, alias, path string) ([]string, error) {
+	lp, ok := e.cfg.Remotes.(LocalPather)
+	if !ok {
+		return nil, nil
+	}
+	return lp.LocalPaths(remotes, alias, path)
+}
+
+// checkUnionDir checks a union's local upstream joined with a path on the
+// union. The path policy accepted only the upstream, and the path can go
+// through a link in it: the folder it leads to must be allowed too, and
+// must not hold what the worker keeps for its own use, which no filter
+// keeps rclone out of there.
+func (e *engine) checkUnionDir(dir string) error {
+	if _, err := e.cfg.Paths.Resolve(dir); err != nil {
+		return err
+	}
+	held, err := localfs.Holds(dir, e.reservedPaths())
+	if err == nil && held != "" {
+		err = fmt.Errorf("%s holds %s, which the worker keeps for its own use", dir, held)
+	}
+	return err
 }
 
 // exitFailure maps a non-zero restic exit to the job outcome of cmd. A

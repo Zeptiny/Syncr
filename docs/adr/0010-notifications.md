@@ -70,7 +70,9 @@ migration marks all earlier history as notified).
 1. **Planning.** The planner reads the outcomes with `notified_at IS NULL`,
    with their subscribers, and builds one delivery per subscriber whose
    events contain the outcome's event. `CommitJobOutcome` and
-   `CommitRunOutcome` are one transaction each. They lock the source row,
+   `CommitRunOutcome` are one transaction each. They lock the deliveries'
+   schedule (`FOR KEY SHARE`) and then the source row, the order in which
+   deleting a schedule locks them, so the two cannot deadlock. Then they
    insert the deliveries with `ON CONFLICT (contact_id, dedupe_key) DO
    NOTHING`, and set `notified_at`. The dedupe key is `job:<id>:<event>` or
    `run:<id>:<event>`. A crash anywhere just re-plans, concurrent planners
@@ -113,6 +115,12 @@ migration marks all earlier history as notified).
 - **Temporary errors** retry after `min(1h, 30s × 2^(attempt−1))`,
   jittered uniformly into `[d/2, d]`, or after the target's `RetryAfter`
   (capped at an hour).
+- **Several recipients.** A send that reaches only some of a contact's
+  recipients is final (`SendError.Partial`): there is one delivery for all of
+  them, and another attempt would repeat the message to those who have it. So
+  the channel does not start one while a refusal is only temporary: for the
+  first five attempts (8 to 16 minutes, enough for a server that greylists)
+  it reports a temporary failure instead, and then sends to the others.
 - **The attempt limit.** When `max_attempts` (8, about an hour) is reached,
   the delivery is dead. An attempt whose lease expired counts. If the
   reclaimed claim exceeds the limit, the delivery is dead without another

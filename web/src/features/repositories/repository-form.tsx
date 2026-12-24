@@ -22,6 +22,7 @@ import {
   type RepositoryInputSchema,
 } from "@/gen/syncr/v1/restic_pb";
 import { errorMessage, fieldViolations } from "@/lib/errors";
+import { edgeSpaces, normalizePath } from "@/lib/paths";
 import { FEATURE_RESTIC, hasFeature, isOnline, sortWorkers } from "@/lib/workers";
 
 import { copyWorkerProblem } from "../jobs/copy-definition";
@@ -98,6 +99,10 @@ export function validateRepositoryForm(
   if (!s.name.trim()) e.name = "Give the repository a name.";
   else if (s.name.trim().length > 64) e.name = "Use at most 64 characters.";
   if (!s.remoteId) e.remote = "Choose the remote that holds the repository.";
+  // The controller stores a repository's path without them, which would be
+  // another folder.
+  if (edgeSpaces(normalizePath(s.path, "remote")))
+    e.path = "A repository's path cannot start or end with a space.";
   if (!s.password) e.password = "Enter the repository's password.";
   else if (s.mode === RepositoryCreateMode.INIT && s.password !== s.confirm)
     e.confirm = "The two passwords differ.";
@@ -128,7 +133,7 @@ export function toRepositoryInput(
     name: s.name.trim(),
     description: s.description.trim(),
     remoteId: s.remoteId,
-    path: s.path.trim().replace(/^\/+|\/+$/g, ""),
+    path: normalizePath(s.path, "remote"),
     password: s.password,
     mode: s.mode,
     workerId: s.workerId,

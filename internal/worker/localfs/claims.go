@@ -3,6 +3,9 @@ package localfs
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -46,7 +49,9 @@ func (e *InUseError) Unwrap() error { return ErrInUse }
 // other job shares its folders with other sharing jobs.
 //
 // Folders overlap when one is the other or lies inside it, as written or
-// resolved, compared as Resolve compares (Overlap). A claim that would
+// resolved, compared as Resolve compares (Overlap), and when a link that a
+// path goes through lies in a folder another job holds exclusively: that
+// job may change the link, and so where the path leads. A claim that would
 // overlap fails at once (InUseError) rather than waiting, so a job never
 // holds a slot while it waits for another. Claims is safe for concurrent
 // use; its zero value is ready, and one value must be shared by all the
@@ -66,7 +71,9 @@ type Claim struct {
 // use is one claimed folder.
 type use struct {
 	clean, resolved string
-	exclusive       bool
+	// links are the locations of the links that clean goes through.
+	links     []string
+	exclusive bool
 }
 
 // Take returns an empty claim for a job of kind (named in other jobs'
@@ -97,7 +104,7 @@ func (cl *Claim) Add(path string, exclusive bool) error {
 	if err != nil {
 		return err
 	}
-	u := use{clean: clean, resolved: resolved, exclusive: exclusive}
+	u := use{clean: clean, resolved: resolved, links: linksOn(clean), exclusive: exclusive}
 	c := cl.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -127,8 +134,55 @@ func (cl *Claim) Release() {
 }
 
 // overlaps reports whether u and o are the same folder or one lies inside
-// the other, as written or resolved.
+// the other, as written or resolved, or a link on the path of one lies in
+// the other, held exclusively.
 func (u use) overlaps(o use) bool {
 	return within(u.clean, o.clean) || within(o.clean, u.clean) ||
-		within(u.resolved, o.resolved) || within(o.resolved, u.resolved)
+		within(u.resolved, o.resolved) || within(o.resolved, u.resolved) ||
+		o.exclusive && u.hasLinkIn(o) || u.exclusive && o.hasLinkIn(u)
+}
+
+// hasLinkIn reports whether a link on u's path lies in o's folder.
+func (u use) hasLinkIn(o use) bool {
+	return slices.ContainsFunc(u.links, func(l string) bool { return within(o.clean, l) || within(o.resolved, l) })
+}
+
+// maxLinks bounds the links linksOn follows, as operating systems do.
+const maxLinks = 255
+
+// linksOn returns the location of each link that the clean absolute path
+// goes through, in order: with /a -> /b/link and /b/link -> /c, that is /a
+// and /b/link for /a/x. The path of each is resolved up to the link itself.
+// It is a best effort beside resolve, which has the last word on where the
+// path leads: what it cannot read counts as no link.
+func linksOn(clean string) []string {
+	var links []string
+	root := func(p string) string { return filepath.VolumeName(p) + string(filepath.Separator) }
+	cur, rest := root(clean), components(clean[len(filepath.VolumeName(clean)):])
+	for len(rest) > 0 && len(links) < maxLinks {
+		name := rest[0]
+		rest = rest[1:]
+		switch name {
+		case ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, name)
+		target, err := os.Readlink(next)
+		if err != nil {
+			cur = next
+			continue
+		}
+		links = append(links, next)
+		switch {
+		case filepath.IsAbs(target):
+			cur = root(target)
+		case target != "" && os.IsPathSeparator(target[0]):
+			cur = root(cur) // Windows: \x, on the same volume
+		}
+		rest = append(components(target[len(filepath.VolumeName(target)):]), rest...)
+	}
+	return links
 }

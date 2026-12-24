@@ -119,7 +119,8 @@ func (h *dashboardHandler) scheduleHealth(ctx context.Context, actor domain.Acto
 	for _, s := range hs {
 		msg := &syncrv1.ScheduleHealth{
 			ScheduleId: s.Schedule.ID.String(), ScheduleName: s.Schedule.Name, Kind: s.Schedule.Kind,
-			Enabled: s.Schedule.Enabled, LastSuccessAt: ts(s.LastSuccessAt), NextRunAt: ts(s.Schedule.NextRunAt),
+			Enabled: s.Schedule.Enabled, PausedReason: s.Schedule.PausedReason,
+			LastSuccessAt: ts(s.LastSuccessAt), NextRunAt: ts(s.Schedule.NextRunAt),
 		}
 		problem := false
 		if s.HasRun {

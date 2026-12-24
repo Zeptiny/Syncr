@@ -38,6 +38,15 @@ FROM contacts
 WHERE owner_id = ANY (sqlc.arg(owner_ids)::uuid[]) AND enabled AND cardinality(job_events) > 0
 ORDER BY owner_id, id;
 
+-- name: ShareOutcomeSchedules :exec
+-- Locks the schedules that an outcome's deliveries name, before the outcome
+-- itself is locked: DeleteSchedule locks the schedule first and then
+-- changes its jobs and runs (ON DELETE), so locking a job or run first and
+-- the schedule with the insert's foreign key check would deadlock with it.
+-- FOR KEY SHARE is what that check takes. A schedule that is gone is left
+-- to the check.
+SELECT id FROM schedules WHERE id = ANY (sqlc.arg(ids)::uuid[]) ORDER BY id FOR KEY SHARE;
+
 -- name: LockJobOutcome :one
 -- Serializes the commits of one job's outcome. NO KEY UPDATE (what the
 -- mark takes anyway) leaves the deliveries' foreign key checks unblocked.

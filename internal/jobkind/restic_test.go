@@ -155,7 +155,7 @@ func TestResticCheckAccepts(t *testing.T) {
 		{"restore whole", restoreDef(), []string{"restore", testSnapshot, "/srv/restore"}},
 		{"restore latest, selected", restoreDef(func(d *syncrv1.ResticRestoreDefinition) {
 			d.SnapshotId, d.Paths = "latest", []string{"/srv/a b", "/srv/[x]*?.txt", "/C/Users/ada"}
-			d.Excludes, d.Verify = []string{"*.tmp"}, true
+			d.Verify = true
 			d.Overwrite = syncrv1.ResticRestoreOverwrite_RESTIC_RESTORE_OVERWRITE_IF_CHANGED
 		}), []string{"restore", "latest", "/srv/restore"}},
 		{"restore subfolder to windows", restoreDef(func(d *syncrv1.ResticRestoreDefinition) {
@@ -262,6 +262,12 @@ func TestResticCheckRejects(t *testing.T) {
 		{"relative subfolder", restore(func(d *syncrv1.ResticRestoreDefinition) { d.Subfolder = "srv" }), "definition.restic_restore.subfolder"},
 		{"dot-dot subfolder", restore(func(d *syncrv1.ResticRestoreDefinition) { d.Subfolder = "/srv/.." }), "definition.restic_restore.subfolder"},
 		{"bad exclude", restore(func(d *syncrv1.ResticRestoreDefinition) { d.Excludes = []string{""} }), "definition.restic_restore.excludes[0]"},
+		{"excludes with selected items", restore(func(d *syncrv1.ResticRestoreDefinition) {
+			d.Paths, d.Excludes = []string{"/srv/a"}, []string{"*.tmp"}
+		}), "definition.restic_restore.excludes"},
+		{"excludes with selected items of a subfolder", restore(func(d *syncrv1.ResticRestoreDefinition) {
+			d.Paths, d.Subfolder, d.Excludes = []string{"/srv/a"}, "/srv", []string{"*.tmp"}
+		}), "definition.restic_restore.excludes"},
 		{"unknown overwrite", restore(func(d *syncrv1.ResticRestoreDefinition) { d.Overwrite = 99 }), "definition.restic_restore.overwrite"},
 	}
 	for _, tt := range tests {
@@ -331,11 +337,16 @@ func TestResticBuild(t *testing.T) {
 			Repository: onS3, SnapshotId: testSnapshot, Target: "/srv/restore", Overwrite: never,
 		}}}},
 		{"restore selected items", restoreDef(func(d *syncrv1.ResticRestoreDefinition) {
-			d.Paths, d.Excludes, d.Verify = []string{"/srv/a b", "/srv/[x]*?.txt"}, []string{"*.tmp"}, true
+			d.Paths, d.Verify = []string{"/srv/a b", "/srv/[x]*?.txt"}, true
 			d.Overwrite = syncrv1.ResticRestoreOverwrite_RESTIC_RESTORE_OVERWRITE_ALWAYS
 		}), resolved(t, LCL, "restic/photos"), &syncrv1.JobSpec{Operation: &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
 			Repository: onDisk, SnapshotId: testSnapshot, Target: "/srv/restore", Paths: []string{"/srv/a b", "/srv/[x]*?.txt"},
-			Excludes: []string{"*.tmp"}, Verify: true, Overwrite: syncrv1.ResticRestoreOverwrite_RESTIC_RESTORE_OVERWRITE_ALWAYS,
+			Verify: true, Overwrite: syncrv1.ResticRestoreOverwrite_RESTIC_RESTORE_OVERWRITE_ALWAYS,
+		}}}},
+		{"restore a subfolder but for some files", restoreDef(func(d *syncrv1.ResticRestoreDefinition) {
+			d.Subfolder, d.Excludes = "/srv/photos", []string{"*.tmp"}
+		}), resolved(t, S3, "restic/photos"), &syncrv1.JobSpec{Remotes: s3Defs, Operation: &syncrv1.JobSpec_ResticRestore{ResticRestore: &syncrv1.ResticRestore{
+			Repository: onS3, SnapshotId: testSnapshot, Target: "/srv/restore", Subfolder: "/srv/photos", Excludes: []string{"*.tmp"}, Overwrite: never,
 		}}}},
 		{"restore items of a subfolder", restoreDef(func(d *syncrv1.ResticRestoreDefinition) {
 			d.Subfolder, d.Paths, d.Target = "/srv/photos", []string{"/srv/photos/2026/01", "/srv/photos/README.txt"}, "/srv/photos"

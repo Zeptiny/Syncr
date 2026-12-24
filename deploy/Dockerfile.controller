@@ -49,8 +49,8 @@ FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/syncr-controller /usr/local/bin/syncr-controller
 USER nonroot:nonroot
 EXPOSE 8080
-# The image has no shell or curl: the binary checks its own /healthz (over
-# loopback, honoring SYNCR_HTTP_ADDR and the TLS settings).
+# The image has no shell or curl: the binary checks its own /healthz
+# (honoring SYNCR_HTTP_ADDR and the TLS settings).
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
     CMD ["/usr/local/bin/syncr-controller", "-healthcheck"]
 ENTRYPOINT ["/usr/local/bin/syncr-controller"]

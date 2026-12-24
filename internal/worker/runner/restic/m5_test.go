@@ -2,6 +2,7 @@ package restic
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
@@ -41,13 +42,13 @@ func TestRestoreArgs(t *testing.T) {
 		{"windows subfolder keeps the tree form", "windows", &syncrv1.ResticRestore{SnapshotId: "1a2b3c4d", Subfolder: "/C/Users/ada"},
 			[]string{"--", "1a2b3c4d:/C/Users/ada"}},
 		{"selected paths", "linux", &syncrv1.ResticRestore{
-			SnapshotId: "1a2b3c4d", Paths: []string{"/srv/docs", "/srv/[x]*?.txt", `/srv/back\slash`}, Excludes: []string{"*.log"}, Verify: true,
-		}, []string{"--include=/srv/docs", "--include=/srv/[[]x][*][?].txt", `--include=/srv/back[\\]slash`, "--exclude=*.log", "--verify", "--", "1a2b3c4d"}},
+			SnapshotId: "1a2b3c4d", Paths: []string{"/srv/docs", "/srv/[x]*?.txt", `/srv/back\slash`}, Verify: true,
+		}, []string{"--include=/srv/docs", "--include=/srv/[[]x][*][?].txt", `--include=/srv/back[\\]slash`, "--verify", "--", "1a2b3c4d"}},
 		{"selected paths on windows", "windows", &syncrv1.ResticRestore{SnapshotId: "1a2b3c4d", Paths: []string{"/C/Users/ada/a*b"}},
 			[]string{"--include=/C/Users/ada/a[*]b", "--", "1a2b3c4d"}},
 		{"selected paths of a subfolder", "linux", &syncrv1.ResticRestore{
 			SnapshotId: "1a2b3c4d", Subfolder: "/srv/photos/", Paths: []string{"/srv/photos/2026/01", "/srv/photos/[x]*?.txt", `/srv/photos/back\slash`}, Overwrite: never,
-		}, []string{"--overwrite=never", "--include=/2026/01", "--include=/[[]x][*][?].txt", `--include=/back[\\]slash`, "--", "1a2b3c4d:/srv/photos"}},
+		}, []string{"--include=/2026/01", "--include=/[[]x][*][?].txt", `--include=/back[\\]slash`, "--overwrite=never", "--", "1a2b3c4d:/srv/photos"}},
 		{"selected paths of the root", "linux", &syncrv1.ResticRestore{SnapshotId: "1a2b3c4d", Subfolder: "/", Paths: []string{"/srv", "/home/ada"}},
 			[]string{"--include=/srv", "--include=/home/ada", "--", "1a2b3c4d:/"}},
 		{"selected paths of a windows subfolder", "windows", &syncrv1.ResticRestore{
@@ -63,9 +64,11 @@ func TestRestoreArgs(t *testing.T) {
 			if _, _, err := te.run(restoreSpec(te, tc.op)); err != nil {
 				t.Fatal(err)
 			}
-			want := append(append(remoteGlobals(true), "restore", "--target="+te.local("restore")), tc.want...)
-			if !slices.Equal(te.sup.spec.Args, want) {
-				t.Errorf("args =\n  %q\nwant\n  %q", te.sup.spec.Args, want)
+			// The patterns' file comes before the other flags.
+			rest := slices.IndexFunc(tc.want, func(a string) bool { return !strings.HasPrefix(a, "--include=") })
+			want := slices.Concat(remoteGlobals(true), []string{"restore"}, tc.want[:rest], []string{"--target=" + te.local("restore")}, tc.want[rest:])
+			if !slices.Equal(te.sup.args, want) {
+				t.Errorf("args =\n  %q\nwant\n  %q", te.sup.args, want)
 			}
 		})
 	}

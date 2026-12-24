@@ -125,6 +125,37 @@ describe("planTransfer", () => {
     expect(two.errors.what).toMatch(/different allowed folders/);
   });
 
+  it.each<[string, string[], string | undefined, string, string]>([
+    ["a drive", ["D:\\"], undefined, "windows", "D"],
+    ["a drive written another way", ["d:/", "E:\\"], undefined, "windows", "D"],
+    ["a network share", ["\\\\nas\\media"], undefined, "windows", "media"],
+    ["the whole disk", ["/"], "/", "linux", "root"],
+    ["an allowed folder inside another", ["/srv", "/srv/photos"], "/srv", "linux", "photos"],
+  ])("copies %s that is an allowed folder", (_name, localRoots, parent, os, name) => {
+    const list = workers.map((w) =>
+      w.id === fx.ids.nas && w.info ? { ...w, info: { ...w.info, localRoots, os } } : w,
+    );
+    const path =
+      os === "windows" ? (localRoots[0] === "d:/" ? "D:\\" : localRoots[0]) : localRoots.at(-1)!;
+    const into = (d: Endpoint) =>
+      planTransfer(
+        src([item(path, true)], parent),
+        { destination: d, workerId: "", conflict: "keep" },
+        list,
+      );
+    expect(into(to(b2, "backup"))).toEqual({
+      errors: {},
+      plan: {
+        workerId: fx.ids.nas,
+        source: { place: nas, path },
+        destination: { place: b2, path: `backup/${name}` },
+        filters: [],
+      },
+    });
+    // Still never into itself.
+    expect(into(to(nas, path)).errors.destination).toMatch(/into itself/);
+  });
+
   it("refuses a folder copied into itself and the items' own folder", () => {
     const s = src([item("/srv/photos/2026", true), item("/srv/photos/README.txt")], "/srv/photos");
     expect(plan(s, to(nas, "/srv/photos/2026")).errors.destination).toBe(

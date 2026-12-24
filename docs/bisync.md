@@ -245,6 +245,11 @@ Which settings the actions run:
   it is the pair's newest run there and its schedule, if any, has not
   changed since. Otherwise the page points to the newer run or to the
   schedule.
+- **Both are checked again when you confirm**, however long the page was
+  open. If the pair has run since, or its schedule no longer allows the
+  action, nothing starts and the page says where to go on; if only the
+  settings that would run changed, the dialog shows the new ones and asks
+  again.
 - **Resync now** always runs for real, also from a dry-run definition: a
   dry run cannot rebuild the pair's state. **Run once anyway** keeps a dry
   run dry: it then reports what it would change past the check.
@@ -379,11 +384,12 @@ copy ([local folders](worker-config.md#local-folders)).
 - **Clocks and modification times.** Change detection and "newer" rely on
   modification times. Keep the machines' clocks right; a clock or time
   zone change can stop a run with "every file changed".
-- **Backends without modification times** (some WebDAV servers): rclone
-  warns, and then tells changes by size only. An edit that keeps a file's
-  size is not noticed, even with checksums, when the two sides have no hash
-  in common. Use a remote with modification times (S3 and R2, B2, SFTP, a
-  worker folder) for two-way syncs.
+- **Remotes on which rclone cannot set modification times** (WebDAV with
+  the vendor Other or SharePoint, some FTP servers): rclone warns, and then
+  tells changes by size only. An edit that keeps a file's size is not
+  noticed, even with checksums, when the two sides have no hash in common.
+  Use a remote with modification times (S3 and R2, B2, SFTP, a worker
+  folder) for two-way syncs.
 - **Upper and lower case.** Windows and macOS file systems ignore case,
   buckets do not. Two files whose names differ only in case
   (`Report.docx`, `report.docx`) can sync into a bucket from Linux but

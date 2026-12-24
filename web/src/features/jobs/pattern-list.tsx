@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 
+import { PathSpaceHint } from "@/components/app/path-space-hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -11,7 +12,7 @@ import {
 } from "@/components/ui/select";
 import { FilterAction } from "@/gen/syncr/v1/link_pb";
 
-/** PatternList edits a list of exclude patterns, one input each. */
+/** PatternList edits a list of restic exclude patterns, one input each; they are used as typed. */
 export function PatternList({
   id,
   value,
@@ -29,26 +30,29 @@ export function PatternList({
   return (
     <div className="flex flex-col gap-2">
       {value.map((p, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <Input
-            id={i === 0 ? id : undefined}
-            aria-label={`Exclude ${noun} ${i + 1}`}
-            className="bg-card font-mono text-[13px]"
-            value={p}
-            placeholder={placeholder}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={`Remove exclude ${noun} ${i + 1}`}
-            onClick={() => onChange(value.filter((_, j) => j !== i))}
-          >
-            <Trash2 aria-hidden />
-          </Button>
+        <div key={i} className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <Input
+              id={i === 0 ? id : undefined}
+              aria-label={`Exclude ${noun} ${i + 1}`}
+              className="bg-card font-mono text-[13px]"
+              value={p}
+              placeholder={placeholder}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove exclude ${noun} ${i + 1}`}
+              onClick={() => onChange(value.filter((_, j) => j !== i))}
+            >
+              <Trash2 aria-hidden />
+            </Button>
+          </div>
+          <PathSpaceHint path={p} />
         </div>
       ))}
       <div>
@@ -75,8 +79,9 @@ export interface FilterRule {
 
 /**
  * FilterRuleList edits rclone filter rules, include or exclude, in order:
- * transfers and two-way syncs use it. help explains them under the title;
- * notice (e.g. that a change needs a resync) and error follow the rules.
+ * transfers and two-way syncs use it. Patterns are used as typed. help
+ * explains them under the title; notice (e.g. that a change needs a
+ * resync) and error follow the rules.
  */
 export function FilterRuleList({
   value,
@@ -100,35 +105,38 @@ export function FilterRuleList({
         {help && <p className="text-xs leading-5 text-muted-foreground">{help}</p>}
       </div>
       {value.map((f, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <Select value={String(f.action)} onValueChange={(v) => set(i, { action: Number(v) })}>
-            <SelectTrigger className="w-32 bg-card" aria-label={`Filter ${i + 1} action`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={String(FilterAction.EXCLUDE)}>Exclude</SelectItem>
-              <SelectItem value={String(FilterAction.INCLUDE)}>Include</SelectItem>
-            </SelectContent>
-          </Select>
-          <Input
-            aria-label={`Filter ${i + 1} pattern`}
-            className="bg-card font-mono text-[13px]"
-            value={f.pattern}
-            placeholder="*.tmp"
-            spellCheck={false}
-            autoComplete="off"
-            aria-invalid={error ? true : undefined}
-            onChange={(e) => set(i, { pattern: e.target.value })}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={`Remove filter ${i + 1}`}
-            onClick={() => onChange(value.filter((_, j) => j !== i))}
-          >
-            <Trash2 aria-hidden />
-          </Button>
+        <div key={i} className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <Select value={String(f.action)} onValueChange={(v) => set(i, { action: Number(v) })}>
+              <SelectTrigger className="w-32 bg-card" aria-label={`Filter ${i + 1} action`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={String(FilterAction.EXCLUDE)}>Exclude</SelectItem>
+                <SelectItem value={String(FilterAction.INCLUDE)}>Include</SelectItem>
+              </SelectContent>
+            </Select>
+            <Input
+              aria-label={`Filter ${i + 1} pattern`}
+              className="bg-card font-mono text-[13px]"
+              value={f.pattern}
+              placeholder="*.tmp"
+              spellCheck={false}
+              autoComplete="off"
+              aria-invalid={error ? true : undefined}
+              onChange={(e) => set(i, { pattern: e.target.value })}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove filter ${i + 1}`}
+              onClick={() => onChange(value.filter((_, j) => j !== i))}
+            >
+              <Trash2 aria-hidden />
+            </Button>
+          </div>
+          <PathSpaceHint path={f.pattern} />
         </div>
       ))}
       <div>

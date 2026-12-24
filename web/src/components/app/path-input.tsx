@@ -1,7 +1,11 @@
 import { FolderOpen } from "lucide-react";
+import { useId } from "react";
 
 import { Input } from "@/components/ui/input";
+import { edgeSpaces } from "@/lib/paths";
 import { cn } from "@/lib/utils";
+
+import { PathSpaceHint } from "./path-space-hint";
 
 /** PathInputProps configures PathInput. */
 export interface PathInputProps extends Omit<React.ComponentProps<"input">, "onChange" | "value"> {
@@ -16,6 +20,11 @@ export interface PathInputProps extends Omit<React.ComponentProps<"input">, "onC
   onBrowse?: () => void;
   /** browseLabel names the browse button (default "Browse"). */
   browseLabel?: string;
+  /**
+   * exact says that the path is used as typed (exactPath): a hint shows
+   * when it starts or ends with a space, which is easy to miss.
+   */
+  exact?: boolean;
 }
 
 /** PathInput edits a path in the monospace face. */
@@ -27,9 +36,12 @@ export function PathInput({
   invalid,
   onBrowse,
   browseLabel = "Browse",
+  exact,
   className,
   ...props
 }: PathInputProps) {
+  const hintId = useId();
+  const hint = exact && edgeSpaces(value) !== undefined;
   return (
     <div className={cn("flex flex-col gap-2", className)}>
       <div
@@ -48,6 +60,9 @@ export function PathInput({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           aria-invalid={invalid || undefined}
+          aria-describedby={
+            [props["aria-describedby"], hint && hintId].filter(Boolean).join(" ") || undefined
+          }
           spellCheck={false}
           autoComplete="off"
           className="h-full min-w-0 flex-1 rounded-none border-0 bg-transparent font-mono text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent"
@@ -65,6 +80,7 @@ export function PathInput({
           </button>
         )}
       </div>
+      {hint && <PathSpaceHint id={hintId} path={value} />}
       {suggestions && suggestions.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">Allowed folders:</span>

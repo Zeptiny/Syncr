@@ -146,6 +146,20 @@ export interface DocAnchors {
     | "docs"
     | "fixes"
     | "known-limitations";
+  "releases/v2.6.0":
+    | "upgrade"
+    | "what-changes-for-existing-jobs"
+    | "whats-new"
+    | "google-drive"
+    | "dashboard-and-job-list"
+    | "api"
+    | "fixes"
+    | "security"
+    | "backups-restores-and-syncs"
+    | "jobs-and-workers"
+    | "notifications"
+    | "web-ui"
+    | "known-limitations";
   "remotes":
     | "the-types-you-know-from-22"
     | "amazon-s3-and-compatible"
@@ -173,7 +187,7 @@ export interface DocAnchors {
     | "databases-and-running-applications-hooks"
     | "windows-volume-snapshots-vss"
     | "back-up-a-folder-of-a-remote"
-    | "ftp-sources"
+    | "ftp-and-webdav-sources"
     | "skipping-files"
     | "snapshots-of-a-remote"
     | "one-worker-per-backup-of-a-remote"
@@ -280,6 +294,7 @@ export const DOC_TITLES: Record<DocPage, string> = {
   "releases/v2.3.0": "Syncr 2.3.0",
   "releases/v2.4.0": "Syncr 2.4.0",
   "releases/v2.5.0": "Syncr 2.5.0",
+  "releases/v2.6.0": "Syncr 2.6.0",
   "remotes": "Remotes",
   "restic": "Restic backups",
   "schedules": "Schedules",

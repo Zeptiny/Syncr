@@ -132,6 +132,7 @@ export function DestinationPicker({
             Folder
           </Label>
           <PathInput
+            exact
             id={`${id}-path`}
             value={value.path}
             onChange={(path) => onChange({ ...value, path })}

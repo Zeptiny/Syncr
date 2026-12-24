@@ -119,6 +119,39 @@ func TestDataDeleterPick(t *testing.T) {
 	}
 }
 
+// TestDataDeleterPicksByTheRemotesFeatures: a worker that refuses the
+// remote's backend cannot delete the data on it, and finding that out from
+// the failed job leaves the repository's schedules paused.
+func TestDataDeleterPicksByTheRemotesFeatures(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, tt := range []struct {
+		name string
+		add  func(*testing.T, *fakeRemotes) domain.RemoteID
+		drop string
+	}{
+		{"ftp", func(t *testing.T, f *fakeRemotes) domain.RemoteID { return f.typed(t, "ftp") }, link.FeatureRcloneFTP},
+		{"crypt", func(_ *testing.T, f *fakeRemotes) domain.RemoteID { return f.crypt(f.s3("bucket"), "vault") }, link.FeatureRcloneCrypt},
+		{"crypt over ftp", func(t *testing.T, f *fakeRemotes) domain.RemoteID { return f.crypt(f.typed(t, "ftp"), "vault") }, link.FeatureRcloneFTP},
+	} {
+		e := newEnv(t)
+		d := newDeleter(t, e, jobkind.Transfer{}, deleteKind{})
+		remote := tt.add(t, e.remotes)
+		old := e.workers.add("a-old", domain.WorkerOnline, infoWithout(tt.drop))
+		if _, err := d.Pick(ctx, alice.UserID, remote, domain.WorkerID{}); !errors.Is(err, probe.ErrNoWorker) {
+			t.Errorf("%s: only an outdated worker: %v", tt.name, err)
+		}
+		if _, err := d.Pick(ctx, alice.UserID, remote, old); !errors.Is(err, domain.ErrFailedPrecondition) {
+			t.Errorf("%s: an outdated worker was accepted: %v", tt.name, err)
+		}
+		able := e.workers.add("b-current", domain.WorkerOnline, current())
+		e.jobs.unfinished[able] = 5
+		if got, err := d.Pick(ctx, alice.UserID, remote, domain.WorkerID{}); err != nil || got != able {
+			t.Errorf("%s: picked %v, %v; want the worker that can", tt.name, got, err)
+		}
+	}
+}
+
 func TestDataDeleterStart(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

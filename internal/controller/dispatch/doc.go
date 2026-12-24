@@ -90,7 +90,7 @@
 //	queued, not waiting on a concurrency key, the Hello of
 //	  the current epoch stored, the epoch not stopping        StartJob{job_id, spec}, id "start:<job>"
 //	queued, an older unfinished job shares one of its keys    none (see Concurrency keys)
-//	queued, no Hello of the current epoch yet                 none (see below)
+//	queued, no Hello of the current epoch yet                 none, or SendHello (see below)
 //	queued, the current epoch is stopping                     none (see Shutdown)
 //	dispatched/running in the current epoch, cancel requested,
 //	  CancelJob not acked in this epoch                        CancelJob, id "cancel:<job>"
@@ -115,9 +115,17 @@
 // The dispatcher decides nothing from it: StartJob and probe commands wait
 // (the job stays queued, nothing fails) until the Hello of the current
 // epoch is stored, and storing it wakes the poll that was held back.
-// CancelJob commands do not wait. A process whose Hello never arrives keeps
-// its jobs queued until the dispatch timeout fails them (see Timeouts) and
-// its probes until they time out.
+// CancelJob commands do not wait.
+//
+// A Hello that was acked is gone from the worker's outbox. If the
+// controller's record of the worker never saw it (the worker was registered
+// again without a restart, or the database restored from before the process
+// started), it would never come. So when a worker reports in its epoch
+// without a Hello, now or before, the dispatcher asks for it: SendHello, id
+// "hello", until it is acked. A worker that does not know the command acks
+// it and does nothing. It keeps its jobs queued until the dispatch timeout
+// fails them (see Timeouts) and its probes until they time out, and must be
+// restarted.
 //
 // A queued job never has a cancel request (canceling a queued job
 // finishes it at once, and a re-queue of a job with a cancel request
@@ -262,6 +270,9 @@
 //	                               at least CancelGrace ago              delivered)
 //	Config.LostAfter (1h)        dispatched/running, cancel requested  cancelled
 //	Config.LostAfter (1h)        dispatched/running, no cancel request interrupted, worker_lost (notifier called)
+//
+// The jobs of a removed worker end with its removal (worker_removed). Those
+// that a crash or an error left behind end at the next ExpireLost.
 //
 // If the worker comes back with the same epoch, nothing special happens:
 // its late JobStarted, Progress and JobResult events find a finished job

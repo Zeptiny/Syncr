@@ -153,6 +153,8 @@ func Run(t *testing.T, open func(t *testing.T) Store) {
 		// Milestone 5: concurrency keys.
 		{"JobConcurrencyKeys", testJobConcurrencyKeys},
 		{"JobBlockers", testJobBlockers},
+		{"JobKeysOrderIsCreationOrder", testJobKeysOrderIsCreationOrder},
+		{"JobKeysConcurrentCreate", testJobKeysConcurrentCreate},
 		{"JobQueuedIsKeyAware", testJobQueuedIsKeyAware},
 		{"JobWorkersWaitingOnKeys", testJobWorkersWaitingOnKeys},
 
@@ -265,9 +267,15 @@ func newJob(t *testing.T, n int, w domain.WorkerID) jobs.Job {
 func mustCreateJob(t *testing.T, s Store, j jobs.Job) {
 	t.Helper()
 	ensureUser(t, s, j.OwnerID)
-	if err := s.CreateJob(context.Background(), j); err != nil {
+	if _, err := s.CreateJob(context.Background(), j); err != nil {
 		t.Fatalf("CreateJob: %v", err)
 	}
+}
+
+// createJobErr creates j and returns only the error.
+func createJobErr(s Store, j jobs.Job) error {
+	_, err := s.CreateJob(context.Background(), j)
+	return err
 }
 
 // ensureUser creates a user with id unless it exists.
@@ -351,7 +359,7 @@ func testWorkerRenameRemove(t *testing.T, s Store) {
 	wantErr(t, "SetWorkerInfo(removed)", s.SetWorkerInfo(ctx, w.ID, "", workers.Info{}), domain.ErrNotFound)
 	wantErr(t, "TouchWorker(removed)", s.TouchWorker(ctx, w.ID, t0()), domain.ErrNotFound)
 	// And jobs cannot be created for them.
-	wantErr(t, "CreateJob(removed worker)", s.CreateJob(ctx, newJob(t, 1, w.ID)), domain.ErrNotFound)
+	wantErr(t, "CreateJob(removed worker)", createJobErr(s, newJob(t, 1, w.ID)), domain.ErrNotFound)
 }
 
 func testWorkerEpochCAS(t *testing.T, s Store) {
@@ -650,12 +658,20 @@ func testJobCreateGet(t *testing.T, s Store) {
 	j := newJob(t, 1, w.ID)
 	j.SearchText = "rclone_transfer\ncopy\n/data"
 	j.TimeLimit = time.Minute // stored as given, as every field
-	mustCreateJob(t, s, j)
-	wantErr(t, "duplicate CreateJob", s.CreateJob(ctx, j), domain.ErrAlreadyExists)
-	wantErr(t, "CreateJob(unknown worker)", s.CreateJob(ctx, newJob(t, 2, workerID(t, 9))), domain.ErrNotFound)
+	ensureUser(t, s, j.OwnerID)
+	created, err := s.CreateJob(ctx, j)
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	// It returns the job as stored.
+	if read, err := s.GetJob(ctx, j.ID); err != nil || !reflect.DeepEqual(created, read) {
+		t.Errorf("CreateJob returned %+v, GetJob %+v, %v", created, read, err)
+	}
+	wantErr(t, "duplicate CreateJob", createJobErr(s, j), domain.ErrAlreadyExists)
+	wantErr(t, "CreateJob(unknown worker)", createJobErr(s, newJob(t, 2, workerID(t, 9))), domain.ErrNotFound)
 	orphan := newJob(t, 3, w.ID)
 	orphan.OwnerID = userID(t, 99)
-	wantErr(t, "CreateJob(unknown owner)", s.CreateJob(ctx, orphan), domain.ErrNotFound)
+	wantErr(t, "CreateJob(unknown owner)", createJobErr(s, orphan), domain.ErrNotFound)
 	if _, err := s.GetJob(ctx, orphan.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("a job without owner was stored: %v", err)
 	}
@@ -682,6 +698,7 @@ func testJobUpdateVersioned(t *testing.T, s Store) {
 	next.Error = jobs.JobError{Code: "c", Message: "m"}
 	next.Warnings, next.Output, next.ExitCode, next.Requeues = []string{"w"}, []byte{1}, 3, 2
 	next.CancelRequestedAt = t0().Add(2 * time.Second)
+	next.FinishedAt, next.EndedAt = t0().Add(3*time.Second), t0().Add(4*time.Second)
 	next.TimeLimit = 6*time.Hour + time.Nanosecond
 	next.HookRuns = testHookRuns()
 	// Immutable fields are never written.
@@ -693,11 +710,12 @@ func testJobUpdateVersioned(t *testing.T, s Store) {
 	}
 	if stored.Version != 2 || stored.Status != domain.JobDispatched || stored.Epoch != "e" || stored.Stats.Bytes != 1<<40 ||
 		stored.Error.Code != "c" || stored.Requeues != 2 || stored.ExitCode != 3 || !stored.CancelRequestedAt.Equal(t0().Add(2*time.Second)) ||
+		!stored.FinishedAt.Equal(next.FinishedAt) || !stored.EndedAt.Equal(next.EndedAt) ||
 		stored.TimeLimit != 6*time.Hour+time.Nanosecond {
 		t.Errorf("UpdateJob returned %+v", stored)
 	}
-	if got, err := s.GetJob(ctx, j.ID); err != nil || got.TimeLimit != 6*time.Hour+time.Nanosecond {
-		t.Errorf("GetJob after UpdateJob: time limit %v, %v", got.TimeLimit, err)
+	if got, err := s.GetJob(ctx, j.ID); err != nil || got.TimeLimit != 6*time.Hour+time.Nanosecond || !got.EndedAt.Equal(next.EndedAt) {
+		t.Errorf("GetJob after UpdateJob: time limit %v, ended %v, %v", got.TimeLimit, got.EndedAt, err)
 	}
 	// The hook runs are stored as given, in their order: every field, with
 	// text that is not ASCII and the worker's time to the nanosecond.
@@ -837,7 +855,7 @@ func jobIDs(js []jobs.Job) []domain.JobID {
 }
 
 // testJobListFilters covers the filters that need no remotes: owner,
-// kinds, query and the creation time range, alone and combined with the
+// kinds, query and the creation and finish time ranges, alone and combined with the
 // others and the keyset cursor.
 func testJobListFilters(t *testing.T, s Store) {
 	ctx := context.Background()
@@ -867,6 +885,9 @@ func testJobListFilters(t *testing.T, s Store) {
 		mustCreateJob(t, s, j)
 		if sp.status != domain.JobQueued {
 			j.Status = sp.status
+			// The other way round than their creation: job 1 at 58 minutes,
+			// 2 at 57, 3 at 56.
+			j.FinishedAt = t0().Add(time.Duration(58-i) * time.Minute)
 			if _, err := s.UpdateJob(ctx, j); err != nil {
 				t.Fatal(err)
 			}
@@ -900,6 +921,11 @@ func testJobListFilters(t *testing.T, s Store) {
 		{"created before (exclusive)", jobs.ListFilter{CreatedBefore: t0().Add(time.Minute)}, n(1)},
 		{"created range", jobs.ListFilter{CreatedAfter: t0().Add(time.Minute), CreatedBefore: t0().Add(4 * time.Minute)}, n(4, 3, 2)},
 		{"empty range", jobs.ListFilter{CreatedAfter: t0().Add(time.Hour), CreatedBefore: t0()}, nil},
+		{"finished after (inclusive)", jobs.ListFilter{FinishedAfter: t0().Add(57 * time.Minute)}, n(2, 1)},
+		{"finished before (exclusive)", jobs.ListFilter{FinishedBefore: t0().Add(57 * time.Minute)}, n(3)},
+		{"finished range", jobs.ListFilter{FinishedAfter: t0().Add(57 * time.Minute), FinishedBefore: t0().Add(58 * time.Minute)}, n(2)},
+		{"finished leaves out unfinished jobs", jobs.ListFilter{FinishedAfter: t0()}, n(3, 2, 1)},
+		{"finished and created", jobs.ListFilter{FinishedAfter: t0(), CreatedAfter: t0().Add(time.Minute), OwnerID: alice}, n(3)},
 		{"owner and worker", jobs.ListFilter{OwnerID: alice, WorkerID: w1.ID}, n(4, 1)},
 		{"owner and status", jobs.ListFilter{OwnerID: alice, Statuses: []domain.JobStatus{domain.JobSucceeded}}, n(3, 1)},
 		{"owner, kind and query", jobs.ListFilter{OwnerID: alice, Kinds: []string{"rclone_transfer"}, Query: "photos"}, n(1)},
@@ -1056,7 +1082,7 @@ func testJobRemotes(t *testing.T, s Store) {
 	// A missing remote fails the whole insert: no job, no remote rows.
 	bad := newJob(t, 5, w.ID)
 	bad.RemoteIDs = []domain.RemoteID{r1, remoteID(t, 99)}
-	wantErr(t, "CreateJob(unknown remote)", s.CreateJob(ctx, bad), domain.ErrNotFound)
+	wantErr(t, "CreateJob(unknown remote)", createJobErr(s, bad), domain.ErrNotFound)
 	if _, err := s.GetJob(ctx, bad.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("a job with an unknown remote was stored: %v", err)
 	}

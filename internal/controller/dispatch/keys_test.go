@@ -120,6 +120,33 @@ func TestConcurrencyKeysSerializeAcrossWorkers(t *testing.T) {
 	}
 }
 
+// TestConcurrencyKeysHoldWhenTheClockMovesBack: a job created after the
+// controller's clock was set back does not start beside the running job
+// that holds its key.
+func TestConcurrencyKeysHoldWhenTheClockMovesBack(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	w1, w2 := e.newFakeWorker(e.enroll("one")), e.newFakeWorker(e.enroll("two"))
+	w1.report()
+	w2.report()
+	head := e.runKeyed(w1.id, "restic-repo:a")
+	w1.poll()
+	w1.report()
+	w1.start(head.ID.String())
+	w1.report()
+
+	e.clock.Advance(-2 * time.Second)
+	second := e.runKeyed(w2.id, "restic-repo:a")
+	if got := started(w2.poll()); len(got) != 0 {
+		t.Fatalf("worker two starts %v while the head runs", got)
+	}
+	w1.finish(head.ID.String(), syncrv1.JobResultStatus_JOB_RESULT_STATUS_SUCCEEDED, nil)
+	w1.report()
+	if got, want := started(w2.poll()), []string{second.ID.String()}; !slices.Equal(got, want) {
+		t.Fatalf("after the head finished worker two starts %v, want %v", got, want)
+	}
+}
+
 // TestWaitingKeyedJobDoesNotTimeOut: the dispatch timeout of a job behind
 // an older sharer starts when it becomes the head.
 func TestWaitingKeyedJobDoesNotTimeOut(t *testing.T) {
@@ -151,6 +178,41 @@ func TestWaitingKeyedJobDoesNotTimeOut(t *testing.T) {
 		t.Fatalf("before a full timeout as head: ExpireQueued = %d, %v", n, err)
 	}
 	e.clock.Advance(2 * time.Minute)
+	if n, err := e.disp.ExpireQueued(context.Background()); err != nil || n != 1 {
+		t.Fatalf("after a full timeout as head: ExpireQueued = %d, %v", n, err)
+	}
+	if got := e.job(waiter.ID); got.Status != domain.JobFailed || got.Error.Code != jobs.CodeDispatchTimeout {
+		t.Fatalf("waiter = %s %q", got.Status, got.Error.Code)
+	}
+}
+
+// TestWaitingKeyedJobGetsItsTimeAfterALateResult: the timeout of a job
+// behind another one starts when the controller learned of the other's end,
+// not at the time its worker reports: that may be hours ago, because the
+// worker was offline since or because its clock is wrong.
+func TestWaitingKeyedJobGetsItsTimeAfterALateResult(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	w := e.newFakeWorker(e.enroll("one"))
+	w.report()
+	head := e.runKeyed(w.id, "restic-repo:a")
+	waiter := e.runKeyed(w.id, "restic-repo:a")
+	w.poll()
+	w.report()
+	w.start(head.ID.String())
+	w.report()
+
+	// The head ends now, by the worker's clock; the result arrives later.
+	w.finish(head.ID.String(), syncrv1.JobResultStatus_JOB_RESULT_STATUS_SUCCEEDED, nil)
+	e.clock.Advance(e.cfg.DispatchTimeout + time.Minute)
+	w.report()
+	if got := e.job(head.ID); got.Status != domain.JobSucceeded || !got.FinishedAt.Before(got.EndedAt) {
+		t.Fatalf("head = %s, finished %v, ended %v", got.Status, got.FinishedAt, got.EndedAt)
+	}
+	if n, err := e.disp.ExpireQueued(context.Background()); err != nil || n != 0 {
+		t.Fatalf("right after the result: ExpireQueued = %d, %v; want the waiter to get its full time", n, err)
+	}
+	e.clock.Advance(e.cfg.DispatchTimeout + time.Second)
 	if n, err := e.disp.ExpireQueued(context.Background()); err != nil || n != 1 {
 		t.Fatalf("after a full timeout as head: ExpireQueued = %d, %v", n, err)
 	}

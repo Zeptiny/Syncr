@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Zeptiny/Syncr/internal/app/contacts"
 	"github.com/Zeptiny/Syncr/internal/app/schedules"
 	"github.com/Zeptiny/Syncr/internal/app/workers"
 	"github.com/Zeptiny/Syncr/internal/domain"
@@ -465,27 +466,7 @@ func TestRunUpdateLocksScheduleFirst(t *testing.T) {
 		})
 		done <- err
 	}()
-	// Wait until the auto-pause waits for a lock.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting int
-		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("UpdateRun did not wait for the schedule's lock: %v", err)
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("UpdateRun never waited for the schedule's lock")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntilBlocked(t, s, done, "UpdateRun")
 	// The waiting auto-pause holds no lock on the run.
 	if _, err := pause.Exec(ctx, `SELECT 1 FROM schedule_runs WHERE id = $1 FOR UPDATE NOWAIT`, pgID(r.ID)); err != nil {
 		t.Fatalf("the run is locked while UpdateRun waits for its schedule: %v", err)
@@ -509,5 +490,85 @@ func TestRunUpdateLocksScheduleFirst(t *testing.T) {
 	_, err = s.UpdateRun(ctx, schedules.RunUpdate{ID: domain.NewScheduleRunID(), From: schedules.RunPending, To: schedules.RunMissed, At: schedT0})
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("UpdateRun(missing) = %v", err)
+	}
+}
+
+// waitUntilBlocked waits until the store call what, whose result comes on
+// done, waits for a lock in Postgres. s's database has no other callers.
+func waitUntilBlocked(t *testing.T, s *Store, done <-chan error, what string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting int
+		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("%s did not wait for a lock: %v", what, err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never waited for a lock", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestScheduleUpdateLocksContactsFirst checks the lock order of
+// UpdateSchedule and DeleteContact: the contact before its links. While the
+// contact's delete holds the contact, an update of a schedule linked to it
+// waits without holding the link, so the delete goes on instead of
+// deadlocking.
+func TestScheduleUpdateLocksContactsFirst(t *testing.T) {
+	t.Parallel()
+	s := newMigratedStore(t)
+	ctx := context.Background()
+	sc := schedTestFixture(t, s, "lock order")
+	c := contacts.Contact{
+		ID: domain.NewContactID(), OwnerID: sc.OwnerID, Name: "ops", Type: "webhook", Enabled: true,
+		CreatedAt: schedT0, UpdatedAt: schedT0, Version: 1,
+	}
+	if err := s.CreateContact(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	sc.Contacts = []schedules.ContactLink{{ContactID: c.ID, Events: domain.EventSet{domain.EventFailed}}}
+	if err := s.CreateSchedule(ctx, sc); err != nil {
+		t.Fatal(err)
+	}
+	// DeleteContact, stopped after it locked the contact and before the
+	// cascade deletes the links.
+	del, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = del.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := del.Exec(ctx, `SELECT 1 FROM contacts WHERE id = $1 FOR UPDATE`, pgID(c.ID)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.UpdateSchedule(ctx, sc, false)
+		done <- err
+	}()
+	waitUntilBlocked(t, s, done, "UpdateSchedule")
+	if _, err := del.Exec(ctx, `SELECT 1 FROM schedule_contacts WHERE contact_id = $1 FOR UPDATE NOWAIT`, pgID(c.ID)); err != nil {
+		t.Fatalf("the link is locked while UpdateSchedule waits for the contact: %v", err)
+	}
+	if _, err := del.Exec(ctx, `DELETE FROM contacts WHERE id = $1`, pgID(c.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := del.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("UpdateSchedule after the contact's delete = %v, want ErrNotFound", err)
+	}
+	if got, err := s.GetSchedule(ctx, sc.ID); err != nil || got.Version != sc.Version || len(got.Contacts) != 0 {
+		t.Errorf("schedule = version %d, contacts %v, %v; want it unchanged but for the link", got.Version, got.Contacts, err)
 	}
 }

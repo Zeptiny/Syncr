@@ -255,7 +255,7 @@ func testScheduleReferences(t *testing.T, s Store) {
 	j := newJob(t, 1, w.ID)
 	j.ScheduleID = scheduleID(t, 99)
 	ensureUser(t, s, j.OwnerID)
-	wantErr(t, "CreateJob(unknown schedule)", s.CreateJob(ctx, j), domain.ErrNotFound)
+	wantErr(t, "CreateJob(unknown schedule)", createJobErr(s, j), domain.ErrNotFound)
 	j.ScheduleID = linked.ID
 	mustCreateJob(t, s, j)
 	mustCreateJob(t, s, newJob(t, 2, w.ID))

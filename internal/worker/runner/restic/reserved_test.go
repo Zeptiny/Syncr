@@ -45,11 +45,11 @@ func newReservedEnv(t *testing.T) *reservedEnv {
 	return re
 }
 
-// keepOutFlags returns the --exclude and --exclude-if-present flags of
-// the last restic run.
+// keepOutFlags returns the --exclude (patternArgs) and --exclude-if-present
+// flags of the last restic run, in that order.
 func keepOutFlags(te *testEnv) []string {
 	var out []string
-	for _, a := range te.sup.spec.Args {
+	for _, a := range te.sup.args {
 		if strings.HasPrefix(a, "--exclude") {
 			out = append(out, a)
 		}
@@ -73,16 +73,18 @@ func TestBackupLeavesReservedOut(t *testing.T) {
 	}{
 		{re.local("srv"), nil},
 		{re.local("var"), []string{"--exclude-if-present=.syncr-data"}},
-		{re.local(), []string{"--exclude-if-present=.syncr-data",
+		{re.local(), []string{
 			"--exclude=" + includePattern(filepath.Join(re.local(), "etc[1]", "worker.yaml"), "linux"),
-			"--exclude=" + includePattern(re.tools, "linux")}},
+			"--exclude=" + includePattern(re.tools, "linux"), "--exclude-if-present=.syncr-data"}},
 	} {
 		re.sup.exited(0)
 		re.sup.stdout = fixture(t, "backup_summary.out")
-		if _, _, err := re.run(backupSpec(remoteRepo(), &syncrv1.ResticBackup{Paths: []string{tt.path}})); err != nil {
+		// The user's own patterns come first: "!" would take back an
+		// exclude before it.
+		if _, _, err := re.run(backupSpec(remoteRepo(), &syncrv1.ResticBackup{Paths: []string{tt.path}, Excludes: []string{"!*"}})); err != nil {
 			t.Fatal(err)
 		}
-		if got := keepOutFlags(re.testEnv); !slices.Equal(got, tt.want) {
+		if got := keepOutFlags(re.testEnv); !slices.Equal(got, append([]string{"--exclude=!*"}, tt.want...)) {
 			t.Errorf("backup of %s: flags %q, want %q", tt.path, got, tt.want)
 		}
 	}

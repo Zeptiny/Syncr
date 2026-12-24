@@ -97,6 +97,9 @@ type Service struct {
 
 	mu       sync.Mutex
 	sessions map[domain.WorkerID]*session
+	// released holds the removed workers found without unfinished jobs.
+	// They get no new ones, so ExpireLost does not look at them again.
+	released map[domain.WorkerID]bool
 }
 
 // New returns a Service.
@@ -123,6 +126,7 @@ func New(d Deps, cfg Config) (*Service, error) {
 		jobs: d.Jobs, workers: d.Workers, specs: d.Specs, probes: d.Probes, clock: d.Clock, hub: d.Hub, log: log, cfg: cfg,
 		started:  d.Clock.Now(),
 		sessions: make(map[domain.WorkerID]*session),
+		released: make(map[domain.WorkerID]bool),
 	}, nil
 }
 
@@ -151,6 +155,12 @@ type session struct {
 	// commands because the Hello of epoch was not stored yet; storing it
 	// then wakes the worker's long poll.
 	awaitsHello bool
+	// lacksHello is set when the worker reported in this epoch without its
+	// Hello being, or having been, stored: the worker's outbox no longer
+	// holds it (the controller's record is newer than the process, or was
+	// restored from before it). commands then asks for it again until the
+	// worker acks (helloAcked) or the Hello is stored.
+	lacksHello, helloAcked bool
 	// stopping is set once epoch reported a job stopped by its shutdown
 	// (a JobResult with code WORKER_SHUTDOWN): the process never takes a
 	// job again, so no job is dispatched to it (see Shutdown in the
@@ -164,6 +174,7 @@ func (s *session) reset(epoch string) {
 	s.orphans = nil
 	s.saturated = false
 	s.awaitsHello = false
+	s.lacksHello, s.helloAcked = false, false
 	s.stopping = false
 }
 

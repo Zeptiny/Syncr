@@ -24,7 +24,7 @@ export function NewContactPage({ type }: { type?: string }) {
   const create = useMutation(ContactService.method.createContact);
   const chosen = type ? channels.data?.channels.find((c) => c.id === type) : undefined;
 
-  if (channels.error)
+  if (channels.error && !channels.data)
     return <ErrorState error={channels.error} onRetry={() => void channels.refetch()} />;
 
   if (!chosen) {

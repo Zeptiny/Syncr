@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { docTarget, HelpLink, type DocTarget } from "@/features/docs/doc-link";
 import { JobService, type RunJobRequestSchema, type Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
+import { useBusy } from "@/hooks/use-busy";
 import { formatBytes } from "@/lib/format";
 import { invalidateService } from "@/lib/invalidate";
 import { isOnline } from "@/lib/workers";
@@ -80,23 +81,23 @@ export function useRunMaintenance(onOpenChange: (open: boolean) => void) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const run = useMutation(JobService.method.runJob);
+  const { busy, run: once } = useBusy();
   const [errors, setErrors] = useState<MaintenanceErrors>({});
-  const submit = async (req: MessageInitShape<typeof RunJobRequestSchema>, queued: string) => {
-    setErrors({});
-    try {
-      const res = await run.mutateAsync(req);
-      await Promise.all([
-        invalidateService(queryClient, JobService),
-        invalidateService(queryClient, ResticService),
-      ]);
-      toast.success(queued);
-      onOpenChange(false);
-      if (res.job) await navigate({ to: "/jobs/$jobId", params: { jobId: res.job.id } });
-    } catch (err) {
-      setErrors(maintenanceErrors(err));
-    }
-  };
-  return { errors, setErrors, submit, pending: run.isPending };
+  const submit = (req: MessageInitShape<typeof RunJobRequestSchema>, queued: string) =>
+    once(async () => {
+      setErrors({});
+      try {
+        const res = await run.mutateAsync(req);
+        void invalidateService(queryClient, JobService);
+        void invalidateService(queryClient, ResticService);
+        toast.success(queued);
+        onOpenChange(false);
+        if (res.job) await navigate({ to: "/jobs/$jobId", params: { jobId: res.job.id } });
+      } catch (err) {
+        setErrors(maintenanceErrors(err));
+      }
+    });
+  return { errors, setErrors, submit, pending: busy };
 }
 
 /**

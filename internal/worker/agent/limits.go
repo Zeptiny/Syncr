@@ -22,7 +22,8 @@ const outputSlack = 64
 //
 //   - restic_snapshots keeps the newest snapshots (by time) that fit, in
 //     their original order;
-//   - restic_forget keeps the first removed snapshot IDs that fit;
+//   - restic_forget keeps the first removed snapshot IDs that fit, and its count of
+//     the others;
 //   - any other output is dropped.
 //
 // out itself is never modified.
@@ -68,7 +69,8 @@ func limitOutput(out *syncrv1.JobOutput, maxBytes int) (*syncrv1.JobOutput, stri
 			used += sz
 			n++
 		}
-		return &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticForget{ResticForget: &syncrv1.ResticForgetOutput{RemovedSnapshotIds: slices.Clone(ids[:n])}}},
+		cut := &syncrv1.ResticForgetOutput{RemovedSnapshotIds: slices.Clone(ids[:n]), KeptCount: o.ResticForget.GetKeptCount()}
+		return &syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticForget{ResticForget: cut}},
 			fmt.Sprintf("output truncated: listing %d of %d removed snapshots (the full list exceeds %d bytes)", n, len(ids), maxBytes)
 	default:
 		return nil, fmt.Sprintf("output dropped: %d bytes exceed the limit of %d bytes", size, maxBytes)

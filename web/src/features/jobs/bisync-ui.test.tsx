@@ -1,5 +1,6 @@
-import { create } from "@bufbuild/protobuf";
+import { clone, create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import type { Transport } from "@connectrpc/connect";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -7,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { JobSchema, JobStatus, type RunJobRequest } from "@/gen/syncr/v1/api_pb";
 import {
   BisyncConflictLoser,
+  BisyncResyncMode,
   BisyncResyncReason,
   FilterAction,
   FilterRuleSchema,
@@ -24,6 +26,21 @@ import { emptyDefinition } from "./definition";
 import { emptySchedule, validateSchedule } from "../schedules/model";
 
 const now = Date.now();
+
+/**
+ * freshAnswers gives each answer of a mock API as a message of its own:
+ * the mock hands out its live objects, which a test then changes under the
+ * page.
+ */
+function freshAnswers(t: Transport): Transport {
+  return {
+    unary: async (method, ...rest) => {
+      const res = await t.unary(method, ...rest);
+      return { ...res, message: clone(method.output, res.message) };
+    },
+    stream: (method, ...rest) => t.stream(method, ...rest),
+  };
+}
 
 // These tests drive whole pages through the router, which is slow under a
 // parallel run.
@@ -112,6 +129,62 @@ describe("two-way sync pages", { timeout: 30_000 }, () => {
     await waitFor(() => expect(api.of<RunJobRequest>("RunJob")).toHaveLength(1));
     expect(api.of<RunJobRequest>("RunJob")[0].definition?.operation).toMatchObject({
       value: { resync: false, force: true },
+    });
+  });
+
+  it("runs nothing once a newer run of the pair exists, however old the page is", async () => {
+    const user = userEvent.setup();
+    const api = bisyncApi(now);
+    const failed = api.failed(JobErrorCode.SAFETY_ABORT);
+    renderApp(`/jobs/${failed.id}`, api.transport);
+    await user.click(await screen.findByRole("button", { name: "Run once anyway" }));
+    const dialog = await screen.findByRole("alertdialog");
+    // The schedule runs the pair again while the page and its dialog are open.
+    const newer = clone(JobSchema, failed);
+    newer.id = "job-newer";
+    newer.status = JobStatus.SUCCEEDED;
+    newer.error = undefined;
+    newer.createdAt = timestampFromMs(now + 60_000);
+    api.jobs.unshift(newer);
+    await user.click(within(dialog).getByRole("button", { name: "Run once anyway" }));
+
+    expect(
+      await screen.findByText(/A newer run of this pair exists on this worker/, { selector: "p" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Nothing was started")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("link", { name: "open it" })).toHaveAttribute(
+      "href",
+      "/jobs/job-newer",
+    );
+    expect(screen.queryByRole("button", { name: "Run once anyway" })).not.toBeInTheDocument();
+    expect(api.of("RunJob")).toHaveLength(0);
+  });
+
+  it("asks again when the schedule changed while its dialog was open", async () => {
+    const user = userEvent.setup();
+    const api = bisyncApi(now);
+    // The schedule's last run stopped and needs a resync.
+    const last = api.jobs.find((j) => j.id === api.schedule.lastRun?.jobId)!;
+    last.error!.code = JobErrorCode.RESYNC_REQUIRED;
+    // The answers are messages of their own, as over the network.
+    const transport = freshAnswers(api.transport);
+    renderApp(`/schedules/${bisyncMock.ids.schedule}`, transport);
+    await user.click(await screen.findByRole("button", { name: "Resync now" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("the newer copy is kept");
+    bisyncOf(api.schedule.definition)!.options!.resyncMode = BisyncResyncMode.PATH1;
+    await user.click(within(dialog).getByRole("button", { name: "Resync now" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "The schedule was changed just now",
+    );
+    expect(dialog).toHaveTextContent("Folder A's copy is kept");
+    expect(api.of("RunJob")).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "Resync now" }));
+    await waitFor(() => expect(api.of<RunJobRequest>("RunJob")).toHaveLength(1));
+    expect(api.of<RunJobRequest>("RunJob")[0].definition?.operation).toMatchObject({
+      value: { resync: true, options: { resyncMode: BisyncResyncMode.PATH1 } },
     });
   });
 

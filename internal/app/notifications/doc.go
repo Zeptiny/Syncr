@@ -35,12 +35,15 @@
 // A temporary failure is retried after min(1h, 30s * 2^(attempt-1)) with
 // jitter in [d/2, d], or after the target's RetryAfter (capped at 1h). A
 // permanent failure, or Attempts reaching MaxAttempts, makes the delivery
-// dead; Retry queues a dead one again with its attempts reset. Delivered
+// dead; Retry queues a dead one again with its attempts reset. The first
+// attempts (partialAfter) also wait for recipients that the target refuses
+// only for now; the later ones, and the last, send to the others. Delivered
 // and dead deliveries older than Config.Retention are purged.
 //
 // # Delivery outcomes
 //
-//   - Accepted by the channel: delivered (LastError cleared).
+//   - Accepted by the channel: delivered (LastError cleared, or, after a
+//     Partial *notify.SendError, naming the recipients that were refused).
 //   - A permanent *notify.SendError, credentials that cannot be decrypted,
 //     an unknown channel type or an unreadable payload: dead at once.
 //   - Anything else is temporary: pending again after the backoff, or dead

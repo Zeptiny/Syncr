@@ -11,10 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createJob = `-- name: CreateJob :execrows
+const createJob = `-- name: CreateJob :one
 INSERT INTO jobs (
     id, worker_id, owner_id, kind, status, definition, search_text, epoch, cancel_requested_at,
-    created_at, queued_at, dispatched_at, started_at, finished_at, requeues,
+    created_at, queued_at, dispatched_at, started_at, finished_at, ended_at, requeues,
     stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks,
     stat_deletes, stat_renames, stat_errors, stat_elapsed_ns,
     error_code, error_message, warnings, exit_code, output, version, schedule_id,
@@ -24,19 +24,25 @@ SELECT
     $1::uuid, $2::uuid, $3::uuid, $4::text,
     $5::text, $6::jsonb, $7::text, $8::text,
     $9::timestamptz,
-    $10::timestamptz, $11::timestamptz,
-    $12::timestamptz, $13::timestamptz,
-    $14::timestamptz, $15::integer,
-    $16::bigint, $17::bigint, $18::bigint,
-    $19::bigint, $20::bigint, $21::bigint,
-    $22::bigint, $23::bigint, $24::bigint,
-    $25::text, $26::text, $27::text[],
-    $28::integer, $29::bytea, $30::bigint,
-    $31::uuid, $32::uuid, $33::uuid,
-    $34::text[], $35::bigint, $36::jsonb
+    GREATEST($10::timestamptz, (
+        SELECT max(o.created_at) + interval '1 microsecond' FROM jobs o
+        WHERE o.status IN ('queued', 'dispatched', 'running') AND cardinality(o.concurrency_keys) > 0
+          AND o.concurrency_keys && $11::text[]
+    )),
+    $12::timestamptz,
+    $13::timestamptz, $14::timestamptz,
+    $15::timestamptz, $16::timestamptz, $17::integer,
+    $18::bigint, $19::bigint, $20::bigint,
+    $21::bigint, $22::bigint, $23::bigint,
+    $24::bigint, $25::bigint, $26::bigint,
+    $27::text, $28::text, $29::text[],
+    $30::integer, $31::bytea, $32::bigint,
+    $33::uuid, $34::uuid, $35::uuid,
+    $11::text[], $36::bigint, $37::jsonb
 WHERE EXISTS (
     SELECT 1 FROM workers WHERE workers.id = $2::uuid AND workers.removed_at IS NULL FOR SHARE
 )
+RETURNING id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id, ended_at
 `
 
 type CreateJobParams struct {
@@ -50,10 +56,12 @@ type CreateJobParams struct {
 	Epoch              string
 	CancelRequestedAt  pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
+	ConcurrencyKeys    []string
 	QueuedAt           pgtype.Timestamptz
 	DispatchedAt       pgtype.Timestamptz
 	StartedAt          pgtype.Timestamptz
 	FinishedAt         pgtype.Timestamptz
+	EndedAt            pgtype.Timestamptz
 	Requeues           int32
 	StatBytes          int64
 	StatTotalBytes     int64
@@ -73,17 +81,23 @@ type CreateJobParams struct {
 	ScheduleID         pgtype.UUID
 	RepositoryID       pgtype.UUID
 	SourceRepositoryID pgtype.UUID
-	ConcurrencyKeys    []string
 	TimeLimitNs        int64
 	HookRuns           []byte
 }
 
-// Inserts only if the worker exists and is not removed. FOR SHARE makes a
-// concurrent RemoveWorker wait until this insert commits, so the removal's
-// job release cannot miss the new job. The job's remotes follow in the same
-// transaction (InsertJobRemote).
-func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (int64, error) {
-	result, err := q.db.Exec(ctx, createJob,
+// Inserts only if the worker exists and is not removed (no row otherwise).
+// FOR SHARE makes a concurrent RemoveWorker wait until this insert commits,
+// so the removal's job release cannot miss the new job. The job's remotes
+// follow in the same transaction (InsertJobRemote).
+//
+// created_at is after that of every unfinished job sharing a concurrency
+// key, whatever the caller's clock says (jobs.Repository.CreateJob): under
+// the locks of LockConcurrencyKeys no sharer can be missed, so the order of
+// the keys (ListJobBlockers) is the order in which the jobs were stored
+// (index jobs_live_concurrency_keys_idx: the predicate repeats the
+// index's). GREATEST ignores the NULL of no sharer.
+func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (Job, error) {
+	row := q.db.QueryRow(ctx, createJob,
 		arg.ID,
 		arg.WorkerID,
 		arg.OwnerID,
@@ -94,10 +108,12 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (int64, er
 		arg.Epoch,
 		arg.CancelRequestedAt,
 		arg.CreatedAt,
+		arg.ConcurrencyKeys,
 		arg.QueuedAt,
 		arg.DispatchedAt,
 		arg.StartedAt,
 		arg.FinishedAt,
+		arg.EndedAt,
 		arg.Requeues,
 		arg.StatBytes,
 		arg.StatTotalBytes,
@@ -117,18 +133,55 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (int64, er
 		arg.ScheduleID,
 		arg.RepositoryID,
 		arg.SourceRepositoryID,
-		arg.ConcurrencyKeys,
 		arg.TimeLimitNs,
 		arg.HookRuns,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.WorkerID,
+		&i.Kind,
+		&i.Status,
+		&i.Epoch,
+		&i.CancelRequestedAt,
+		&i.CreatedAt,
+		&i.QueuedAt,
+		&i.DispatchedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Requeues,
+		&i.StatBytes,
+		&i.StatTotalBytes,
+		&i.StatFiles,
+		&i.StatTotalFiles,
+		&i.StatChecks,
+		&i.StatDeletes,
+		&i.StatRenames,
+		&i.StatErrors,
+		&i.StatElapsedNs,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.Warnings,
+		&i.ExitCode,
+		&i.Output,
+		&i.Version,
+		&i.OwnerID,
+		&i.Definition,
+		&i.SearchText,
+		&i.ScheduleID,
+		&i.NotifiedAt,
+		&i.RepositoryID,
+		&i.ConcurrencyKeys,
+		&i.TimeLimitNs,
+		&i.HookRuns,
+		&i.SourceRepositoryID,
+		&i.EndedAt,
+	)
+	return i, err
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id FROM jobs WHERE id = $1
+SELECT id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id, ended_at FROM jobs WHERE id = $1
 `
 
 func (q *Queries) GetJob(ctx context.Context, id pgtype.UUID) (Job, error) {
@@ -172,6 +225,7 @@ func (q *Queries) GetJob(ctx context.Context, id pgtype.UUID) (Job, error) {
 		&i.TimeLimitNs,
 		&i.HookRuns,
 		&i.SourceRepositoryID,
+		&i.EndedAt,
 	)
 	return i, err
 }
@@ -275,7 +329,7 @@ func (q *Queries) ListJobBlockers(ctx context.Context, ids []pgtype.UUID) ([]Lis
 }
 
 const listJobs = `-- name: ListJobs :many
-SELECT id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id FROM jobs
+SELECT id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id, ended_at FROM jobs
 WHERE ($1::uuid IS NULL OR owner_id = $1::uuid)
   AND ($2::uuid IS NULL OR worker_id = $2::uuid)
   AND (cardinality($3::text[]) = 0 OR status = ANY ($3::text[]))
@@ -290,24 +344,28 @@ WHERE ($1::uuid IS NULL OR owner_id = $1::uuid)
   AND ($8::text IS NULL OR search_text LIKE '%' || $8::text || '%' ESCAPE '\')
   AND ($9::timestamptz IS NULL OR created_at >= $9::timestamptz)
   AND ($10::timestamptz IS NULL OR created_at < $10::timestamptz)
-  AND ($11::uuid IS NULL OR id < $11::uuid)
+  AND ($11::timestamptz IS NULL OR finished_at >= $11::timestamptz)
+  AND ($12::timestamptz IS NULL OR finished_at < $12::timestamptz)
+  AND ($13::uuid IS NULL OR id < $13::uuid)
 ORDER BY id DESC
-LIMIT $12::bigint
+LIMIT $14::bigint
 `
 
 type ListJobsParams struct {
-	OwnerID       pgtype.UUID
-	WorkerID      pgtype.UUID
-	Statuses      []string
-	Kinds         []string
-	RemoteID      pgtype.UUID
-	ScheduleID    pgtype.UUID
-	RepositoryID  pgtype.UUID
-	Query         *string
-	CreatedAfter  pgtype.Timestamptz
-	CreatedBefore pgtype.Timestamptz
-	Before        pgtype.UUID
-	RowLimit      *int64
+	OwnerID        pgtype.UUID
+	WorkerID       pgtype.UUID
+	Statuses       []string
+	Kinds          []string
+	RemoteID       pgtype.UUID
+	ScheduleID     pgtype.UUID
+	RepositoryID   pgtype.UUID
+	Query          *string
+	CreatedAfter   pgtype.Timestamptz
+	CreatedBefore  pgtype.Timestamptz
+	FinishedAfter  pgtype.Timestamptz
+	FinishedBefore pgtype.Timestamptz
+	Before         pgtype.UUID
+	RowLimit       *int64
 }
 
 // Every NULL or empty filter matches all jobs; a NULL row_limit means no
@@ -316,7 +374,7 @@ type ListJobsParams struct {
 // deferred). The owner filter matches jobs_owner_idx, the remote filter
 // job_remotes_remote_idx, the schedule filter jobs_schedule_idx, the
 // repository filter (a job on the repository or a copy from it)
-// jobs_repository_idx and jobs_source_repository_idx.
+// jobs_repository_kind_idx and jobs_source_repository_idx.
 func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, error) {
 	rows, err := q.db.Query(ctx, listJobs,
 		arg.OwnerID,
@@ -329,6 +387,8 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 		arg.Query,
 		arg.CreatedAfter,
 		arg.CreatedBefore,
+		arg.FinishedAfter,
+		arg.FinishedBefore,
 		arg.Before,
 		arg.RowLimit,
 	)
@@ -377,6 +437,7 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 			&i.TimeLimitNs,
 			&i.HookRuns,
 			&i.SourceRepositoryID,
+			&i.EndedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -389,7 +450,7 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 }
 
 const listQueuedJobs = `-- name: ListQueuedJobs :many
-SELECT id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id FROM jobs j
+SELECT id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id, ended_at FROM jobs j
 WHERE j.status = 'queued' AND j.queued_at < $1::timestamptz
   AND (cardinality(j.concurrency_keys) = 0 OR (
       NOT EXISTS (
@@ -400,7 +461,8 @@ WHERE j.status = 'queued' AND j.queued_at < $1::timestamptz
       )
       AND NOT EXISTS (
           SELECT 1 FROM jobs o
-          WHERE o.finished_at >= $1::timestamptz
+          WHERE coalesce(o.ended_at, o.finished_at) >= $1::timestamptz
+            AND cardinality(o.concurrency_keys) > 0
             AND o.concurrency_keys && j.concurrency_keys AND o.id <> j.id
             AND (o.created_at, o.id) < (j.created_at, j.id)
       )
@@ -416,12 +478,15 @@ type ListQueuedJobsParams struct {
 
 // The dispatch timeout's candidates. Key-aware: a job with concurrency keys
 // is a candidate only if no older sharer (by created_at, then id) is
-// unfinished or finished at or after before, so a job waiting for its keys
+// unfinished or ended at or after before, so a job waiting for its keys
 // never times out and its timeout counts from when it became their head.
-// The two kinds of sharer are separate EXISTS so neither reads the job
-// history: unfinished ones by jobs_live_concurrency_keys_idx (the
-// predicate repeats the index's), recently finished ones by
-// jobs_finished_idx. A NULL row_limit means no limit.
+// When a sharer finished is the controller's time (ended_at), like before
+// and queued_at; jobs that ended before that column existed only have
+// their worker's (finished_at). The two kinds of sharer are separate
+// EXISTS so neither reads the job history: unfinished ones by
+// jobs_live_concurrency_keys_idx, recently finished ones by
+// jobs_keyed_ended_idx (each repeats its index's predicate). A NULL
+// row_limit means no limit.
 func (q *Queries) ListQueuedJobs(ctx context.Context, arg ListQueuedJobsParams) ([]Job, error) {
 	rows, err := q.db.Query(ctx, listQueuedJobs, arg.Before, arg.RowLimit)
 	if err != nil {
@@ -469,6 +534,7 @@ func (q *Queries) ListQueuedJobs(ctx context.Context, arg ListQueuedJobsParams) 
 			&i.TimeLimitNs,
 			&i.HookRuns,
 			&i.SourceRepositoryID,
+			&i.EndedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -481,7 +547,7 @@ func (q *Queries) ListQueuedJobs(ctx context.Context, arg ListQueuedJobsParams) 
 }
 
 const listUnfinishedJobs = `-- name: ListUnfinishedJobs :many
-SELECT id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id FROM jobs
+SELECT id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id, ended_at FROM jobs
 WHERE worker_id = $1 AND status IN ('queued', 'dispatched', 'running')
 ORDER BY id
 `
@@ -534,6 +600,7 @@ func (q *Queries) ListUnfinishedJobs(ctx context.Context, workerID pgtype.UUID) 
 			&i.TimeLimitNs,
 			&i.HookRuns,
 			&i.SourceRepositoryID,
+			&i.EndedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -574,6 +641,29 @@ func (q *Queries) ListWorkersWaitingOnKeys(ctx context.Context, keys []string) (
 	return items, nil
 }
 
+const lockConcurrencyKeys = `-- name: LockConcurrencyKeys :exec
+SELECT pg_advisory_xact_lock($1::integer, l.hash)
+FROM (SELECT DISTINCT hashtext(k) AS hash FROM unnest($2::text[]) AS k ORDER BY hash) l
+`
+
+type LockConcurrencyKeysParams struct {
+	Class int32
+	Keys  []string
+}
+
+// Serializes the transactions that create a job with one of keys, until
+// they end: only then may CreateJob read the unfinished jobs that share a
+// key (as its own statement, so its snapshot is taken with the locks held).
+// One lock per key's hash, taken in the order of the hashes, so two
+// creations with several keys cannot deadlock; keys with the same hash
+// only wait for each other. The two-argument form (a class and the hash)
+// never meets the one-argument locks of the migrations, the controller
+// guard and the first user.
+func (q *Queries) LockConcurrencyKeys(ctx context.Context, arg LockConcurrencyKeysParams) error {
+	_, err := q.db.Exec(ctx, lockConcurrencyKeys, arg.Class, arg.Keys)
+	return err
+}
+
 const updateJob = `-- name: UpdateJob :one
 UPDATE jobs SET
     status = $1,
@@ -583,26 +673,27 @@ UPDATE jobs SET
     dispatched_at = $5,
     started_at = $6,
     finished_at = $7,
-    requeues = $8,
-    stat_bytes = $9,
-    stat_total_bytes = $10,
-    stat_files = $11,
-    stat_total_files = $12,
-    stat_checks = $13,
-    stat_deletes = $14,
-    stat_renames = $15,
-    stat_errors = $16,
-    stat_elapsed_ns = $17,
-    error_code = $18,
-    error_message = $19,
-    warnings = $20,
-    exit_code = $21,
-    output = $22,
-    time_limit_ns = $23,
-    hook_runs = $24,
+    ended_at = $8,
+    requeues = $9,
+    stat_bytes = $10,
+    stat_total_bytes = $11,
+    stat_files = $12,
+    stat_total_files = $13,
+    stat_checks = $14,
+    stat_deletes = $15,
+    stat_renames = $16,
+    stat_errors = $17,
+    stat_elapsed_ns = $18,
+    error_code = $19,
+    error_message = $20,
+    warnings = $21,
+    exit_code = $22,
+    output = $23,
+    time_limit_ns = $24,
+    hook_runs = $25,
     version = version + 1
-WHERE id = $25 AND version = $26
-RETURNING id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id
+WHERE id = $26 AND version = $27
+RETURNING id, worker_id, kind, status, epoch, cancel_requested_at, created_at, queued_at, dispatched_at, started_at, finished_at, requeues, stat_bytes, stat_total_bytes, stat_files, stat_total_files, stat_checks, stat_deletes, stat_renames, stat_errors, stat_elapsed_ns, error_code, error_message, warnings, exit_code, output, version, owner_id, definition, search_text, schedule_id, notified_at, repository_id, concurrency_keys, time_limit_ns, hook_runs, source_repository_id, ended_at
 `
 
 type UpdateJobParams struct {
@@ -613,6 +704,7 @@ type UpdateJobParams struct {
 	DispatchedAt      pgtype.Timestamptz
 	StartedAt         pgtype.Timestamptz
 	FinishedAt        pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
 	Requeues          int32
 	StatBytes         int64
 	StatTotalBytes    int64
@@ -646,6 +738,7 @@ func (q *Queries) UpdateJob(ctx context.Context, arg UpdateJobParams) (Job, erro
 		arg.DispatchedAt,
 		arg.StartedAt,
 		arg.FinishedAt,
+		arg.EndedAt,
 		arg.Requeues,
 		arg.StatBytes,
 		arg.StatTotalBytes,
@@ -705,6 +798,7 @@ func (q *Queries) UpdateJob(ctx context.Context, arg UpdateJobParams) (Job, erro
 		&i.TimeLimitNs,
 		&i.HookRuns,
 		&i.SourceRepositoryID,
+		&i.EndedAt,
 	)
 	return i, err
 }

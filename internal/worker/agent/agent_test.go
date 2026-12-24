@@ -73,6 +73,18 @@ func TestHelloIsFirstEvent(t *testing.T) {
 	if rs := h.GetRemoteSources(); !rs.GetMirror() || rs.GetMount() || rs.GetMountReason() != "/dev/fuse is missing" || rs.GetMirrorReason() != "" {
 		t.Errorf("hello remote sources = %v", rs)
 	}
+
+	// Once acked it is gone, until the controller asks for it again.
+	if err := a.AckEvents(1); err != nil {
+		t.Fatal(err)
+	}
+	acks := a.HandleCommands(context.Background(), []*syncrv1.Command{{Id: "hello", Command: &syncrv1.Command_SendHello{SendHello: &syncrv1.SendHello{}}}})
+	if len(acks) != 1 || acks[0].GetCommandId() != "hello" {
+		t.Errorf("acks = %v", acks)
+	}
+	if evs, _ = a.Outbox().Pending(0, 0); len(evs) != 1 || evs[0].GetSeq() != 2 || !proto.Equal(evs[0].GetHello(), h) {
+		t.Errorf("events after send_hello = %v, want the Hello again", evs)
+	}
 	if a.Epoch() != "epoch-1" {
 		t.Errorf("Epoch() = %q", a.Epoch())
 	}
@@ -980,4 +992,25 @@ func TestResultTextIsValidUTF8(t *testing.T) {
 			t.Errorf("message of %d bytes, valid %v", len(msg), utf8.ValidString(msg))
 		}
 	})
+}
+
+// TestTruncatedForgetOutputKeepsItsCount: the count of kept snapshots says
+// what a retention left, however long the list of removed ones is.
+func TestTruncatedForgetOutputKeepsItsCount(t *testing.T) {
+	t.Parallel()
+	ids := make([]string, 100)
+	for i := range ids {
+		ids[i] = strings.Repeat("a", 64)
+	}
+	const limit = outputSlack + 1000
+	out, warning := limitOutput(&syncrv1.JobOutput{Output: &syncrv1.JobOutput_ResticForget{
+		ResticForget: &syncrv1.ResticForgetOutput{RemovedSnapshotIds: ids, KeptCount: 42},
+	}}, limit)
+	got := out.GetResticForget()
+	if n := len(got.GetRemovedSnapshotIds()); n == 0 || n == len(ids) || !strings.Contains(warning, "of 100 removed snapshots") {
+		t.Errorf("%d IDs, warning %q", n, warning)
+	}
+	if got.GetKeptCount() != 42 || proto.Size(out) > limit {
+		t.Errorf("KeptCount = %d, size %d", got.GetKeptCount(), proto.Size(out))
+	}
 }

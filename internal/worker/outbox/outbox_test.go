@@ -81,6 +81,34 @@ func TestNewStartsEpochWithHello(t *testing.T) {
 	}
 }
 
+func TestResendHello(t *testing.T) {
+	t.Parallel()
+	o := New(&syncrv1.Hello{WorkerVersion: "v-test"}, Options{Epoch: "e"})
+	mustAppend(t, o, started("a"))
+	if o.ResendHello() {
+		t.Error("ResendHello appended a second Hello while the first waits for its ack")
+	}
+	if _, err := o.Ack(2); err != nil {
+		t.Fatal(err)
+	}
+	select { // what the appends left
+	case <-o.Notify():
+	default:
+	}
+	if !o.ResendHello() {
+		t.Fatal("ResendHello appended nothing")
+	}
+	select {
+	case <-o.Notify():
+	default:
+		t.Error("ResendHello does not wake the consumer")
+	}
+	events, _ := o.Pending(0, 0)
+	if len(events) != 1 || events[0].GetSeq() != 3 || events[0].GetHello().GetWorkerVersion() != "v-test" || events[0].GetTime() == nil {
+		t.Errorf("Pending = %s, want the hello at seq 3", describe(events))
+	}
+}
+
 func TestAppendAssignsSeqAndTime(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

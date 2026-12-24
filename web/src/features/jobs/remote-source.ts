@@ -13,6 +13,7 @@ import type {
 } from "@/gen/syncr/v1/api_pb";
 import { FilterAction, ResticRemoteSourceMethod } from "@/gen/syncr/v1/link_pb";
 import type { Repository } from "@/gen/syncr/v1/restic_pb";
+import { exactPath } from "@/lib/paths";
 import { methodLabel } from "@/lib/remote-sources";
 
 import { bytesToQuantity, isDecimal, quantityToBytes, type ByteUnit } from "./units";
@@ -89,11 +90,11 @@ export function toRemoteSource(
   const mirror = isMirror(s);
   return {
     remoteId: s.remoteId,
-    path: s.path.trim().replace(/^\/+|\/+$/g, ""),
+    path: exactPath(s.path).replace(/^\/+|\/+$/g, ""),
     method: s.method,
     filters: s.filters
       .filter((f) => f.pattern.trim())
-      .map((f) => ({ action: f.action, pattern: f.pattern.trim() })),
+      .map((f) => ({ action: f.action, pattern: f.pattern })),
     discardMirror: mirror && s.discardMirror,
     allowEmpty: s.allowEmpty,
     transfers: mirror && s.transfers !== "" ? Number(s.transfers) : undefined,

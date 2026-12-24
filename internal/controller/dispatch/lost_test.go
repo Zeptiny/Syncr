@@ -118,6 +118,31 @@ func TestLostWorkerJobsEnd(t *testing.T) {
 // are acknowledged without effect (no error, no loop, no resurrection),
 // and the worker is told to stop the jobs it still runs. Both transports
 // ingest the same way.
+// TestJobsLeftByARemovedWorkerEnd: removing a worker is stored first and
+// its jobs end after that. If the controller dies in between, nothing else
+// would ever end them: no list of workers shows it, and no call comes from
+// it.
+func TestJobsLeftByARemovedWorkerEnd(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := newLostSetup(t)
+	e := s.e
+	if _, err := e.store.RemoveWorker(ctx, s.w.id, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.restart()
+	s.expire(t, 4)
+	s.want(t, s.running, domain.JobInterrupted, jobs.CodeWorkerRemoved)
+	s.want(t, s.dispatched, domain.JobInterrupted, jobs.CodeWorkerRemoved)
+	s.want(t, s.queued, domain.JobFailed, jobs.CodeWorkerRemoved)
+	if got := e.job(s.cancelled.ID); !got.Status.Terminal() {
+		t.Errorf("the job with a cancel request is %s", got.Status)
+	}
+	s.want(t, s.otherRunning, domain.JobRunning, "")
+	s.expire(t, 0)
+	s.expire(t, 0)
+}
+
 func TestLostWorkerComesBack(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"active", "passive"} {

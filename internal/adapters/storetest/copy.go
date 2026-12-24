@@ -44,7 +44,7 @@ func testCopySourceRepository(t *testing.T, s Store) {
 	for _, j := range []jobs.Job{cp, onSrc, onOther} {
 		mustCreateJob(t, s, j)
 	}
-	wantErr(t, "CreateJob(unknown source)", s.CreateJob(ctx, copyJob(t, 4, w.ID, alice, dst.ID, repoID(t, 99))), domain.ErrNotFound)
+	wantErr(t, "CreateJob(unknown source)", createJobErr(s, copyJob(t, 4, w.ID, alice, dst.ID, repoID(t, 99))), domain.ErrNotFound)
 
 	got, err := s.GetJob(ctx, cp.ID)
 	if err != nil || got.RepositoryID != dst.ID || got.SourceRepositoryID != src.ID {

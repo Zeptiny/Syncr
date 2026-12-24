@@ -50,16 +50,27 @@ func (s *Service) Run(ctx context.Context) error {
 //
 // A worker that comes back later is told to stop the jobs it still holds
 // (the snapshot reconcile's orphans), and its late events for them are
-// acknowledged without effect. Removed workers are left to
-// workers.Service.Remove.
+// acknowledged without effect.
+//
+// The jobs of a removed worker end when it is removed
+// (workers.Service.Remove), but after that is stored: a crash, an error or
+// an ack that came in between can leave some behind, which would hold their
+// concurrency keys for good. ExpireLost ends those too, whenever it finds
+// them.
 func (s *Service) ExpireLost(ctx context.Context) (int, error) {
-	ws, err := s.workers.List(ctx, workers.ListFilter{})
+	ws, err := s.workers.List(ctx, workers.ListFilter{IncludeRemoved: true})
 	if err != nil {
 		return 0, err
 	}
 	ended := 0
 	var errs []error
 	for _, w := range ws {
+		if w.Removed() {
+			n, err := s.releaseRemoved(ctx, w)
+			ended += n
+			errs = append(errs, err)
+			continue
+		}
 		if w.Link.Epoch == "" || s.silence(w) < s.cfg.CancelGrace {
 			continue // never connected (no accepted jobs), or in contact
 		}
@@ -68,6 +79,32 @@ func (s *Service) ExpireLost(ctx context.Context) (int, error) {
 		errs = append(errs, err)
 	}
 	return ended, errors.Join(errs...)
+}
+
+// releaseRemoved ends the unfinished jobs that the removed worker w still
+// has, and returns how many it found.
+func (s *Service) releaseRemoved(ctx context.Context, w workers.Worker) (int, error) {
+	s.mu.Lock()
+	done := s.released[w.ID]
+	s.mu.Unlock()
+	if done {
+		return 0, nil
+	}
+	js, err := s.jobs.Unfinished(ctx, w.ID)
+	if err != nil {
+		return 0, err
+	}
+	if len(js) == 0 {
+		s.mu.Lock()
+		s.released[w.ID] = true
+		s.mu.Unlock()
+		return 0, nil
+	}
+	if err := s.jobs.ReleaseWorkerJobs(ctx, w.ID); err != nil {
+		return 0, err
+	}
+	s.log.WarnContext(ctx, "ended the jobs left behind by a removed worker", "worker_id", w.ID.String(), "worker", w.Name, "jobs", len(js))
+	return len(js), nil
 }
 
 // silence is how long w has been out of contact as far as this Service can

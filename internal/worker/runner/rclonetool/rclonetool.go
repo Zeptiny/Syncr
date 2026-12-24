@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/worker/runner"
@@ -61,8 +63,8 @@ func BaseFlags() []string {
 }
 
 // FilterLines checks filter rules and returns them as rclone filter lines
-// ("+ pattern" or "- pattern"), in order: the values of --filter, and the
-// lines of a filters file (--filter-from, --filters-file).
+// ("+ pattern" or "- pattern"), in order: the lines of a filters file
+// (--filter-from, see FiltersFile, and --filters-file).
 func FilterLines(rules []*syncrv1.FilterRule) ([]string, error) {
 	if len(rules) > MaxFilters {
 		return nil, fmt.Errorf("at most %d filter rules are allowed", MaxFilters)
@@ -92,16 +94,40 @@ func FilterLines(rules []*syncrv1.FilterRule) ([]string, error) {
 	return lines, nil
 }
 
-// FiltersFile returns the content of a filters file with lines (from
-// FilterLines), one per line. No lines give an empty file. The same lines
-// always give the same bytes.
+// FiltersFile returns the content of a filters file (--filter-from) with
+// lines (from FilterLines), one per line, in which each rule means what it
+// means as the value of --filter. No lines give an empty file. The same
+// lines always give the same bytes.
+//
+// Rules are passed in a file, never as arguments: a job may have a thousand
+// of them, and Windows limits a command line to 32767 characters. rclone
+// trims the lines of the file (1.76.1, fs/filter/rules.go), so white space
+// at the end of a pattern is written as a group ("{ }"). A line always
+// starts with "+ " or "- ", so it is never empty or a comment.
 func FiltersFile(lines []string) []byte {
 	var b strings.Builder
 	for _, l := range lines {
-		b.WriteString(l)
+		b.WriteString(FileLine(l))
 		b.WriteByte('\n')
 	}
 	return []byte(b.String())
+}
+
+// FileLine returns a line from FilterLines as a line of a filters file, in
+// which rclone reads it as it is: white space at its end is written as a
+// group, which rclone does not trim. (A character class could close one that
+// the pattern left open, and rclone would not refuse it any more.) A
+// backslash that escaped it goes: it would escape the brace.
+func FileLine(line string) string {
+	last, size := utf8.DecodeLastRuneInString(line)
+	if !unicode.IsSpace(last) {
+		return line
+	}
+	rest := line[:len(line)-size]
+	if escapes := len(rest) - len(strings.TrimRight(rest, `\`)); escapes%2 == 1 {
+		rest = rest[:len(rest)-1]
+	}
+	return rest + "{" + string(last) + "}"
 }
 
 // TransfersFlag returns --transfers for v (nil: none), or an error when v is

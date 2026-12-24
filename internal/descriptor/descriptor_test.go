@@ -119,6 +119,17 @@ func TestCheckFieldsNeverEchoesValues(t *testing.T) {
 	}
 }
 
+func TestCheckValueLength(t *testing.T) {
+	t.Parallel()
+	f := descriptor.Field{Name: "key", Label: "Key", Kind: descriptor.KindText}
+	if msg := descriptor.CheckValue(f, strings.Repeat("k", descriptor.MaxValueBytes)); msg != "" {
+		t.Errorf("the longest value: %q", msg)
+	}
+	if msg := descriptor.CheckValue(f, strings.Repeat("k", descriptor.MaxValueBytes+1)); msg != "must be at most 64 KiB" {
+		t.Errorf("a longer value: %q", msg)
+	}
+}
+
 func TestCheckShape(t *testing.T) {
 	t.Parallel()
 	if err := descriptor.CheckShape(testFields()); err != nil {

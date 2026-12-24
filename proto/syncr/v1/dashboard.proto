@@ -204,6 +204,10 @@ message ScheduleHealth {
 
   // When it runs next; unset while paused.
   google.protobuf.Timestamp next_run_at = 7;
+
+  // Why Syncr paused it (Schedule.paused_reason); empty while it is on, and
+  // when its owner paused it.
+  string paused_reason = 8;
 }
 
 // RepositoryGrowth is one of the caller's restic repositories and what its

@@ -610,3 +610,18 @@ func (q *Queries) ScheduleSubscribers(ctx context.Context, scheduleIds []pgtype.
 	}
 	return items, nil
 }
+
+const shareOutcomeSchedules = `-- name: ShareOutcomeSchedules :exec
+SELECT id FROM schedules WHERE id = ANY ($1::uuid[]) ORDER BY id FOR KEY SHARE
+`
+
+// Locks the schedules that an outcome's deliveries name, before the outcome
+// itself is locked: DeleteSchedule locks the schedule first and then
+// changes its jobs and runs (ON DELETE), so locking a job or run first and
+// the schedule with the insert's foreign key check would deadlock with it.
+// FOR KEY SHARE is what that check takes. A schedule that is gone is left
+// to the check.
+func (q *Queries) ShareOutcomeSchedules(ctx context.Context, ids []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, shareOutcomeSchedules, ids)
+	return err
+}

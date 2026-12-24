@@ -347,12 +347,17 @@ func (d *deletion) part(name string) string {
 	return strings.TrimSuffix(d.loc, "/") + "/" + name
 }
 
-// restic runs one restic command of the deletion.
-func (d *deletion) restic(ctx context.Context, cmd command) (*session, error) {
-	_, s, _, err := d.e.exec(ctx, execution{
+// execution is a restic command of the deletion.
+func (d *deletion) execution(cmd command) execution {
+	return execution{
 		kind: kindDeleteData, dir: d.scratch, logID: d.job.ID,
 		remotes: d.job.Spec.GetRemotes(), cmd: cmd, secrets: d.secrets, claim: d.claim,
-	})
+	}
+}
+
+// restic runs one restic command of the deletion.
+func (d *deletion) restic(ctx context.Context, cmd command) (*session, error) {
+	_, s, _, err := d.e.exec(ctx, d.execution(cmd))
 	return s, err
 }
 
@@ -368,9 +373,22 @@ func (d *deletion) catConfig(ctx context.Context) (*syncrv1.ResticRepositoryConf
 	return cfg, nil
 }
 
-// checkLocks removes stale locks and fails if any lock remains.
+// checkLocks removes stale locks and fails (REPOSITORY_LOCKED) if any lock
+// remains. Before it runs restic unlock it reads every lock of the
+// repository, and fails too when one may be another local user's live lock,
+// which restic would call stale and remove, or when it cannot tell
+// (engine.unverifiable): the deletion would then go on under the restic
+// that holds it.
 func (d *deletion) checkLocks(ctx context.Context) error {
 	repo := d.op.GetRepository()
+	switch why, err := d.e.unverifiable(ctx, d.execution(command{repo: repo}), []*syncrv1.ResticRepository{repo}); {
+	case err != nil:
+		return err
+	case why != "":
+		d.e.log.Info("left restic locks in place", "job_id", d.job.ID, "reason", why)
+		return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_REPOSITORY_LOCKED,
+			"cannot tell whether another restic client is using the repository: %s; nothing was deleted", d.sc.Line(why, maxTailLineBytes))
+	}
 	if _, err := d.restic(ctx, command{repo: repo, verb: "unlock", noCache: true}); err != nil {
 		if runner.Canceled(err) {
 			return err

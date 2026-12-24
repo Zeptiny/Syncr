@@ -1202,6 +1202,12 @@ message ListJobsRequest {
 
   // Only jobs on this restic repository; empty means any.
   string repository_id = 12;
+
+  // Only jobs that finished at or after finished_after and before
+  // finished_before; unset means no bound. With either, unfinished jobs are
+  // left out. The dashboard counts jobs by this time.
+  google.protobuf.Timestamp finished_after = 13;
+  google.protobuf.Timestamp finished_before = 14;
 }
 
 // ListJobsResponse is one page of jobs, newest first.

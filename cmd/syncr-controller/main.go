@@ -21,6 +21,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -106,23 +108,27 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 // healthTimeout bounds -healthcheck.
 const healthTimeout = 5 * time.Second
 
-// checkHealth calls /healthz of the controller listening on cfg.Addr over
-// loopback. It verifies only that the process answers, so a TLS certificate
-// is not verified (it is usually issued for a public name, not 127.0.0.1).
+// checkHealth calls /healthz of the controller listening on cfg.Addr: on
+// that address, or on loopback when it listens on every one. It verifies
+// only that the process answers, so a TLS certificate is not verified (it is
+// usually issued for a public name, not for the address).
 func checkHealth(ctx context.Context, cfg controllerconfig.HTTP, stdout io.Writer) error {
-	_, port, err := net.SplitHostPort(cfg.Addr)
+	host, port, err := net.SplitHostPort(cfg.Addr)
 	if err != nil {
 		return err
 	}
+	if ip, err := netip.ParseAddr(host); host == "" || err == nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
 	scheme := "http"
-	tr := &http.Transport{DisableKeepAlives: true} // no proxy: this is a loopback call
+	tr := &http.Transport{DisableKeepAlives: true} // no proxy: the call stays on this machine
 	if cfg.TLS() {
 		scheme = "https"
-		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true} //nolint:gosec // loopback liveness probe of this very process; the certificate names the public host
+		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true} //nolint:gosec // liveness probe of the process on this very machine; the certificate names the public host
 	}
 	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
-	url := scheme + "://" + net.JoinHostPort("127.0.0.1", port) + "/healthz"
+	url := (&url.URL{Scheme: scheme, Host: net.JoinHostPort(host, port), Path: "/healthz"}).String()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err

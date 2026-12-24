@@ -19,6 +19,7 @@ import {
   FilterAction,
   JobErrorCode,
 } from "@/gen/syncr/v1/link_pb";
+import { exactPath } from "@/lib/paths";
 
 import { noChecksumError, noChecksumNames, type NoChecksumLookup } from "./checksums";
 import { bytesToQuantity, isDecimal, quantityToBytes, type ByteUnit } from "./units";
@@ -182,7 +183,7 @@ const isWindowsPath = (p: string) => /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("
  * a Windows path, at either slash and without regard to case.
  */
 function segments(loc: Location): string[] {
-  const p = loc.path.trim();
+  const p = exactPath(loc.path);
   const windows = loc.remoteId === "" && isWindowsPath(p);
   return (windows ? p.toLowerCase() : p)
     .split(windows ? /[\\/]+/ : /\/+/)
@@ -197,8 +198,7 @@ function segments(loc: Location): string[] {
  */
 export function sidesOverlap(a: Location, b: Location): boolean {
   if (a.remoteId !== b.remoteId) return false;
-  if (a.remoteId === "" && isWindowsPath(a.path.trim()) !== isWindowsPath(b.path.trim()))
-    return false;
+  if (a.remoteId === "" && isWindowsPath(a.path) !== isWindowsPath(b.path)) return false;
   const x = segments(a);
   const y = segments(b);
   const n = Math.min(x.length, y.length);
@@ -214,9 +214,8 @@ const utf8 = new TextEncoder();
  * counts (it rejects pairs over MAX_BISYNC_PATH_BYTES).
  */
 function pathBytes(loc: Location): number {
-  const p = loc.path.trim();
-  const lead = loc.remoteId === "" ? (isWindowsPath(p) ? 0 : 1) : 0;
-  return lead + utf8.encode(segments({ ...loc, path: p }).join("/")).length;
+  const lead = loc.remoteId === "" && !isWindowsPath(loc.path) ? 1 : 0;
+  return lead + utf8.encode(segments(loc).join("/")).length;
 }
 
 const intIn = (v: string, lo: number, hi: number) =>
@@ -235,7 +234,7 @@ export function validateBisync(s: BisyncState, noChecksum?: NoChecksumLookup): B
     [s.path1, "path1Path", "Folder A"],
     [s.path2, "path2Path", "Folder B"],
   ] as const) {
-    if (loc.remoteId === "" && !isAbsolute(loc.path.trim()))
+    if (loc.remoteId === "" && !isAbsolute(loc.path))
       e[key] = `Enter an absolute path on the worker for ${name}, such as /srv/shared.`;
   }
   if (!e.path1Path && !e.path2Path) {
@@ -281,18 +280,18 @@ function toCompare(c: CompareState): BisyncCompare[] {
   ];
 }
 
-/** cleanFilters drops empty rows and trims patterns. */
+/** cleanFilters drops empty rows; a pattern is sent as typed, like a path. */
 export function cleanFilters(filters: FilterRuleState[]): FilterRuleState[] {
   return filters
     .filter((f) => f.pattern.trim())
-    .map((f) => ({ action: f.action, pattern: f.pattern.trim() }));
+    .map((f) => ({ action: f.action, pattern: f.pattern }));
 }
 
 /** toBisync builds the RcloneBisyncDefinition the API takes (never resync or force). */
 export function toBisync(s: BisyncState): MessageInitShape<typeof RcloneBisyncDefinitionSchema> {
   return {
-    path1: { remoteId: s.path1.remoteId, path: s.path1.path.trim() },
-    path2: { remoteId: s.path2.remoteId, path: s.path2.path.trim() },
+    path1: { remoteId: s.path1.remoteId, path: exactPath(s.path1.path) },
+    path2: { remoteId: s.path2.remoteId, path: exactPath(s.path2.path) },
     options: {
       maxDeletePercent: optInt(s.maxDelete),
       checkAccess: s.checkAccess,
@@ -360,7 +359,7 @@ export function bisyncError(v: FieldViolation): BisyncErrorKey | undefined {
  */
 export function filtersNeedResync(saved: BisyncState, now: BisyncState): boolean {
   const same = (a: Location, b: Location) =>
-    a.remoteId === b.remoteId && a.path.trim() === b.path.trim();
+    a.remoteId === b.remoteId && exactPath(a.path) === exactPath(b.path);
   if (!same(saved.path1, now.path1) || !same(saved.path2, now.path2)) return false;
   const a = cleanFilters(saved.filters);
   const b = cleanFilters(now.filters);
@@ -401,7 +400,7 @@ export function withOneShot(
 /** sameLocation compares two sides of two-way syncs: the remote and the path. */
 function sameLocation(a: Location | undefined, b: Location | undefined): boolean {
   const path = (p = "") => {
-    const t = p.trim();
+    const t = exactPath(p);
     return t.length > 1 ? t.replace(/[\\/]+$/, "") : t;
   };
   return (a?.remoteId ?? "") === (b?.remoteId ?? "") && path(a?.path) === path(b?.path);

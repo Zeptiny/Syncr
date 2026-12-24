@@ -41,7 +41,10 @@ var _ schedules.Repository = (*Store)(nil)
 //     FireSchedule and DeleteSchedule by writing it, AddRun and UpdateRun
 //     with LockScheduleRow and LockRunSchedule), then its runs. Two such
 //     transactions therefore cannot deadlock (e.g. an auto-pause racing a
-//     user's pause).
+//     user's pause). The notification outbox follows it too (deliveries.go).
+//   - Contacts come before links: DeleteContact locks the contact and then
+//     deletes its links, so UpdateSchedule locks the contacts it links to
+//     (ShareContacts) before it replaces the links.
 
 // CreateSchedule implements schedules.Repository.
 func (s *Store) CreateSchedule(ctx context.Context, sc schedules.Schedule) error {
@@ -117,7 +120,8 @@ func (s *Store) ListSchedules(ctx context.Context, f schedules.ListFilter) ([]sc
 
 // UpdateSchedule implements schedules.Repository: the row is locked first
 // (LockSchedule), which decides the version check (ErrNotFound,
-// ErrConflict) and whether Enabled changes to false; then the row is
+// ErrConflict) and whether Enabled changes to false, then the linked
+// contacts (ShareContacts, for the lock order above); then the row is
 // updated, its links replaced and, when it was disabled, its open run
 // cancelled, in one transaction.
 func (s *Store) UpdateSchedule(ctx context.Context, sc schedules.Schedule, reschedule bool) (schedules.Schedule, error) {
@@ -130,6 +134,15 @@ func (s *Store) UpdateSchedule(ctx context.Context, sc schedules.Schedule, resch
 		}
 		if cur.Version != sc.Version {
 			return fmt.Errorf("%s: at version %d, not %d: %w", op, cur.Version, sc.Version, domain.ErrConflict)
+		}
+		if len(sc.Contacts) > 0 {
+			contactIDs := make([]domain.ContactID, len(sc.Contacts))
+			for i, l := range sc.Contacts {
+				contactIDs[i] = l.ContactID
+			}
+			if err := q.ShareContacts(ctx, pgIDs(contactIDs)); err != nil {
+				return mapErr(op, err)
+			}
 		}
 		row, err := q.UpdateSchedule(ctx, db.UpdateScheduleParams{
 			Name: sc.Name, Description: sc.Description, Cron: sc.Cron, Timezone: sc.Timezone,

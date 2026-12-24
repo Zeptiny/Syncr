@@ -56,7 +56,7 @@ archive against the release's `checksums.txt` first (and, optionally, its
 GitHub build provenance):
 
 ```sh
-base=https://github.com/Zeptiny/Syncr/releases/latest/download   # or releases/download/<tag>, e.g. v2.0.0 or v2.0.0-rc.1
+base=https://github.com/Zeptiny/Syncr/releases/latest/download   # or releases/download/<tag>, e.g. v2.6.0 or v2.5.0-rc.1
 arch=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 curl -fsSLO "$base/checksums.txt"
 curl -fsSLO "$base/syncr-worker_linux_$arch.tar.gz"

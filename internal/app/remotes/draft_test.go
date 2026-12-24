@@ -104,8 +104,12 @@ func TestDraftStoredRemote(t *testing.T) {
 			t.Errorf("Draft of another user's remote as %s = %v", a.Role, err)
 		}
 	}
-	// Stored credentials that cannot be read.
+	// Stored credentials that cannot be read, unless all are entered again.
 	e.cipher.failDecrypt = true
+	if _, _, err := e.svc.Draft(ctx, e.alice, stored.ID, in); err != nil {
+		t.Errorf("Draft with every secret entered again: %v", err)
+	}
+	in.Secrets = nil
 	_, _, err = e.svc.Draft(ctx, e.alice, stored.ID, in)
 	wantErr(t, "unreadable credentials", err, domain.ErrFailedPrecondition)
 }

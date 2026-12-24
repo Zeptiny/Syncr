@@ -700,6 +700,8 @@ export function createMockTransport(): Transport {
         const q = req.query.toLowerCase();
         const after = req.createdAfter ? timestampMs(req.createdAfter) : -Infinity;
         const before = req.createdBefore ? timestampMs(req.createdBefore) : Infinity;
+        const finishedAfter = req.finishedAfter ? timestampMs(req.finishedAfter) : undefined;
+        const finishedBefore = req.finishedBefore ? timestampMs(req.finishedBefore) : undefined;
         const all = jobs.filter((j) => {
           if (!(req.allUsers && u.role === UserRole.ADMIN) && j.ownerId !== u.id) return false;
           if (req.statuses.length && !req.statuses.includes(j.status)) return false;
@@ -715,6 +717,12 @@ export function createMockTransport(): Transport {
           if (req.kinds.length && !req.kinds.includes(j.kind)) return false;
           const at = timestampMs(j.createdAt ?? timestampFromMs(0));
           if (at < after || at > before) return false;
+          if (finishedAfter !== undefined || finishedBefore !== undefined) {
+            if (!j.finishedAt) return false;
+            const end = timestampMs(j.finishedAt);
+            if (end < (finishedAfter ?? -Infinity) || end >= (finishedBefore ?? Infinity))
+              return false;
+          }
           if (q) {
             const op = j.definition?.operation;
             const text = [

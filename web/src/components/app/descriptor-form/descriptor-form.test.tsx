@@ -233,6 +233,45 @@ describe("RemoteForm", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("clears an optional choice again", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const azure = remoteById(fx.ids.azureArchive);
+    const remote = create(RemoteSchema, {
+      ...azure,
+      options: { ...azure.options, access_tier: "archive" },
+    });
+    renderWithProviders(
+      <RemoteForm backend={fx.backend("azureblob")} remote={remote} onSubmit={onSubmit} />,
+    );
+    await user.click(screen.getByRole("button", { name: /Advanced options/ }));
+    const tier = screen.getByRole("combobox", { name: /Access tier/ });
+    expect(tier).toHaveTextContent("Archive");
+    await user.click(tier);
+    await user.click(await screen.findByRole("option", { name: "Not set" }));
+    expect(tier).toHaveTextContent("Not set");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const { options } = onSubmit.mock.calls[0][0] as { options: Record<string, string> };
+    // An option that is left out is not set: the backend's own default applies.
+    expect(options).not.toHaveProperty("access_tier");
+    expect(options).toMatchObject({ account: azure.options.account });
+  });
+
+  it("offers Not set only for choices that may be empty and have no default", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RemoteForm backend={fx.backend("s3")} onSubmit={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /Advanced options/ }));
+    const optionsOf = async (name: RegExp) => {
+      await user.click(screen.getByRole("combobox", { name }));
+      const names = (await screen.findAllByRole("option")).map((o) => o.textContent);
+      await user.keyboard("{Escape}");
+      return names;
+    };
+    expect(await optionsOf(/^Server-side encryption/)).toContain("Not set");
+    expect(await optionsOf(/^Provider/)).not.toContain("Not set");
+  });
+
   it("shows and submits enum defaults when editing a remote that lacks them", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn().mockResolvedValue(undefined);

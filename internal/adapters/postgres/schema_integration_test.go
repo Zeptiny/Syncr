@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Zeptiny/Syncr/internal/app/jobs"
+	"github.com/Zeptiny/Syncr/internal/app/restic"
 	"github.com/Zeptiny/Syncr/internal/app/workers"
 	"github.com/Zeptiny/Syncr/internal/domain"
 )
@@ -70,6 +72,8 @@ func TestIndexes(t *testing.T) {
 	for name, want := range map[string]string{
 		"jobs_worker_unfinished_idx": "status = ANY",
 		"jobs_queued_idx":            "status = 'queued'",
+		// The sharers of a key that ended recently (migration 00017).
+		"jobs_keyed_ended_idx": "(COALESCE(ended_at, finished_at)) WHERE (cardinality(concurrency_keys) > 0)",
 		// One pending run per schedule (migration 00005).
 		"schedule_runs_one_pending_key": "status = 'pending'",
 		// The dashboard's problem lookups (migration 00006).
@@ -78,6 +82,9 @@ func TestIndexes(t *testing.T) {
 		// The metrics' totals read only this index (migration 00013): it
 		// must include every column JobTotals reads.
 		"jobs_totals_idx": "INCLUDE (kind, worker_id, status, error_code, stat_bytes, stat_files, created_at, dispatched_at, started_at) WHERE (finished_at IS NOT NULL)",
+		// The repositories' statistics read only this index (migration
+		// 00018): it must include every column of jobs that they read.
+		"jobs_repository_kind_idx": "(repository_id, kind, id DESC) INCLUDE (status, created_at, dispatched_at, started_at, finished_at) WHERE (repository_id IS NOT NULL)",
 	} {
 		var def string
 		err := s.pool.QueryRow(t.Context(), "SELECT indexdef FROM pg_indexes WHERE indexname = $1", name).Scan(&def)
@@ -202,10 +209,7 @@ func TestJobTotalsUsesIndexOnlyScan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// VACUUM populates the visibility map so Postgres can choose an Index Only Scan.
-	if _, err := s.pool.Exec(ctx, "VACUUM ANALYZE jobs"); err != nil {
-		t.Fatal(err)
-	}
+	vacuumJobs(t, s)
 	// The query the store runs (sqlc's generated text), not a copy: a
 	// change to queries/activity.sql reaches this test after make generate.
 	// All time, one owner: a user's scrape of /metrics.
@@ -213,6 +217,83 @@ func TestJobTotalsUsesIndexOnlyScan(t *testing.T) {
 	plan := explain(t, s, query, false, []int64{1_000_000, 10_000_000}, nil, nil, pgID(owner))
 	if !strings.Contains(plan, "Index Only Scan using jobs_totals_idx") {
 		t.Errorf("JobTotals plan did not use an Index Only Scan on jobs_totals_idx:\n%s", plan)
+	}
+}
+
+// TestRepositoryStatsUseIndexOnlyScans proves that listing the repositories
+// and reading one look up their jobs in jobs_repository_kind_idx alone,
+// never in the table's rows of the job history. One repository has only old
+// jobs: a walk of the newest jobs of every repository would find its last
+// backup late.
+func TestRepositoryStatsUseIndexOnlyScans(t *testing.T) {
+	s := newMigratedStore(t)
+	ctx := t.Context()
+	owner := seedUser(t, s)
+	w := newTestWorker()
+	if err := s.CreateWorker(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	repos := []domain.ResticRepoID{domain.NewResticRepoID(), domain.NewResticRepoID(), domain.NewResticRepoID(), domain.NewResticRepoID()}
+	for i, id := range repos {
+		if _, err := s.pool.Exec(ctx, `WITH r AS (
+				INSERT INTO remotes (id, owner_id, name, backend_type, created_at, updated_at)
+				VALUES (gen_random_uuid(), $2, $3, 's3', now(), now()) RETURNING id)
+			INSERT INTO restic_repositories (id, owner_id, name, remote_id, password_enc, restic_id, created_at, updated_at)
+			SELECT $1, $2, $3, r.id, '\x00', $4, now(), now() FROM r`,
+			pgID(id), pgID(owner), fmt.Sprintf("repo %d", i), fmt.Sprintf("%064x", i)); err != nil {
+			t.Fatal(err)
+		}
+		// UUIDs that sort in this order: the last repository's jobs are the
+		// newest ones. The definitions make the rows as wide as real ones.
+		if _, err := s.pool.Exec(ctx, `INSERT INTO jobs (id, worker_id, owner_id, repository_id, kind, status, definition,
+				created_at, queued_at, dispatched_at, started_at, finished_at)
+			SELECT ($4::text || '0000000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, $2, $1, $3, 'restic_backup',
+				'succeeded', jsonb_build_object('paths', repeat(md5(n::text), 16)), now(), now(), now(), now(), now()
+			FROM generate_series(1, 3000) n`,
+			pgID(owner), pgID(w.ID), pgID(id), fmt.Sprint(i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vacuumJobs(t, s)
+	kinds := restic.MutatingKinds()
+	for name, args := range map[string][]any{
+		"listRepositories":     {kinds, pgID(owner), nil},
+		"getRepository":        {kinds, pgID(repos[0])},
+		"repositoryChangeMark": {pgID(repos[0]), kinds},
+	} {
+		plan := explain(t, s, generatedQuery(t, "db/restic.sql.go", name), false, args...)
+		if !strings.Contains(plan, "Index Only Scan using jobs_repository_kind_idx on jobs") {
+			t.Errorf("%s does not use an Index Only Scan of jobs_repository_kind_idx:\n%s", name, plan)
+		}
+		for line := range strings.SplitSeq(plan, "\n") {
+			if strings.Contains(line, " on jobs") && !strings.Contains(line, "Index Only Scan using jobs_repository_kind_idx") {
+				t.Errorf("%s reads jobs another way: %s\n%s", name, strings.TrimSpace(line), plan)
+			}
+		}
+	}
+}
+
+// vacuumJobs analyzes the jobs table and fills its visibility map, without
+// which Postgres does not choose an Index Only Scan. A VACUUM leaves out the
+// rows that an open transaction of the server may not see yet (another
+// test's), so it is repeated until it covered the table.
+func vacuumJobs(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := t.Context()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := s.pool.Exec(ctx, "VACUUM ANALYZE jobs"); err != nil {
+			t.Fatal(err)
+		}
+		var pages, visible int
+		if err := s.pool.QueryRow(ctx, "SELECT relpages, relallvisible FROM pg_class WHERE oid = 'jobs'::regclass").Scan(&pages, &visible); err != nil {
+			t.Fatal(err)
+		}
+		if visible >= pages*9/10 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after VACUUM, %d of %d pages of jobs are all visible", visible, pages)
+		}
 	}
 }
 
@@ -277,7 +358,7 @@ func TestLargeCountersRoundTrip(t *testing.T) {
 	const big = int64(1)<<62 + 12345
 	j := newTestJob(w.ID, owner)
 	j.Stats = jobs.Stats{Bytes: big, TotalBytes: big + 1, Files: 1 << 40, TotalFiles: 1 << 41, Checks: 1 << 33, Elapsed: 100 * time.Hour}
-	if err := s.CreateJob(ctx, j); err != nil {
+	if _, err := s.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.GetJob(ctx, j.ID)
@@ -339,7 +420,7 @@ func TestInvalidValuesAreRejected(t *testing.T) {
 	}
 	j := newTestJob(w.ID, owner)
 	j.Status = "exploded"
-	if err := s.CreateJob(ctx, j); !errors.Is(err, domain.ErrInvalidArgument) {
+	if _, err := s.CreateJob(ctx, j); !errors.Is(err, domain.ErrInvalidArgument) {
 		t.Errorf("CreateJob(bad status) = %v, want ErrInvalidArgument", err)
 	}
 	w2 := newTestWorker()
@@ -360,7 +441,7 @@ func TestToolOutputIsSanitized(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := newTestJob(w.ID, owner)
-	if err := s.CreateJob(ctx, j); err != nil {
+	if _, err := s.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
 	j.Status = domain.JobFailed
@@ -388,7 +469,10 @@ func TestCreateJobRacesWithRemoveWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 		errc := make(chan error, 1)
-		go func() { errc <- s.CreateJob(ctx, newTestJob(w.ID, owner)) }()
+		go func() {
+			_, err := s.CreateJob(ctx, newTestJob(w.ID, owner))
+			errc <- err
+		}()
 		if _, err := s.RemoveWorker(ctx, w.ID, testTime()); err != nil {
 			t.Fatal(err)
 		}
@@ -397,7 +481,7 @@ func TestCreateJobRacesWithRemoveWorker(t *testing.T) {
 			t.Fatalf("CreateJob: %v", cerr)
 		}
 		// Once the removal is done, creating must fail.
-		if err := s.CreateJob(ctx, newTestJob(w.ID, owner)); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := s.CreateJob(ctx, newTestJob(w.ID, owner)); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("CreateJob after removal = %v, want ErrNotFound", err)
 		}
 	}

@@ -15,36 +15,37 @@ import (
 // CreateJob implements jobs.Repository. Like the database's foreign keys,
 // it requires the owner, every remote (deleted remotes exist), a set
 // schedule and a set repository (deleted repositories exist) to exist.
-func (s *Store) CreateJob(_ context.Context, j jobs.Job) error {
+// The store's lock stands in for the locks per concurrency key.
+func (s *Store) CreateJob(_ context.Context, j jobs.Job) (jobs.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.jobs[j.ID]; ok {
-		return fmt.Errorf("job %s: %w", j.ID, domain.ErrAlreadyExists)
+		return jobs.Job{}, fmt.Errorf("job %s: %w", j.ID, domain.ErrAlreadyExists)
 	}
 	if w, ok := s.workers[j.WorkerID]; !ok || w.Removed() {
-		return fmt.Errorf("worker %s: %w", j.WorkerID, domain.ErrNotFound)
+		return jobs.Job{}, fmt.Errorf("worker %s: %w", j.WorkerID, domain.ErrNotFound)
 	}
 	if _, ok := s.users[j.OwnerID]; !ok {
-		return fmt.Errorf("owner %s of job %s: %w", j.OwnerID, j.ID, domain.ErrNotFound)
+		return jobs.Job{}, fmt.Errorf("owner %s of job %s: %w", j.OwnerID, j.ID, domain.ErrNotFound)
 	}
 	for _, id := range j.RemoteIDs {
 		if _, ok := s.remotes[id]; !ok {
-			return fmt.Errorf("remote %s of job %s: %w", id, j.ID, domain.ErrNotFound)
+			return jobs.Job{}, fmt.Errorf("remote %s of job %s: %w", id, j.ID, domain.ErrNotFound)
 		}
 	}
 	if !j.ScheduleID.IsZero() {
 		if _, ok := s.schedules[j.ScheduleID]; !ok {
-			return fmt.Errorf("schedule %s of job %s: %w", j.ScheduleID, j.ID, domain.ErrNotFound)
+			return jobs.Job{}, fmt.Errorf("schedule %s of job %s: %w", j.ScheduleID, j.ID, domain.ErrNotFound)
 		}
 	}
 	if !j.RepositoryID.IsZero() {
 		if _, ok := s.repos[j.RepositoryID]; !ok {
-			return fmt.Errorf("repository %s of job %s: %w", j.RepositoryID, j.ID, domain.ErrNotFound)
+			return jobs.Job{}, fmt.Errorf("repository %s of job %s: %w", j.RepositoryID, j.ID, domain.ErrNotFound)
 		}
 	}
 	if !j.SourceRepositoryID.IsZero() {
 		if _, ok := s.repos[j.SourceRepositoryID]; !ok {
-			return fmt.Errorf("source repository %s of job %s: %w", j.SourceRepositoryID, j.ID, domain.ErrNotFound)
+			return jobs.Job{}, fmt.Errorf("source repository %s of job %s: %w", j.SourceRepositoryID, j.ID, domain.ErrNotFound)
 		}
 	}
 	j = cloneJob(j)
@@ -54,8 +55,19 @@ func (s *Store) CreateJob(_ context.Context, j jobs.Job) error {
 	// Stored like the job_remotes rows: a set, read back by ID.
 	slices.SortFunc(j.RemoteIDs, compareIDs)
 	j.RemoteIDs = slices.Compact(j.RemoteIDs)
+	// After every unfinished sharer of a key, so the order of the keys
+	// (olderJob) is the order of creation.
+	var newest time.Time
+	for _, o := range s.jobs {
+		if !o.Status.Terminal() && sharesKey(o.ConcurrencyKeys, j.ConcurrencyKeys) && o.CreatedAt.After(newest) {
+			newest = o.CreatedAt
+		}
+	}
+	if !newest.IsZero() && !j.CreatedAt.After(newest) {
+		j.CreatedAt = newest.Add(time.Microsecond)
+	}
 	s.jobs[j.ID] = j
-	return nil
+	return cloneJob(j), nil
 }
 
 // GetJob implements jobs.Repository.
@@ -123,6 +135,8 @@ func matchesJob(j jobs.Job, f jobs.ListFilter) bool {
 		(f.Query == "" || strings.Contains(j.SearchText, f.Query)) &&
 		(f.CreatedAfter.IsZero() || !j.CreatedAt.Before(f.CreatedAfter)) &&
 		(f.CreatedBefore.IsZero() || j.CreatedAt.Before(f.CreatedBefore)) &&
+		(f.FinishedAfter.IsZero() || !j.FinishedAt.IsZero() && !j.FinishedAt.Before(f.FinishedAfter)) &&
+		(f.FinishedBefore.IsZero() || !j.FinishedAt.IsZero() && j.FinishedAt.Before(f.FinishedBefore)) &&
 		(f.Before.IsZero() || compareIDs(j.ID, f.Before) < 0)
 }
 
@@ -142,7 +156,7 @@ func (s *Store) ListUnfinishedJobs(_ context.Context, workerID domain.WorkerID) 
 
 // ListQueuedJobs implements jobs.Repository, key-aware like the query: a
 // job with keys is no candidate while an older sharer is unfinished or
-// finished at or after before.
+// freed them at or after before.
 func (s *Store) ListQueuedJobs(_ context.Context, before time.Time, limit int) ([]jobs.Job, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -152,7 +166,8 @@ func (s *Store) ListQueuedJobs(_ context.Context, before time.Time, limit int) (
 			continue
 		}
 		waiting := slices.ContainsFunc(s.olderSharersLocked(j), func(o jobs.Job) bool {
-			return !o.Status.Terminal() || !o.FinishedAt.IsZero() && !o.FinishedAt.Before(before)
+			freed := o.KeysFreedAt()
+			return !o.Status.Terminal() || !freed.IsZero() && !freed.Before(before)
 		})
 		if !waiting {
 			out = append(out, j)

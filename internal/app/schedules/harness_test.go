@@ -155,7 +155,7 @@ func (e *env) addJob(sc schedules.Schedule, st domain.JobStatus) jobs.Job {
 	if st.Terminal() {
 		j.FinishedAt = e.clock.Now()
 	}
-	if err := e.store.CreateJob(context.Background(), j); err != nil {
+	if _, err := e.store.CreateJob(context.Background(), j); err != nil {
 		e.t.Fatal(err)
 	}
 	return j

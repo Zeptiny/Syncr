@@ -1,3 +1,4 @@
+import { Code } from "@connectrpc/connect";
 import { useQuery } from "@connectrpc/connect-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FolderInput } from "lucide-react";
@@ -14,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { WorkerAdminService } from "@/gen/syncr/v1/api_pb";
 import { useFolderMeasure } from "@/hooks/use-folder-measure";
 import { sourceKey, type PathSource } from "@/hooks/use-path-listing";
+import { hasCode } from "@/lib/errors";
 import { normalizePath } from "@/lib/paths";
 
 import { JobDraftMenu } from "./job-draft-menu";
@@ -36,8 +38,10 @@ export function WorkerFilesPage({ workerId, path }: { workerId: string; path?: s
   const transfer = useTransferActions(place);
   const measure = useFolderMeasure(source, open);
 
-  if (wq.error) return <ErrorState error={wq.error} onRetry={() => void wq.refetch()} />;
   const w = wq.data?.worker;
+  // A failed refetch must not take away an open sheet, unless the worker is gone.
+  if (wq.error && (!w || hasCode(wq.error, Code.NotFound)))
+    return <ErrorState error={wq.error} onRetry={() => void wq.refetch()} />;
   if (!w)
     return (
       <div className="flex flex-col gap-4">

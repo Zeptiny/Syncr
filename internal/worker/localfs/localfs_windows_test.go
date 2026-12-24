@@ -138,6 +138,12 @@ func TestResolveJunctions(t *testing.T) {
 			t.Errorf("Resolve(%q) err = %v, want ErrNotAllowed (junction escape)", path, err)
 		}
 	}
+	if j := filepath.Join(base, "way-in"); !IsLink(j) || IsLink(filepath.Join(j, "x")) || IsLink(filepath.Join(root, "real")) {
+		t.Error("IsLink does not tell a junction from a folder")
+	}
+	if place, err := Locate(filepath.Join(base, "way-in")); err != nil || place.Target != filepath.Join(root, "real") {
+		t.Errorf("Locate(junction) = %+v, %v", place, err)
+	}
 	in := filepath.Join(base, "way-in", "x")
 	if got, err := p.Resolve(in); err != nil || got != in {
 		t.Errorf("Resolve(%q) = (%q, %v)", in, got, err)

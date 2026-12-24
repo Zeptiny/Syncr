@@ -318,7 +318,8 @@ type remoteRun struct {
 	// empty reports that the check found no file in the folder (and
 	// allow_empty let the run go on).
 	empty bool
-	// claim records the local folders of the run (a local repository).
+	// claim records the local folders of the run: a local repository, and
+	// the source's own when it is on a union with local upstreams.
 	claim *localfs.Claim
 }
 
@@ -376,6 +377,9 @@ func (rs *remoteRun) run(ctx context.Context) (runner.Result, error) {
 	if err := os.WriteFile(filepath.Join(scratch, filtersFileName), rclonetool.FiltersFile(plan.filters), 0o600); err != nil {
 		return res, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "write the filters file: %w", err)
 	}
+	if err := rs.claimSource(); err != nil {
+		return res, err
+	}
 
 	// 1. Check, before anything changes on the worker: the password of an
 	// encrypted remote, then the folder.
@@ -390,6 +394,31 @@ func (rs *remoteRun) run(ctx context.Context) (runner.Result, error) {
 		return rs.viaMount(ctx)
 	}
 	return rs.viaMirror(ctx)
+}
+
+// claimSource claims the local folders that rclone reads the source from
+// (a union's local upstreams, joined with the source's path), then checks
+// them against the path policy (engine.checkUnionDir). Errors: TEMPORARY
+// when another job uses an overlapping folder, PATH_NOT_ALLOWED when one may
+// not be read.
+func (rs *remoteRun) claimSource() error {
+	dirs, err := rs.e.unionDirs(rs.job.Spec.GetRemotes(), rs.plan.src.GetRemote(), rs.plan.src.GetPath())
+	if err != nil {
+		return invalid("the remote of the folder to back up: %w", err)
+	}
+	for _, dir := range dirs {
+		err := rs.claim.Add(dir, false)
+		if errors.Is(err, localfs.ErrInUse) {
+			return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_TEMPORARY, "the folder to back up: %w", err)
+		}
+		if err == nil {
+			err = rs.e.checkUnionDir(dir)
+		}
+		if err != nil {
+			return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_PATH_NOT_ALLOWED, "the folder to back up: %w", err)
+		}
+	}
+	return nil
 }
 
 // prepareEnv builds rclone's environment: the remotes (RCLONE_CONFIG_*

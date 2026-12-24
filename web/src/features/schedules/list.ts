@@ -46,8 +46,17 @@ export function lastRunProblem(run: ScheduleRun | undefined): boolean {
  * wrong. A schedule paused by its owner does not.
  */
 export function needsAttention(s: Schedule): boolean {
-  if (!s.enabled) return !!s.pausedReason;
-  return lastRunProblem(s.lastRun);
+  return attentionRule(s.enabled, s.pausedReason, s.lastRun);
+}
+
+/** attentionRule is needsAttention's rule, which the dashboard shares. */
+export function attentionRule(
+  enabled: boolean,
+  pausedReason: string,
+  lastRun: ScheduleRun | undefined,
+): boolean {
+  if (!enabled) return !!pausedReason;
+  return lastRunProblem(lastRun);
 }
 
 /** statusOf is the one status a schedule is listed under. */

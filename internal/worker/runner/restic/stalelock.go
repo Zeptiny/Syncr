@@ -114,7 +114,10 @@ func (e *engine) execJob(ctx context.Context, x execution) (runner.Result, *sess
 // unverifiable says why the worker must not run a plain restic unlock on
 // repos (the repository of x, or a copy's source, destination or both, as
 // lockedRepository found), or "" when it may. Its error is ctx's, when it
-// ended meanwhile.
+// ended meanwhile. Jobs that met a lock ask it (execJob), and so does a
+// deletion of the repository's data before its own unlock
+// (deletion.checkLocks); a restic_unlock job, which a person started, does
+// not.
 //
 // restic calls a lock made on its own host stale when it cannot reach the
 // lock's process (restic 0.20.0, lockHandle.processExists): on Unix it sends the

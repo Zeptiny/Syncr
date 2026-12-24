@@ -169,7 +169,7 @@ flowchart TD
 - **Zero Shell Execution:** All subprocess invocations (`rclone`, `restic`, user hooks) pass explicit `argv` slices through `internal/worker/proc/` with an allowlisted environment.
 - **Filesystem Containment (`internal/worker/localfs/`):**
   - Paths are verified against `local_roots` after symlink resolution (`Policy.Resolve`).
-  - Write targets are walked for escaping symlinks (`Policy.WriteAreas`), protected by per-worker `Claims` (exclusive for restores and local moves; shared otherwise), and isolated from reserved worker paths (`Policy.Reserve`: `data_dir`, `sources/`, tools, config, TLS files).
+  - Write targets are walked for escaping symlinks (`Policy.WriteAreas`), protected by per-worker `Claims` (exclusive for restores and local moves; shared otherwise; a claimed path is checked against the policy again), and isolated from reserved worker paths (`Policy.Reserve`: `data_dir`, `sources/`, tools, config, TLS files).
 - **Encrypted Remotes (`crypt`, ADR 0021):**
   - Wrapper remotes reference a typed `Wrapped` remote ID (no nesting with local, union, or wrapper remotes), force `strict_names` at runtime, refuse unsafe rclone options (`remote`, `strict_names`, `pass_bad_blocks`, `no_data_encryption`), and run `rclonetool.CryptCheck` before destructive or listing operations.
 - **Browser & API Hardening:**

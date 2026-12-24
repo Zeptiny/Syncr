@@ -152,6 +152,12 @@ func (b *BisyncRunner) Run(ctx context.Context, job runner.Job, emit runner.Emit
 			return res, err
 		}
 	}
+	// Again, now that no other job can change the links on the sides' paths.
+	for _, side := range [...][2]string{{"path1", path1}, {"path2", path2}} {
+		if err := b.outsideState(side[0], side[1]); err != nil {
+			return res, err
+		}
+	}
 
 	pair, err := b.states.Open(spec.GetStateKey())
 	switch {
@@ -232,7 +238,13 @@ func (b *BisyncRunner) prepare(pair *bisyncstate.Pair, spec *syncrv1.RcloneBisyn
 	case fresh:
 		reason = syncrv1.BisyncResyncReason_BISYNC_RESYNC_REASON_FIRST_RUN
 	}
-	return reason, pair.WriteFilters(filters)
+	// As in a transfer's filters file, white space at the end of a rule
+	// counts.
+	lines := make([]string, len(filters))
+	for i, l := range filters {
+		lines[i] = rclonetool.FileLine(l)
+	}
+	return reason, pair.WriteFilters(lines)
 }
 
 // outcome maps the supervisor's result to the runner's error: rclone's

@@ -68,7 +68,7 @@ func TestJobRemotesInOneTransaction(t *testing.T) {
 
 	a := newTestJob(w, owner)
 	a.RemoteIDs, a.SearchText = []domain.RemoteID{r2, r1}, "rclone_transfer\nsync\none\ntwo"
-	if err := s.CreateJob(ctx, a); err != nil {
+	if _, err := s.CreateJob(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.GetJob(ctx, a.ID)
@@ -77,13 +77,13 @@ func TestJobRemotesInOneTransaction(t *testing.T) {
 	}
 	b := newTestJob(w, owner)
 	b.RemoteIDs = []domain.RemoteID{gone}
-	if err := s.CreateJob(ctx, b); err != nil {
+	if _, err := s.CreateJob(ctx, b); err != nil {
 		t.Errorf("CreateJob(deleted remote) = %v, want it stored", err)
 	}
 
 	bad := newTestJob(w, owner)
 	bad.RemoteIDs = []domain.RemoteID{r1, domain.NewRemoteID()}
-	if err := s.CreateJob(ctx, bad); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.CreateJob(ctx, bad); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("CreateJob(unknown remote) = %v, want ErrNotFound", err)
 	}
 	if _, err := s.GetJob(ctx, bad.ID); !errors.Is(err, domain.ErrNotFound) {
@@ -122,7 +122,7 @@ func TestJobOwnerForeignKey(t *testing.T) {
 	ctx := context.Background()
 	w := jobsTestWorker(t, s)
 	j := newTestJob(w, domain.NewUserID())
-	if err := s.CreateJob(ctx, j); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.CreateJob(ctx, j); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("CreateJob(unknown owner) = %v, want ErrNotFound", err)
 	}
 }
