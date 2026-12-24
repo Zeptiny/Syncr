@@ -1,3 +1,4 @@
+import { Code } from "@connectrpc/connect";
 import { useMutation } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
@@ -11,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Worker } from "@/gen/syncr/v1/api_pb";
 import { ResticService, type Repository } from "@/gen/syncr/v1/restic_pb";
-import { errorMessage, fieldViolations } from "@/lib/errors";
+import { errorMessage, fieldViolations, hasCode } from "@/lib/errors";
 import { invalidateService } from "@/lib/invalidate";
 
 import { useLocalRepository } from "./use-local-repository";
@@ -36,12 +37,37 @@ function serverErrors(err: unknown): Errors {
   return e;
 }
 
+/** Typed is what someone typed into a field, and what was stored when they began. */
+interface Typed {
+  text: string;
+  from: string;
+}
+
+/** after is what is still typed in a field once saved was saved from it. */
+function after(typed: Typed | undefined, saved: string): Typed | undefined {
+  return typed && typed.text !== saved ? { text: typed.text, from: saved.trim() } : undefined;
+}
+
+/**
+ * changedElsewhere says that a field someone is typing in was changed
+ * elsewhere since they began, and to what: saving would replace it.
+ */
+function changedElsewhere(
+  what: string,
+  typed: Typed | undefined,
+  stored: string,
+): string | undefined {
+  if (!typed || typed.from === stored || typed.text.trim() === stored) return undefined;
+  return `The ${what} was changed elsewhere to ${stored ? `“${stored}”` : "nothing"}.`;
+}
+
 /**
  * RepositorySettings renames a repository, replaces its stored password
  * and offers to delete it. The stored password is never shown: the field
  * starts empty and only a new value is sent. The two forms are saved apart,
  * and what is typed in one stays while the other, or anyone else, changes
- * the repository; fields nobody typed in follow it.
+ * the repository; fields nobody typed in follow it. When the stored text of
+ * a field that was typed in changes, a notice says so before it is replaced.
  */
 export function RepositorySettings({
   repository: repo,
@@ -54,9 +80,15 @@ export function RepositorySettings({
 }) {
   const queryClient = useQueryClient();
   const update = useMutation(ResticService.method.updateRepository);
-  const [typed, setTyped] = useState<{ name?: string; description?: string }>({});
-  const name = typed.name ?? repo.name;
-  const description = typed.description ?? repo.description;
+  const [typed, setTyped] = useState<{ name?: Typed; description?: Typed }>({});
+  const name = typed.name?.text ?? repo.name;
+  const description = typed.description?.text ?? repo.description;
+  const type = (field: "name" | "description", text: string) =>
+    setTyped((t) => ({ ...t, [field]: { text, from: t[field]?.from ?? repo[field] } }));
+  const replaces = [
+    changedElsewhere("name", typed.name, repo.name),
+    changedElsewhere("description", typed.description, repo.description),
+  ].filter((x) => x !== undefined);
   const [password, setPassword] = useState("");
   const [workerId, setWorkerId] = useState("");
   const [errors, setErrors] = useState<Errors>({});
@@ -83,16 +115,19 @@ export function RepositorySettings({
         workerId: what === "password" ? workerId : "",
       });
       await invalidateService(queryClient, ResticService);
-      // What was typed while it was being saved stays.
+      // What was typed while it was being saved stays, now over what was saved.
       if (what === "password") setPassword((p) => (p === password ? "" : p));
       else
         setTyped((t) => ({
-          name: t.name === name ? undefined : t.name,
-          description: t.description === description ? undefined : t.description,
+          name: after(t.name, name),
+          description: after(t.description, description),
         }));
       toast.success(what === "password" ? "Stored the new password" : `Saved ${name.trim()}`);
     } catch (err) {
       setErrors(serverErrors(err));
+      // Someone changed the repository meanwhile: with the stored one on
+      // screen, the notice says what saving again replaces.
+      if (hasCode(err, Code.Aborted)) await invalidateService(queryClient, ResticService);
     } finally {
       setSaving(undefined);
     }
@@ -114,7 +149,7 @@ export function RepositorySettings({
               id="repo-set-name"
               className="max-w-md bg-card"
               value={name}
-              onChange={(e) => setTyped((t) => ({ ...t, name: e.target.value }))}
+              onChange={(e) => type("name", e.target.value)}
               maxLength={64}
               autoComplete="off"
               disabled={locked}
@@ -126,11 +161,20 @@ export function RepositorySettings({
               id="repo-set-desc"
               className="bg-card"
               value={description}
-              onChange={(e) => setTyped((t) => ({ ...t, description: e.target.value }))}
+              onChange={(e) => type("description", e.target.value)}
               autoComplete="off"
               disabled={locked}
             />
           </FieldShell>
+          {replaces.length > 0 && saving === undefined && (
+            <p
+              role="alert"
+              className="rounded-md bg-warning-soft px-3 py-2 text-[13px] leading-5 text-warning"
+            >
+              {replaces.join(" ")} Saving replaces {replaces.length > 1 ? "both" : "it"} with what
+              you entered here.
+            </p>
+          )}
           <div className="flex justify-end">
             <Button type="submit" disabled={locked || saving !== undefined}>
               {saving === "details" ? "Saving…" : "Save changes"}
