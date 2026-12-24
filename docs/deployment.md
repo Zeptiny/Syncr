@@ -32,9 +32,9 @@ administrators add more users under **Users**.
 ## Versions and the compose file
 
 The compose file runs `ghcr.io/zeptiny/syncr-controller:2`, the newest 2.x
-release; `SYNCR_VERSION` in `.env` pins another tag, for example `2.0.0`.
-To try a release candidate, take its files (`v=v2.0.0-rc.1`) and set
-`SYNCR_VERSION=2.0.0-rc.1`. From a checkout, use
+release; `SYNCR_VERSION` in `.env` pins another tag, for example `2.6.0`.
+To try a release candidate, take its files (`v=v2.5.0-rc.1`) and set
+`SYNCR_VERSION=2.5.0-rc.1`. From a checkout, use
 `docker compose -f deploy/docker-compose.yml ...` with `deploy/.env`, and
 add `-f deploy/docker-compose.build.yml` to build the images from source.
 
