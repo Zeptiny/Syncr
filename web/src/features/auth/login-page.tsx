@@ -88,7 +88,17 @@ export function LoginPage({ redirect }: { redirect?: string }) {
         </Button>
       </form>
       <div className="mt-8 flex flex-col gap-2 text-xs leading-5 text-muted-foreground">
-        <p>Forgot your password? An administrator can reset it from the Users page.</p>
+        <p>
+          Forgot your password? An administrator can reset it from the Users page. If that is you,{" "}
+          <DocLink
+            page="deployment"
+            anchor="a-forgotten-password"
+            className="font-medium text-primary hover:underline"
+          >
+            reset it on the controller&apos;s host
+          </DocLink>
+          .
+        </p>
         <p>
           New here?{" "}
           <DocLink page="" className="font-medium text-primary hover:underline">

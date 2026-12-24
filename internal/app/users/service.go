@@ -520,8 +520,12 @@ const maxUpdateAttempts = 5
 // re-reading and re-applying it when another change won the race. change
 // may refuse (its error is returned as is).
 func (s *Service) modify(ctx context.Context, id domain.UserID, change func(User) (User, error)) (User, error) {
+	return modify(ctx, s.users, id, change)
+}
+
+func modify(ctx context.Context, users Repository, id domain.UserID, change func(User) (User, error)) (User, error) {
 	for attempt := 1; ; attempt++ {
-		cur, err := s.users.GetUser(ctx, id)
+		cur, err := users.GetUser(ctx, id)
 		if err != nil {
 			return User{}, err
 		}
@@ -530,7 +534,7 @@ func (s *Service) modify(ctx context.Context, id domain.UserID, change func(User
 			return User{}, err
 		}
 		next.Version = cur.Version
-		stored, err := s.users.UpdateUser(ctx, next)
+		stored, err := users.UpdateUser(ctx, next)
 		if err == nil {
 			return stored, nil
 		}

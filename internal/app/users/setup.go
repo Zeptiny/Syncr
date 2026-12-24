@@ -34,9 +34,18 @@ const (
 // composition root arms it (ArmSetup) and logs it at start while no user
 // exists.
 func NewSetupCode(random io.Reader) (string, error) {
+	code, err := randomCode(random)
+	if err != nil {
+		return "", fmt.Errorf("new setup code: %w", err)
+	}
+	return code, nil
+}
+
+// randomCode returns 100 random bits in the form of a setup code.
+func randomCode(random io.Reader) (string, error) {
 	b := make([]byte, 13) // 104 bits; the first 100 are used
 	if _, err := io.ReadFull(random, b); err != nil {
-		return "", fmt.Errorf("new setup code: read random bytes: %w", err)
+		return "", fmt.Errorf("read random bytes: %w", err)
 	}
 	enc := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b)[:setupCodeChars]
 	groups := make([]string, 0, setupCodeChars/setupGroup)
