@@ -23,6 +23,7 @@ import (
 	"github.com/Zeptiny/Syncr/internal/platform/version"
 	workerconfig "github.com/Zeptiny/Syncr/internal/worker/config"
 	"github.com/Zeptiny/Syncr/internal/worker/paths"
+	"github.com/Zeptiny/Syncr/internal/worker/proc"
 	"github.com/Zeptiny/Syncr/internal/worker/service"
 )
 
@@ -36,6 +37,11 @@ const (
 )
 
 func main() {
+	// The worker is also the helper that interrupts its children on Windows
+	// (wire.go); that is no command for users.
+	if code, ok := proc.InterruptMain(os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], &env{
 		stdout:    os.Stdout,

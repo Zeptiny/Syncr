@@ -4,7 +4,9 @@ package proc
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 )
 
@@ -19,9 +21,30 @@ const createNoWindow = 0x08000000
 // cancellation kill the child immediately, with every process it started
 // (the run's Job Object, see tree): Windows has no portable graceful-stop
 // signal for console programs.
-func configureCmd(cmd *exec.Cmd, t *tree) {
+//
+// With interrupt (Spec.Interrupt), cancellation sends the child CTRL_BREAK
+// instead, and exec kills it if it is still running after WaitDelay. The
+// rest of its tree is killed once it has exited, or when Run gives up on it
+// (tree.wait, tree.abandon). A child that cannot be interrupted is killed
+// immediately after all.
+func (s *Supervisor) configureCmd(cmd *exec.Cmd, t *tree, interrupt bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow}
-	cmd.Cancel = func() error { return t.cancel(cmd) }
+	cmd.Cancel = func() error {
+		if !interrupt || s.interruptHelper == "" {
+			return t.cancel(cmd)
+		}
+		pid := cmd.Process.Pid
+		interruptErr := s.interruptChild(pid)
+		if interruptErr == nil {
+			return nil
+		}
+		err := t.cancel(cmd)
+		if !errors.Is(err, os.ErrProcessDone) { // it had not just ended on its own
+			s.log.Warn("a tool could not be asked to stop, so it was killed",
+				"tool", filepath.Base(cmd.Path), "pid", pid, "error", interruptErr.Error())
+		}
+		return err
+	}
 }
 
 // transientRemoveError reports whether a failed removal may succeed if

@@ -37,7 +37,12 @@ Each job runs as one child process of a pinned, version-checked `rclone` or
   runners convert them to cumulative `runner.Progress` snapshots.
 - **Cancellation.** On Unix the child runs in its own process group and gets
   SIGINT (both tools clean up on it), then SIGKILL after a grace period. On
-  Windows the child is killed. Pipes held open by orphaned grandchildren are
+  Windows the child is killed, except `rclone mount`, which gets CTRL_BREAK
+  first (`Spec.Interrupt`): a file system server killed while its driver
+  has requests of it can stay in termination for good. The event reaches
+  only processes on the sender's console, so a short-lived helper process,
+  the worker's own binary, attaches to the child's console and sends it; if
+  that fails, the child is killed. Pipes held open by orphaned grandchildren are
   closed after the same grace period, so a job can never hang the worker.
 - **No orphans.** A child dies with the worker even when the worker is killed
   (SIGKILL, OOM, crash), so it cannot keep writing to a remote or repository
@@ -101,8 +106,8 @@ Each job runs as one child process of a pinned, version-checked `rclone` or
 - A crashing tool fails one job, not the worker.
 - Runners depend on the tools' JSON formats; integration tests against the
   pinned versions guard them.
-- Windows has no graceful stop for console children yet; a Ctrl+Break based
-  stop can be added behind the same API.
+- On Windows, transfers and restic are still killed on a cancel. They could
+  use the same CTRL_BREAK stop, once their clean-up on it is tested there.
 - On Linux the parent death signal reaches only the direct child: a process
   it starts is not killed with the worker (restic's rclone exits once restic
   closes its pipes). While the worker runs, the group kill above stops such

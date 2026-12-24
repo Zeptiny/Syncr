@@ -19,6 +19,15 @@ import (
 // FUSE 3 (Linux) or WinFsp (Windows) and skip where the machine cannot
 // mount, unless SYNCR_REQUIRE_MOUNT=1 (CI), which makes them fail instead.
 
+// TestMain makes the test binary the interrupt helper of requireMounter's
+// supervisor, as the worker's own executable is.
+func TestMain(m *testing.M) {
+	if code, ok := proc.InterruptMain(os.Args[1:]); ok {
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
+}
+
 // itMounter adapts *mount.Mounter to the runner's port, as the worker's
 // wiring does.
 type itMounter struct{ m *mount.Mounter }
@@ -35,7 +44,11 @@ func (a itMounter) Mount(ctx context.Context, req mount.Request) (Mounted, error
 // SYNCR_REQUIRE_MOUNT=1) when this machine cannot mount.
 func requireMounter(t *testing.T) *mount.Mounter {
 	t.Helper()
-	m, err := mount.New(mount.Config{Rclone: toolPath(t, "SYNCR_TEST_RCLONE"), Supervisor: proc.New(proc.Options{})})
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := mount.New(mount.Config{Rclone: toolPath(t, "SYNCR_TEST_RCLONE"), Supervisor: proc.New(proc.Options{InterruptHelper: self})})
 	if err != nil {
 		t.Fatal(err)
 	}

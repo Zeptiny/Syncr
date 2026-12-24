@@ -338,12 +338,26 @@ func TestActiveLostWorkerComesBack(t *testing.T) {
 	c.waitStatus(job, domain.JobRunning)
 	w.kill() // the link is cut; the agent keeps running the job
 
-	c.clock.Advance(2 * time.Hour)
 	c.mu.Lock()
 	disp := c.disp
 	c.mu.Unlock()
-	if n, err := disp.ExpireLost(context.Background()); err != nil || n != 1 {
-		t.Fatalf("ExpireLost = (%d, %v), want 1", n, err)
+	// The controller may still be answering a poll the cut interrupted, and
+	// that call counts as contact when it is recorded, also once the clock
+	// has moved. No call follows it, so the worker is lost a little later.
+	deadline := time.Now().Add(waitTimeout)
+	for {
+		c.clock.Advance(2 * time.Hour)
+		n, err := disp.ExpireLost(context.Background())
+		if err != nil || n > 1 {
+			t.Fatalf("ExpireLost = (%d, %v), want 1", n, err)
+		}
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker still counts as in contact after its link was cut")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	ended := c.job(job)
 	if ended.Status != domain.JobInterrupted || ended.Error.Code != jobs.CodeWorkerLost {
@@ -364,7 +378,7 @@ func TestActiveLostWorkerComesBack(t *testing.T) {
 		cancel()
 		<-done
 	})
-	deadline := time.Now().Add(waitTimeout)
+	deadline = time.Now().Add(waitTimeout)
 	for len(w.agent.State().GetJobs()) > 0 || !w.core.Drained() {
 		if time.Now().After(deadline) {
 			t.Fatalf("the worker still holds %v, backlog %d", w.agent.State().GetJobs(), w.agent.Outbox().Stats().Backlog)

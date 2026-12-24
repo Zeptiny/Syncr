@@ -22,6 +22,15 @@ import (
 // Windows. Where the static checks fail they skip, unless
 // SYNCR_REQUIRE_MOUNT=1 (CI), which makes them fail instead.
 
+// TestMain makes the test binary the supervisor's interrupt helper, as the
+// worker's own executable is.
+func TestMain(m *testing.M) {
+	if code, ok := proc.InterruptMain(os.Args[1:]); ok {
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
+}
+
 // requireMount returns a Mounter over the real rclone and supervisor, or
 // skips (fails with SYNCR_REQUIRE_MOUNT=1) when this machine cannot mount.
 func requireMount(t *testing.T) *Mounter {
@@ -34,7 +43,11 @@ func requireMount(t *testing.T) *Mounter {
 		}
 		t.Skip("SYNCR_TEST_RCLONE not set")
 	}
-	m, err := New(Config{Rclone: rclone, Supervisor: proc.New(proc.Options{}), Grace: 10 * time.Second})
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(Config{Rclone: rclone, Supervisor: proc.New(proc.Options{InterruptHelper: self}), Grace: 10 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,7 @@ import (
 // releases its repository lock through the rclone process it started, so
 // that process must outlive restic's own cleanup. The rest of the group is
 // killed only once the child has exited (tree.wait).
-func configureCmd(cmd *exec.Cmd, _ *tree) {
+func (s *Supervisor) configureCmd(cmd *exec.Cmd, _ *tree, _ bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		// Signal the child itself through os.Process, which tracks whether it

@@ -319,17 +319,20 @@ func TestWatchJobOutlivesServerTimeouts(t *testing.T) {
 	t.Parallel()
 	// Server-wide read and write timeouts far below the stream's lifetime
 	// must not end it: the handler extends its connection's deadlines.
+	const timeout = 250 * time.Millisecond
 	e := newEnvServer(t, func(srv *http.Server) {
-		srv.ReadTimeout, srv.WriteTimeout = 100*time.Millisecond, 100*time.Millisecond
+		srv.ReadTimeout, srv.WriteTimeout = timeout, timeout
 	}, func(d *Deps) { d.WatchKeepalive = 40 * time.Millisecond })
-	j := e.runJob()
-	w := e.watch(t.Context(), j.GetId())
+	// Not through the API: the timeouts apply to ordinary calls, and would
+	// cut off a RunJob that a busy machine answers late.
+	j := e.createJob(testAdmin)
+	w := e.watch(t.Context(), j.ID.String())
 	w.nextJob(syncrv1.JobStatus_JOB_STATUS_QUEUED)
-	deadline := time.Now().Add(400 * time.Millisecond)
+	deadline := time.Now().Add(3 * timeout)
 	for time.Now().Before(deadline) {
 		w.nextJob(syncrv1.JobStatus_JOB_STATUS_QUEUED) // keepalives keep coming
 	}
-	if _, _, err := e.jsvc.MarkRunning(t.Context(), e.worker, e.jobID(j), testEpoch, e.clock.Now()); err != nil {
+	if _, _, err := e.jsvc.MarkRunning(t.Context(), e.worker, j.ID, testEpoch, e.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for {
