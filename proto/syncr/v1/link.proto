@@ -708,6 +708,10 @@ enum JobErrorCode {
   // Status FAILED. The message says which check, with rclone's counts. The
   // pair's state is kept, so the next run needs no resync. If the changes
   // are intended, a one-shot run with force set applies them.
+  //
+  // Set by workers (rclone_transfer, sync): the run wanted to delete more
+  // files than RcloneTransferOptions.max_delete allows. It had copied its
+  // files and deleted max_delete of the others when it stopped.
   JOB_ERROR_CODE_SAFETY_ABORT = 30;
   // Set by workers (rclone_bisync): a side looked unavailable, so the run
   // stopped before syncing: its current listing was empty ("Empty current
@@ -728,6 +732,12 @@ enum JobErrorCode {
   // it touches the mirror or mounts anything, so a mirror stays as it was.
   // Status FAILED. ResticBackupRemoteSource.allow_empty backs up an empty
   // folder instead. A folder that does not exist is NOT_FOUND.
+  //
+  // Set by workers, for the same reason, before anything is changed: by
+  // restic_backup when none of its paths holds anything but folders
+  // (ResticBackup.allow_empty), and by rclone_transfer when a sync's source
+  // holds no file while its destination does, so that the run would delete
+  // all of them (RcloneTransferOptions.allow_empty_source).
   JOB_ERROR_CODE_SOURCE_EMPTY = 32;
 
   // Set by workers (restic_prune, and restic_forget or
@@ -1200,7 +1210,24 @@ message RcloneTransferOptions {
   // --filter rules, applied in order.
   repeated FilterRule filters = 17;
 
-  reserved 18 to 49;
+  // --max-delete (sync only): how many files a run may delete on the
+  // destination, at least 1; unset means no limit. rclone copies first and
+  // deletes afterwards, so a run that wants to delete more has copied its
+  // files and deleted this many when it stops: the job then fails with
+  // SAFETY_ABORT and its message gives both counts. Sent only to workers
+  // whose Hello lists the "rclone.max_delete" feature: an older worker
+  // would drop the field and delete without a limit.
+  optional int32 max_delete = 18;
+
+  // Sync only: run also when the source holds no file (once the filters
+  // apply) while the destination does, which deletes every one of them.
+  // Off (the default), the worker looks first, and such a run fails with
+  // SOURCE_EMPTY before it changes anything: the mount point of a drive
+  // that is not mounted looks the same as an emptied folder. A worker
+  // built before 2.6 never looks.
+  bool allow_empty_source = 19;
+
+  reserved 20 to 49;
 }
 
 // FilterRule is one ordered rclone filter rule ("+ pattern" or "- pattern").
@@ -1562,7 +1589,17 @@ message ResticBackup {
   // tags on as they are.
   ResticBackupRemoteSource remote_source = 11;
 
-  reserved 12 to 29;
+  // Back up paths also when none of them holds anything but folders. Off
+  // (the default), the worker looks before it starts restic, and such a
+  // backup fails with SOURCE_EMPTY: the mount point of a drive that is not
+  // mounted looks the same, and empty snapshots push real ones out of
+  // retention. When only some of the paths are empty, the backup runs and
+  // the job has a warning that names them. Must be false with
+  // remote_source, which has its own allow_empty. A worker built before
+  // 2.6 never looks.
+  bool allow_empty = 12;
+
+  reserved 13 to 29;
 }
 
 // ResticBackupRemoteSource is the folder of a remote that a backup reads

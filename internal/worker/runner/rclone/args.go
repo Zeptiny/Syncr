@@ -3,6 +3,7 @@ package rclone
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -116,6 +117,13 @@ func optionFlags(mode syncrv1.RcloneTransferMode, opts *syncrv1.RcloneTransferOp
 		errs = append(errs, errors.New("track_renames is only valid for sync"))
 	}
 	boolFlag("track-renames", opts.GetTrackRenames())
+	if opts.MaxDelete != nil && mode != syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_SYNC {
+		errs = append(errs, errors.New("max_delete is only valid for sync"))
+	}
+	intFlag("max-delete", opts.MaxDelete, 1, math.MaxInt32)
+	if opts.GetAllowEmptySource() && mode != syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_SYNC {
+		errs = append(errs, errors.New("allow_empty_source is only valid for sync"))
+	}
 	boolFlag("fast-list", opts.GetFastList())
 
 	if v := opts.MaxTransferBytes; v != nil {
@@ -147,8 +155,11 @@ func optionFlags(mode syncrv1.RcloneTransferMode, opts *syncrv1.RcloneTransferOp
 }
 
 // filtersFileName is a transfer's filters file in the job's scratch
-// directory.
-const filtersFileName = "filters.txt"
+// directory, and filterFrom the flag that names it.
+const (
+	filtersFileName = "filters.txt"
+	filterFrom      = "--filter-from="
+)
 
 // withFilters writes the filter lines to the filters file in dir, the job's
 // scratch directory, and returns args with the flag that names it before
@@ -170,7 +181,7 @@ func withFilters(dir string, args, lines []string) ([]string, error) {
 	if err := os.WriteFile(file, rclonetool.FiltersFile(lines), 0o600); err != nil {
 		return nil, runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_INTERNAL, "write the filters file: %w", err)
 	}
-	return slices.Insert(slices.Clip(args), slices.Index(args, "--"), "--filter-from="+file), nil
+	return slices.Insert(slices.Clip(args), slices.Index(args, "--"), filterFrom+file), nil
 }
 
 // filterLines checks filter rules and returns them as rclone filter lines

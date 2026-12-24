@@ -5,7 +5,7 @@ import { useMemo } from "react";
 
 import { DataTable, type Pager } from "@/components/app/data-table";
 import { RelativeTime } from "@/components/app/relative-time";
-import { StatusBadge } from "@/components/app/status-badge";
+import { StatusBadge, WarningsBadge } from "@/components/app/status-badge";
 import { JobStatus, type Job, type Worker } from "@/gen/syncr/v1/api_pb";
 import type { User } from "@/gen/syncr/v1/users_pb";
 import { useNow } from "@/hooks/use-now";
@@ -156,6 +156,7 @@ export function JobsTable({
           <div className="flex flex-col items-start gap-1">
             <StatusBadge job={c.getValue()} cancelRequested={c.row.original.cancelRequested} />
             <WaitingChip job={c.row.original} />
+            <WarningsBadge count={c.row.original.warnings.length} />
           </div>
         ),
         meta: { className: "w-32" },
@@ -189,7 +190,7 @@ export function JobsTable({
         // The column takes the width the others leave. Its content never
         // widens it (w-0 min-w-full above): long names are cut instead of
         // pushing the table past its container.
-        meta: { className: "w-full min-w-[18rem]" },
+        meta: { className: "w-full min-w-[13rem]" },
       }),
       ...(owners
         ? [

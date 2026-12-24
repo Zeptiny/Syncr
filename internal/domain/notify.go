@@ -14,6 +14,10 @@ type NotificationEvent string
 const (
 	// EventSucceeded: a job finished successfully.
 	EventSucceeded NotificationEvent = "succeeded"
+	// EventWarning: a job succeeded with warnings, e.g. a backup that could
+	// not read every file. Who subscribed to EventSucceeded only hears of
+	// such a job as a success (EventsForJob).
+	EventWarning NotificationEvent = "warning"
 	// EventFailed: a job failed (a scheduled job that was never dispatched
 	// included), or a scheduled run could not be launched.
 	EventFailed NotificationEvent = "failed"
@@ -28,19 +32,19 @@ const (
 
 // NotificationEvents returns every event, in display order.
 func NotificationEvents() []NotificationEvent {
-	return []NotificationEvent{EventSucceeded, EventFailed, EventInterrupted, EventMissed, EventTest}
+	return []NotificationEvent{EventSucceeded, EventWarning, EventFailed, EventInterrupted, EventMissed, EventTest}
 }
 
 // JobEvents returns the events of finished jobs, which a contact may
 // subscribe to for its owner's manual jobs (contacts' job_events).
 func JobEvents() []NotificationEvent {
-	return []NotificationEvent{EventSucceeded, EventFailed, EventInterrupted}
+	return []NotificationEvent{EventSucceeded, EventWarning, EventFailed, EventInterrupted}
 }
 
 // ScheduleEvents returns the events a schedule's contact link may subscribe
 // to: the job events plus missed runs.
 func ScheduleEvents() []NotificationEvent {
-	return []NotificationEvent{EventSucceeded, EventFailed, EventInterrupted, EventMissed}
+	return []NotificationEvent{EventSucceeded, EventWarning, EventFailed, EventInterrupted, EventMissed}
 }
 
 // ParseNotificationEvent converts a stored or transmitted value to a
@@ -56,19 +60,24 @@ func ParseNotificationEvent(s string) (NotificationEvent, error) {
 // Valid reports whether e is a known event.
 func (e NotificationEvent) Valid() bool { return slices.Contains(NotificationEvents(), e) }
 
-// EventForJobStatus returns the event a job that reached status raises:
-// succeeded, failed and interrupted jobs notify; cancelled jobs and
-// unfinished statuses never do (ok is false).
-func EventForJobStatus(status JobStatus) (e NotificationEvent, ok bool) {
+// EventsForJob returns the events a job that reached status raises, the
+// most specific first: a subscriber is notified once, of the first event it
+// subscribed to. Succeeded, failed and interrupted jobs notify; cancelled
+// jobs and unfinished statuses never do (nil). A job that succeeded with
+// warnings raises EventWarning, then EventSucceeded.
+func EventsForJob(status JobStatus, warnings bool) []NotificationEvent {
 	switch status {
 	case JobSucceeded:
-		return EventSucceeded, true
+		if warnings {
+			return []NotificationEvent{EventWarning, EventSucceeded}
+		}
+		return []NotificationEvent{EventSucceeded}
 	case JobFailed:
-		return EventFailed, true
+		return []NotificationEvent{EventFailed}
 	case JobInterrupted:
-		return EventInterrupted, true
+		return []NotificationEvent{EventInterrupted}
 	default:
-		return "", false
+		return nil
 	}
 }
 

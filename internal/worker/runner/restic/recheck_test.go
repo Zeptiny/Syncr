@@ -175,6 +175,9 @@ func TestBackupPathThatIsALink(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(disk, "photos", "2026", "a.jpg"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	makeDirLink(t, filepath.Join(disk, "photos"), filepath.Join(root, "Photos"))
 	makeDirLink(t, filepath.Join(root, "Photos"), filepath.Join(root, "again"))
 	makeDirLink(t, disk, filepath.Join(root, "disk"))

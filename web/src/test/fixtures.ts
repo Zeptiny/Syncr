@@ -1929,7 +1929,7 @@ export function deliveries(now: number, h: History): Delivery[] {
     if (run.status === ScheduleRunStatus.FAILED) return NotificationEvent.FAILED;
     switch (run.jobStatus) {
       case JobStatus.SUCCEEDED:
-        return NotificationEvent.SUCCEEDED;
+        return run.jobWarnings > 0 ? NotificationEvent.WARNING : NotificationEvent.SUCCEEDED;
       case JobStatus.FAILED:
         return NotificationEvent.FAILED;
       case JobStatus.INTERRUPTED:
@@ -1940,6 +1940,7 @@ export function deliveries(now: number, h: History): Delivery[] {
   };
   const verb: Partial<Record<NotificationEvent, string>> = {
     [NotificationEvent.SUCCEEDED]: "succeeded",
+    [NotificationEvent.WARNING]: "succeeded with warnings",
     [NotificationEvent.FAILED]: "failed",
     [NotificationEvent.INTERRUPTED]: "was interrupted",
     [NotificationEvent.MISSED]: "missed a run",

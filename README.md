@@ -158,7 +158,8 @@ index.
 - Workers: [Linux](docs/setup-linux.md), [Windows](docs/setup-windows.md),
   [configuration](docs/worker-config.md), [upgrading](docs/upgrade.md)
 - [Remotes](docs/remotes.md): every type and what to enter
-- [Browsing files](docs/browsing.md), [two-way sync](docs/bisync.md),
+- [Transfers](docs/transfers.md), [browsing files](docs/browsing.md),
+  [two-way sync](docs/bisync.md),
   [encrypted remotes](docs/encrypted-remotes.md),
   [restic backups](docs/restic.md), [hooks](docs/hooks.md) and
   [notifications](docs/notifications.md)

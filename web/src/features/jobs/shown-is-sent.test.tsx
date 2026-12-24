@@ -1,10 +1,15 @@
+import { create } from "@bufbuild/protobuf";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
-import type { Worker } from "@/gen/syncr/v1/api_pb";
-import { ResticRemoteSourceMethod } from "@/gen/syncr/v1/link_pb";
+import {
+  JobDefinitionSchema,
+  type ResticBackupDefinition,
+  type Worker,
+} from "@/gen/syncr/v1/api_pb";
+import { RcloneTransferMode, ResticRemoteSourceMethod } from "@/gen/syncr/v1/link_pb";
 import * as m5 from "@/mock/m5";
 import * as fx from "@/test/fixtures";
 import { renderWithProviders } from "@/test/render";
@@ -14,12 +19,14 @@ import {
   emptyTransfer,
   forWorkerOS,
   toDefinition,
+  transferState,
+  validateTransfer,
   type JobDefinitionState,
 } from "./definition";
 import { emptyHooks } from "./hooks";
 import { JobDefinitionEditor } from "./job-definition-editor";
 import { emptyRemoteSource } from "./remote-source";
-import { emptyBackup } from "./restic-definition";
+import { backupState, emptyBackup } from "./restic-definition";
 
 const now = Date.UTC(2026, 10, 10, 12);
 const workers = m5.workers(now);
@@ -135,5 +142,76 @@ describe("a switch of another mode is shown off, as it is sent", () => {
     // Advanced opens by itself: something is set there.
     expect(sent()).toMatchObject({ remoteSource: { fastList: false } });
     expect(screen.getByRole("switch", { name: "Fast listing" })).not.toBeChecked();
+  });
+});
+
+describe("the safety checks of a sync", () => {
+  const transfer = (over: Partial<ReturnType<typeof emptyTransfer>>): JobDefinitionState => ({
+    kind: "rclone_transfer",
+    transfer: { ...emptyTransfer(), ...over },
+    ...rest,
+  });
+  const limit = () => screen.queryByRole("textbox", { name: "Delete limit" });
+  const empty = () => screen.queryByRole("switch", { name: "Allow an empty source" });
+
+  it("show for a sync only, and only a sync sends them", async () => {
+    const { user, sent } = open(transfer({}));
+    expect(limit()).not.toBeInTheDocument();
+    expect(empty()).not.toBeInTheDocument();
+    expect(sent()).toMatchObject({ options: { allowEmptySource: false, maxDelete: undefined } });
+
+    await user.click(screen.getByRole("radio", { name: /^Sync/ }));
+    expect(empty()).not.toBeChecked();
+    await user.type(limit()!, "250");
+    await user.click(empty()!);
+    expect(sent()).toMatchObject({ options: { allowEmptySource: true, maxDelete: 250 } });
+
+    await user.click(screen.getByRole("radio", { name: /^Copy.*Nothing is deleted/ }));
+    expect(sent()).toMatchObject({ options: { allowEmptySource: false, maxDelete: undefined } });
+  });
+
+  it.each([
+    ["", undefined],
+    ["1", undefined],
+    ["0", /above zero/],
+    ["2.5", /above zero/],
+    ["-3", /above zero/],
+    ["99999999999", /above zero/],
+  ])("a delete limit of %j", (maxDelete, error) => {
+    const at = { remoteId: "", path: "/srv/a" };
+    const s = { ...emptyTransfer(), source: at, destination: { ...at, path: "/srv/b" }, maxDelete };
+    const problem = validateTransfer({ ...s, mode: RcloneTransferMode.SYNC }).maxDelete;
+    if (error) expect(problem).toMatch(error);
+    else expect(problem).toBeUndefined();
+    // It is not shown for a copy, so it cannot hold one up.
+    expect(validateTransfer({ ...s, mode: RcloneTransferMode.COPY }).maxDelete).toBeUndefined();
+  });
+
+  it("come back from a stored job", () => {
+    const stored = transfer({
+      mode: RcloneTransferMode.SYNC,
+      maxDelete: "40",
+      allowEmptySource: true,
+    });
+    const def = create(JobDefinitionSchema, toDefinition(stored));
+    expect(transferState(def)).toMatchObject({ maxDelete: "40", allowEmptySource: true });
+  });
+});
+
+describe("a backup of empty folders", () => {
+  it("is allowed for a worker's folders, and never sent for a remote's", async () => {
+    const { user, sent } = open({ kind: "restic_backup", backup: emptyBackup(), ...rest });
+    const allow = () => screen.queryByRole("switch", { name: "Back up empty folders" });
+    expect(sent()).toMatchObject({ allowEmpty: false });
+    await user.click(allow()!);
+    expect(sent()).toMatchObject({ allowEmpty: true });
+    const def = create(JobDefinitionSchema, {
+      operation: { case: "resticBackup", value: { allowEmpty: true } },
+    });
+    expect(backupState(def.operation.value as ResticBackupDefinition).allowEmpty).toBe(true);
+
+    await user.click(screen.getByRole("radio", { name: /^A folder on a remote/ }));
+    expect(allow()).not.toBeInTheDocument();
+    expect(sent()).not.toHaveProperty("allowEmpty");
   });
 });

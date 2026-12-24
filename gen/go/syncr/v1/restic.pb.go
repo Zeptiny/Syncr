@@ -417,8 +417,12 @@ type RepositoryStats struct {
 	BlobCount             *int64                 `protobuf:"varint,12,opt,name=blob_count,json=blobCount,proto3,oneof" json:"blob_count,omitempty"`
 	StatsRefreshedAt      *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=stats_refreshed_at,json=statsRefreshedAt,proto3" json:"stats_refreshed_at,omitempty"`
 	StatsStale            bool                   `protobuf:"varint,14,opt,name=stats_stale,json=statsStale,proto3" json:"stats_stale,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// The newest copy into the repository (restic_copy with it as the
+	// destination, any status); unset if none. Copies out of it do not
+	// count.
+	LastCopy      *RepositoryJobRef `protobuf:"bytes,15,opt,name=last_copy,json=lastCopy,proto3" json:"last_copy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RepositoryStats) Reset() {
@@ -547,6 +551,13 @@ func (x *RepositoryStats) GetStatsStale() bool {
 		return x.StatsStale
 	}
 	return false
+}
+
+func (x *RepositoryStats) GetLastCopy() *RepositoryJobRef {
+	if x != nil {
+		return x.LastCopy
+	}
+	return nil
 }
 
 // RepositoryInput describes a repository to create.
@@ -2125,7 +2136,7 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12;\n" +
 	"\vfinished_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"finishedAtJ\x04\b\x05\x10\n" +
-	"\"\xbc\x06\n" +
+	"\"\xf5\x06\n" +
 	"\x0fRepositoryStats\x12%\n" +
 	"\x0esnapshot_count\x18\x01 \x01(\x05R\rsnapshotCount\x12H\n" +
 	"\x12latest_snapshot_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x10latestSnapshotAt\x122\n" +
@@ -2145,10 +2156,11 @@ const file_syncr_v1_restic_proto_rawDesc = "" +
 	"blob_count\x18\f \x01(\x03H\x02R\tblobCount\x88\x01\x01\x12H\n" +
 	"\x12stats_refreshed_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\x10statsRefreshedAt\x12\x1f\n" +
 	"\vstats_stale\x18\x0e \x01(\bR\n" +
-	"statsStaleB\x11\n" +
+	"statsStale\x127\n" +
+	"\tlast_copy\x18\x0f \x01(\v2\x1a.syncr.v1.RepositoryJobRefR\blastCopyB\x11\n" +
 	"\x0f_raw_size_bytesB\x1a\n" +
 	"\x18_uncompressed_size_bytesB\r\n" +
-	"\v_blob_countJ\x04\b\x0f\x10\x14\"\xbe\x02\n" +
+	"\v_blob_countJ\x04\b\x10\x10\x14\"\xbe\x02\n" +
 	"\x0fRepositoryInput\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1b\n" +
@@ -2368,56 +2380,57 @@ var file_syncr_v1_restic_proto_depIdxs = []int32{
 	3,  // 11: syncr.v1.RepositoryStats.last_backup:type_name -> syncr.v1.RepositoryJobRef
 	3,  // 12: syncr.v1.RepositoryStats.last_check:type_name -> syncr.v1.RepositoryJobRef
 	29, // 13: syncr.v1.RepositoryStats.stats_refreshed_at:type_name -> google.protobuf.Timestamp
-	0,  // 14: syncr.v1.RepositoryInput.mode:type_name -> syncr.v1.RepositoryCreateMode
-	2,  // 15: syncr.v1.ListRepositoriesResponse.repositories:type_name -> syncr.v1.Repository
-	2,  // 16: syncr.v1.GetRepositoryResponse.repository:type_name -> syncr.v1.Repository
-	5,  // 17: syncr.v1.CreateRepositoryRequest.input:type_name -> syncr.v1.RepositoryInput
-	2,  // 18: syncr.v1.CreateRepositoryResponse.repository:type_name -> syncr.v1.Repository
-	31, // 19: syncr.v1.CreateRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	2,  // 20: syncr.v1.UpdateRepositoryResponse.repository:type_name -> syncr.v1.Repository
-	31, // 21: syncr.v1.DeleteRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	32, // 22: syncr.v1.ListSnapshotsResponse.snapshots:type_name -> syncr.v1.ResticSnapshot
-	29, // 23: syncr.v1.ListSnapshotsResponse.refreshed_at:type_name -> google.protobuf.Timestamp
-	31, // 24: syncr.v1.ListSnapshotsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	33, // 25: syncr.v1.BrowseSnapshotResponse.entries:type_name -> syncr.v1.ProbeEntry
-	31, // 26: syncr.v1.BrowseSnapshotResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	34, // 27: syncr.v1.MeasureSnapshotFolderResponse.measurement:type_name -> syncr.v1.ProbeMeasurement
-	31, // 28: syncr.v1.MeasureSnapshotFolderResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	35, // 29: syncr.v1.MeasureSnapshotFolderResponse.elapsed:type_name -> google.protobuf.Duration
-	36, // 30: syncr.v1.FindInRepositoryResponse.matches:type_name -> syncr.v1.ResticFindMatch
-	31, // 31: syncr.v1.FindInRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	37, // 32: syncr.v1.CompareSnapshotsResponse.changes:type_name -> syncr.v1.ResticDiffChange
-	38, // 33: syncr.v1.CompareSnapshotsResponse.stats:type_name -> syncr.v1.ResticDiffStats
-	31, // 34: syncr.v1.CompareSnapshotsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	2,  // 35: syncr.v1.RefreshRepositoryStatsResponse.repository:type_name -> syncr.v1.Repository
-	31, // 36: syncr.v1.RefreshRepositoryStatsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
-	6,  // 37: syncr.v1.ResticService.ListRepositories:input_type -> syncr.v1.ListRepositoriesRequest
-	8,  // 38: syncr.v1.ResticService.GetRepository:input_type -> syncr.v1.GetRepositoryRequest
-	10, // 39: syncr.v1.ResticService.CreateRepository:input_type -> syncr.v1.CreateRepositoryRequest
-	12, // 40: syncr.v1.ResticService.UpdateRepository:input_type -> syncr.v1.UpdateRepositoryRequest
-	14, // 41: syncr.v1.ResticService.DeleteRepository:input_type -> syncr.v1.DeleteRepositoryRequest
-	16, // 42: syncr.v1.ResticService.ListSnapshots:input_type -> syncr.v1.ListSnapshotsRequest
-	18, // 43: syncr.v1.ResticService.BrowseSnapshot:input_type -> syncr.v1.BrowseSnapshotRequest
-	20, // 44: syncr.v1.ResticService.MeasureSnapshotFolder:input_type -> syncr.v1.MeasureSnapshotFolderRequest
-	22, // 45: syncr.v1.ResticService.FindInRepository:input_type -> syncr.v1.FindInRepositoryRequest
-	24, // 46: syncr.v1.ResticService.CompareSnapshots:input_type -> syncr.v1.CompareSnapshotsRequest
-	26, // 47: syncr.v1.ResticService.RefreshRepositoryStats:input_type -> syncr.v1.RefreshRepositoryStatsRequest
-	7,  // 48: syncr.v1.ResticService.ListRepositories:output_type -> syncr.v1.ListRepositoriesResponse
-	9,  // 49: syncr.v1.ResticService.GetRepository:output_type -> syncr.v1.GetRepositoryResponse
-	11, // 50: syncr.v1.ResticService.CreateRepository:output_type -> syncr.v1.CreateRepositoryResponse
-	13, // 51: syncr.v1.ResticService.UpdateRepository:output_type -> syncr.v1.UpdateRepositoryResponse
-	15, // 52: syncr.v1.ResticService.DeleteRepository:output_type -> syncr.v1.DeleteRepositoryResponse
-	17, // 53: syncr.v1.ResticService.ListSnapshots:output_type -> syncr.v1.ListSnapshotsResponse
-	19, // 54: syncr.v1.ResticService.BrowseSnapshot:output_type -> syncr.v1.BrowseSnapshotResponse
-	21, // 55: syncr.v1.ResticService.MeasureSnapshotFolder:output_type -> syncr.v1.MeasureSnapshotFolderResponse
-	23, // 56: syncr.v1.ResticService.FindInRepository:output_type -> syncr.v1.FindInRepositoryResponse
-	25, // 57: syncr.v1.ResticService.CompareSnapshots:output_type -> syncr.v1.CompareSnapshotsResponse
-	27, // 58: syncr.v1.ResticService.RefreshRepositoryStats:output_type -> syncr.v1.RefreshRepositoryStatsResponse
-	48, // [48:59] is the sub-list for method output_type
-	37, // [37:48] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	3,  // 14: syncr.v1.RepositoryStats.last_copy:type_name -> syncr.v1.RepositoryJobRef
+	0,  // 15: syncr.v1.RepositoryInput.mode:type_name -> syncr.v1.RepositoryCreateMode
+	2,  // 16: syncr.v1.ListRepositoriesResponse.repositories:type_name -> syncr.v1.Repository
+	2,  // 17: syncr.v1.GetRepositoryResponse.repository:type_name -> syncr.v1.Repository
+	5,  // 18: syncr.v1.CreateRepositoryRequest.input:type_name -> syncr.v1.RepositoryInput
+	2,  // 19: syncr.v1.CreateRepositoryResponse.repository:type_name -> syncr.v1.Repository
+	31, // 20: syncr.v1.CreateRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	2,  // 21: syncr.v1.UpdateRepositoryResponse.repository:type_name -> syncr.v1.Repository
+	31, // 22: syncr.v1.DeleteRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	32, // 23: syncr.v1.ListSnapshotsResponse.snapshots:type_name -> syncr.v1.ResticSnapshot
+	29, // 24: syncr.v1.ListSnapshotsResponse.refreshed_at:type_name -> google.protobuf.Timestamp
+	31, // 25: syncr.v1.ListSnapshotsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	33, // 26: syncr.v1.BrowseSnapshotResponse.entries:type_name -> syncr.v1.ProbeEntry
+	31, // 27: syncr.v1.BrowseSnapshotResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	34, // 28: syncr.v1.MeasureSnapshotFolderResponse.measurement:type_name -> syncr.v1.ProbeMeasurement
+	31, // 29: syncr.v1.MeasureSnapshotFolderResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	35, // 30: syncr.v1.MeasureSnapshotFolderResponse.elapsed:type_name -> google.protobuf.Duration
+	36, // 31: syncr.v1.FindInRepositoryResponse.matches:type_name -> syncr.v1.ResticFindMatch
+	31, // 32: syncr.v1.FindInRepositoryResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	37, // 33: syncr.v1.CompareSnapshotsResponse.changes:type_name -> syncr.v1.ResticDiffChange
+	38, // 34: syncr.v1.CompareSnapshotsResponse.stats:type_name -> syncr.v1.ResticDiffStats
+	31, // 35: syncr.v1.CompareSnapshotsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	2,  // 36: syncr.v1.RefreshRepositoryStatsResponse.repository:type_name -> syncr.v1.Repository
+	31, // 37: syncr.v1.RefreshRepositoryStatsResponse.worker:type_name -> syncr.v1.ProbeWorkerRef
+	6,  // 38: syncr.v1.ResticService.ListRepositories:input_type -> syncr.v1.ListRepositoriesRequest
+	8,  // 39: syncr.v1.ResticService.GetRepository:input_type -> syncr.v1.GetRepositoryRequest
+	10, // 40: syncr.v1.ResticService.CreateRepository:input_type -> syncr.v1.CreateRepositoryRequest
+	12, // 41: syncr.v1.ResticService.UpdateRepository:input_type -> syncr.v1.UpdateRepositoryRequest
+	14, // 42: syncr.v1.ResticService.DeleteRepository:input_type -> syncr.v1.DeleteRepositoryRequest
+	16, // 43: syncr.v1.ResticService.ListSnapshots:input_type -> syncr.v1.ListSnapshotsRequest
+	18, // 44: syncr.v1.ResticService.BrowseSnapshot:input_type -> syncr.v1.BrowseSnapshotRequest
+	20, // 45: syncr.v1.ResticService.MeasureSnapshotFolder:input_type -> syncr.v1.MeasureSnapshotFolderRequest
+	22, // 46: syncr.v1.ResticService.FindInRepository:input_type -> syncr.v1.FindInRepositoryRequest
+	24, // 47: syncr.v1.ResticService.CompareSnapshots:input_type -> syncr.v1.CompareSnapshotsRequest
+	26, // 48: syncr.v1.ResticService.RefreshRepositoryStats:input_type -> syncr.v1.RefreshRepositoryStatsRequest
+	7,  // 49: syncr.v1.ResticService.ListRepositories:output_type -> syncr.v1.ListRepositoriesResponse
+	9,  // 50: syncr.v1.ResticService.GetRepository:output_type -> syncr.v1.GetRepositoryResponse
+	11, // 51: syncr.v1.ResticService.CreateRepository:output_type -> syncr.v1.CreateRepositoryResponse
+	13, // 52: syncr.v1.ResticService.UpdateRepository:output_type -> syncr.v1.UpdateRepositoryResponse
+	15, // 53: syncr.v1.ResticService.DeleteRepository:output_type -> syncr.v1.DeleteRepositoryResponse
+	17, // 54: syncr.v1.ResticService.ListSnapshots:output_type -> syncr.v1.ListSnapshotsResponse
+	19, // 55: syncr.v1.ResticService.BrowseSnapshot:output_type -> syncr.v1.BrowseSnapshotResponse
+	21, // 56: syncr.v1.ResticService.MeasureSnapshotFolder:output_type -> syncr.v1.MeasureSnapshotFolderResponse
+	23, // 57: syncr.v1.ResticService.FindInRepository:output_type -> syncr.v1.FindInRepositoryResponse
+	25, // 58: syncr.v1.ResticService.CompareSnapshots:output_type -> syncr.v1.CompareSnapshotsResponse
+	27, // 59: syncr.v1.ResticService.RefreshRepositoryStats:output_type -> syncr.v1.RefreshRepositoryStatsResponse
+	49, // [49:60] is the sub-list for method output_type
+	38, // [38:49] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_syncr_v1_restic_proto_init() }

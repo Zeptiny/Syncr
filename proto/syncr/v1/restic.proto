@@ -202,7 +202,12 @@ message RepositoryStats {
   google.protobuf.Timestamp stats_refreshed_at = 13;
   bool stats_stale = 14;
 
-  reserved 15 to 19;
+  // The newest copy into the repository (restic_copy with it as the
+  // destination, any status); unset if none. Copies out of it do not
+  // count.
+  RepositoryJobRef last_copy = 15;
+
+  reserved 16 to 19;
 }
 
 // RepositoryInput describes a repository to create.

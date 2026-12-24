@@ -75,7 +75,7 @@ func (s *Store) PendingJobOutcomes(_ context.Context, limit int) ([]notification
 		o := notifications.JobOutcome{
 			JobID: j.ID, OwnerID: j.OwnerID, Kind: j.Kind, Definition: slices.Clone(j.Definition), Output: slices.Clone(j.Output), Status: j.Status,
 			WorkerID: j.WorkerID, WorkerName: s.workers[j.WorkerID].Name,
-			ErrorCode: j.Error.Code, ErrorMessage: j.Error.Message,
+			ErrorCode: j.Error.Code, ErrorMessage: j.Error.Message, Warnings: slices.Clone(j.Warnings),
 			Bytes: j.Stats.Bytes, Files: j.Stats.Files, Errors: j.Stats.Errors,
 			StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 		}

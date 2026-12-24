@@ -31,7 +31,7 @@ import { formatBytes, tsDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import { BackendIcon } from "../remotes/backend-icon";
-import { storageFigures } from "./maintenance";
+import { latestSave, storageFigures } from "./maintenance";
 
 const col = createColumnHelper<Repository>();
 
@@ -67,7 +67,16 @@ export function RepositoryLocation({ repo, className }: { repo: Repository; clas
   );
 }
 
-function LastJob({ job, empty }: { job: RepositoryJobRef | undefined; empty: string }) {
+function LastJob({
+  job,
+  empty,
+  verb,
+}: {
+  job: RepositoryJobRef | undefined;
+  empty: string;
+  /** verb says what the job did, before its time ("copied"). */
+  verb?: string;
+}) {
   if (!job) return <span className="text-[13px] text-muted-foreground">{empty}</span>;
   return (
     <Link
@@ -77,10 +86,10 @@ function LastJob({ job, empty }: { job: RepositoryJobRef | undefined; empty: str
       className="flex w-fit flex-col items-start gap-1 hover:opacity-80"
     >
       <StatusBadge job={job.status} />
-      <RelativeTime
-        date={tsDate(job.finishedAt ?? job.createdAt)}
-        className="text-xs text-muted-foreground"
-      />
+      <span className="text-xs whitespace-nowrap text-muted-foreground">
+        {verb && `${verb} `}
+        <RelativeTime date={tsDate(job.finishedAt ?? job.createdAt)} />
+      </span>
     </Link>
   );
 }
@@ -102,20 +111,26 @@ export function RepositoriesPage() {
       col.accessor("name", {
         header: "Name",
         cell: ({ row: { original: r } }) => (
-          <div className={cn("flex min-w-0 flex-col gap-0.5", r.deleting && "opacity-70")}>
-            <span className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="truncate font-medium">{r.name}</span>
+          <div className={cn("flex w-0 min-w-full flex-col gap-0.5", r.deleting && "opacity-70")}>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="truncate font-medium" title={r.name}>
+                {r.name}
+              </span>
               {r.deleting && <DeletingBadge />}
               {!r.deleting && r.deletionError && (
                 <StatusPill meta={{ label: "Deletion failed", tone: "danger" }} />
               )}
             </span>
             {r.description && (
-              <span className="truncate text-xs text-muted-foreground">{r.description}</span>
+              <span className="truncate text-xs text-muted-foreground" title={r.description}>
+                {r.description}
+              </span>
             )}
           </div>
         ),
-        meta: { className: "min-w-[12rem] max-w-[20rem]" },
+        // The column takes the width the others leave; long names are cut,
+        // so the actions stay in view.
+        meta: { className: "w-full min-w-[10rem]" },
       }),
       col.display({
         id: "location",
@@ -123,7 +138,7 @@ export function RepositoriesPage() {
         cell: ({ row: { original: r } }) => (
           <RepositoryLocation
             repo={r}
-            className={cn("max-w-[18rem]", r.deleting && "opacity-60")}
+            className={cn("max-w-[11rem] 2xl:max-w-[16rem]", r.deleting && "opacity-60")}
           />
         ),
       }),
@@ -181,7 +196,10 @@ export function RepositoriesPage() {
       col.display({
         id: "backup",
         header: "Last backup",
-        cell: ({ row }) => <LastJob job={row.original.stats?.lastBackup} empty="Never" />,
+        cell: ({ row }) => {
+          const { job, copied } = latestSave(row.original.stats);
+          return <LastJob job={job} empty="Never" verb={copied ? "copied" : undefined} />;
+        },
       }),
       col.display({
         id: "check",
@@ -194,7 +212,8 @@ export function RepositoriesPage() {
         cell: ({ row }) => (
           <span className="tabular text-[13px]">{row.original.stats?.scheduleCount ?? 0}</span>
         ),
-        meta: { className: "text-right" },
+        // The repository's own page lists them.
+        meta: { className: "hidden text-right 2xl:table-cell" },
       }),
       col.display({
         id: "actions",

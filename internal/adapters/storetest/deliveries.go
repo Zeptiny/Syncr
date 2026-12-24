@@ -49,6 +49,7 @@ func finishJob(t *testing.T, s Store, n int, w domain.WorkerID, status domain.Jo
 	}
 	j.Status, j.FinishedAt, j.Stats = status, finished, jobs.Stats{Bytes: 100, Files: 2, Errors: 1}
 	j.Error = jobs.JobError{Code: "path_not_allowed", Message: "outside local_roots"}
+	j.Warnings = []string{"1 item could not be read", "open /srv/a: denied"}
 	stored, err := s.UpdateJob(context.Background(), j)
 	if err != nil {
 		t.Fatalf("UpdateJob: %v", err)
@@ -94,7 +95,7 @@ func testDeliveryPlanJobOnce(t *testing.T, s Store) {
 	w := newWorker(t, 1)
 	mustCreateWorker(t, s, w)
 	c := newContact(t, 1, owner, "Ops")
-	c.JobEvents = domain.EventSet{domain.EventFailed}
+	c.JobEvents = domain.EventSet{domain.EventWarning, domain.EventFailed}
 	mustCreateContact(t, s, c)
 	j := finishJob(t, s, 1, w.ID, domain.JobFailed, t0().Add(time.Minute), domain.ScheduleID{})
 
@@ -104,7 +105,7 @@ func testDeliveryPlanJobOnce(t *testing.T, s Store) {
 	}
 	o := outcomes[0]
 	if o.JobID != j.ID || o.OwnerID != owner || o.Kind != j.Kind || !sameJSON(o.Definition, j.Definition) || o.Status != domain.JobFailed || o.WorkerID != w.ID ||
-		o.WorkerName != w.Name || !o.ScheduleID.IsZero() || o.ErrorCode != "path_not_allowed" || o.ErrorMessage == "" ||
+		o.WorkerName != w.Name || !o.ScheduleID.IsZero() || o.ErrorCode != "path_not_allowed" || o.ErrorMessage == "" || !slices.Equal(o.Warnings, j.Warnings) || len(o.Warnings) != 2 ||
 		o.Bytes != 100 || o.Files != 2 || o.Errors != 1 || !o.FinishedAt.Equal(t0().Add(time.Minute)) ||
 		len(o.Subscribers) != 1 || o.Subscribers[0].ContactID != c.ID || !slices.Equal(o.Subscribers[0].Events, c.JobEvents) {
 		t.Errorf("job outcome = %+v", o)

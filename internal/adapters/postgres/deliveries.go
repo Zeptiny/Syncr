@@ -49,7 +49,7 @@ func (s *Store) PendingJobOutcomes(ctx context.Context, limit int) ([]notificati
 	for _, row := range rows {
 		o := notifications.JobOutcome{
 			Kind: row.Kind, Definition: row.Definition, Output: row.Output, Status: domain.JobStatus(row.Status), WorkerName: row.WorkerName,
-			ErrorCode: row.ErrorCode, ErrorMessage: row.ErrorMessage,
+			ErrorCode: row.ErrorCode, ErrorMessage: row.ErrorMessage, Warnings: row.Warnings,
 			Bytes: row.StatBytes, Files: row.StatFiles, Errors: row.StatErrors,
 			StartedAt: timeFrom(row.StartedAt), FinishedAt: timeFrom(row.FinishedAt),
 		}

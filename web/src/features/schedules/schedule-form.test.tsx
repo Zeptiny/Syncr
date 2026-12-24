@@ -173,6 +173,7 @@ describe("schedule form", { timeout: 30_000 }, () => {
         fx.ids.opsDiscord,
         [
           NotificationEvent.SUCCEEDED,
+          NotificationEvent.WARNING,
           NotificationEvent.FAILED,
           NotificationEvent.INTERRUPTED,
           NotificationEvent.MISSED,

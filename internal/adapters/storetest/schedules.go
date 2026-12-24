@@ -833,8 +833,8 @@ func testScheduleRunCAS(t *testing.T, s Store) {
 	j := newJob(t, 0, w.ID)
 	j.ID, j.ScheduleID = winners[0], a.ID
 	mustCreateJob(t, s, j)
-	if got := mustGetRun(t, s, r.ID); got.JobStatus != domain.JobQueued {
-		t.Errorf("JobStatus = %q, want queued", got.JobStatus)
+	if got := mustGetRun(t, s, r.ID); got.JobStatus != domain.JobQueued || got.JobWarnings != 0 {
+		t.Errorf("job of the run = %q with %d warnings, want queued without any", got.JobStatus, got.JobWarnings)
 	}
 	// Zero IDs keep the stored ones; a stale From is a conflict.
 	got, err := s.UpdateRun(ctx, schedules.RunUpdate{ID: r.ID, From: schedules.RunLaunching, To: schedules.RunLaunched, At: at.Add(time.Second)})
@@ -845,6 +845,25 @@ func testScheduleRunCAS(t *testing.T, s Store) {
 	wantErr(t, "UpdateRun(stale status)", err, domain.ErrConflict)
 	_, err = s.UpdateRun(ctx, schedules.RunUpdate{ID: runID(t, 99), From: schedules.RunPending, To: schedules.RunMissed, At: at})
 	wantErr(t, "UpdateRun(missing)", err, domain.ErrNotFound)
+
+	// Every read of a run counts its job's warnings.
+	j.Status, j.Warnings, j.FinishedAt = domain.JobSucceeded, []string{"2 items could not be read", "open /srv/a: denied"}, at.Add(time.Minute)
+	if _, err := s.UpdateJob(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := s.LatestRuns(ctx, []domain.ScheduleID{a.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := s.ListRuns(ctx, schedules.RunFilter{ScheduleID: a.ID, Limit: 10})
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("ListRuns = (%+v, %v)", listed, err)
+	}
+	for name, got := range map[string]schedules.Run{"GetRun": mustGetRun(t, s, r.ID), "LatestRuns": latest[a.ID], "ListRuns": listed[0]} {
+		if got.JobStatus != domain.JobSucceeded || got.JobWarnings != 2 {
+			t.Errorf("%s: job %q with %d warnings, want succeeded with 2", name, got.JobStatus, got.JobWarnings)
+		}
+	}
 
 	// At most one open run.
 	open := mustAddRun(t, s, newRun(t, 2, a.ID, schedules.RunPending))

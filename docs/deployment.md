@@ -73,6 +73,30 @@ Workers keep their enrollment in their config file and can be set up again
 from the UI; the backups themselves live in your restic repositories, whose
 passwords you keep a copy of.
 
+## A forgotten password
+
+An administrator resets another user's password under **Users**. When the
+only administrator has forgotten theirs, reset it on the controller's host:
+
+```sh
+docker compose exec controller /usr/local/bin/syncr-controller reset-password
+```
+
+It prints a new password, which works at once: sign in and choose your own
+under **Settings**. The user's sessions end; their API tokens keep working.
+The controller can keep running.
+
+- With several administrators, name one: `reset-password -username ada`. Any
+  user works.
+- `-password-stdin` takes the new password (at least 12 characters) from
+  the first line of standard input instead of making one up.
+- Without Docker, run `syncr-controller reset-password` with the
+  configuration the controller uses (`-config` and the same `SYNCR_*`
+  variables): it needs `database.url`.
+
+Whoever can run it can already read the whole database, so it asks for
+nothing else.
+
 ## Upgrading
 
 Back up, upgrade the controller (`docker compose pull &&

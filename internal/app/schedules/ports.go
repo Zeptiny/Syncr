@@ -15,7 +15,7 @@ import (
 // named below; anything else is an internal error. Returned values must not
 // alias storage. Every method returning schedules returns them with their
 // RemoteIDs (sorted by ID) and Contacts (sorted by contact ID); every
-// method returning runs fills in Run.JobStatus from the jobs.
+// method returning runs fills in Run.JobStatus and JobWarnings from the jobs.
 type Repository interface {
 	// CreateSchedule inserts s with its remote and contact links (Version
 	// is stored as given, normally 1). ErrAlreadyExists if s.ID is taken,

@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { HelpLink } from "@/features/docs/doc-link";
 import type { Worker } from "@/gen/syncr/v1/api_pb";
 import { RcloneTransferMode } from "@/gen/syncr/v1/link_pb";
 import type { Backend, Remote } from "@/gen/syncr/v1/remotes_pb";
@@ -214,7 +215,7 @@ export function TransferEditor({
     (noChecksum.length && s.compare === "checksum" ? noChecksumError(noChecksum) : undefined);
   return (
     <>
-      <Panel title="How">
+      <Panel title="How" actions={<HelpLink page="transfers" anchor="modes" />}>
         <div
           className={cn(
             "grid gap-6",
@@ -303,7 +304,15 @@ export function TransferEditor({
         </div>
       </Panel>
 
-      <Panel title="Options" description="Leave a field empty to use rclone's default.">
+      <Panel
+        title="Options"
+        description="Leave a field empty to use rclone's default."
+        actions={
+          s.mode === RcloneTransferMode.SYNC && (
+            <HelpLink page="transfers" anchor="safety-checks-of-a-sync" />
+          )
+        }
+      >
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-3">
             <NumberInput
@@ -379,6 +388,27 @@ export function TransferEditor({
               onChange={(v) => set("dryRun", v)}
             />
           </div>
+          {s.mode === RcloneTransferMode.SYNC && (
+            <div className="grid gap-6 md:grid-cols-2">
+              <NumberInput
+                id="opt-max-delete"
+                label="Delete limit"
+                unit="files"
+                value={s.maxDelete}
+                onChange={(v) => set("maxDelete", v)}
+                placeholder="No limit"
+                error={errors.maxDelete}
+                help="Stops a sync that wants to delete more files than this in the destination. By then it has copied its files and deleted up to the limit."
+              />
+              <Toggle
+                id="opt-empty-source"
+                label="Allow an empty source"
+                help="Off: a sync whose source holds no file fails before it deletes everything in the destination. A drive that is not mounted looks like an empty folder."
+                checked={s.allowEmptySource}
+                onChange={(v) => set("allowEmptySource", v)}
+              />
+            </div>
+          )}
           {errors.options && <p className="text-xs text-danger">{errors.options}</p>}
 
           <Collapsible open={more} onOpenChange={setMore} className="rounded-lg border">

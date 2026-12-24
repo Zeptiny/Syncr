@@ -192,7 +192,7 @@ const errorCodes: Partial<Record<JobErrorCode, string>> = {
   [JobErrorCode.RESYNC_REQUIRED]: "Resync required",
   [JobErrorCode.SAFETY_ABORT]: "Safety check stopped the sync",
   [JobErrorCode.SIDE_UNAVAILABLE]: "A folder looked unavailable",
-  [JobErrorCode.SOURCE_EMPTY]: "The remote folder is empty",
+  [JobErrorCode.SOURCE_EMPTY]: "The source folder is empty",
   [JobErrorCode.INDEX_REPAIR_NEEDED]: "Index repair needed",
 };
 
@@ -237,6 +237,7 @@ export function deliveryStatusMeta(status: DeliveryStatus, attempts = 0): Status
 /** The events a schedule link can notify, in the order the UI shows them. */
 export const scheduleEvents: NotificationEvent[] = [
   NotificationEvent.SUCCEEDED,
+  NotificationEvent.WARNING,
   NotificationEvent.FAILED,
   NotificationEvent.INTERRUPTED,
   NotificationEvent.MISSED,
@@ -245,12 +246,14 @@ export const scheduleEvents: NotificationEvent[] = [
 /** The events a contact can get for jobs run by hand (never "missed"). */
 export const manualJobEvents: NotificationEvent[] = [
   NotificationEvent.SUCCEEDED,
+  NotificationEvent.WARNING,
   NotificationEvent.FAILED,
   NotificationEvent.INTERRUPTED,
 ];
 
 /** The events a new schedule link starts with. */
 export const defaultLinkEvents: NotificationEvent[] = [
+  NotificationEvent.WARNING,
   NotificationEvent.FAILED,
   NotificationEvent.INTERRUPTED,
   NotificationEvent.MISSED,
@@ -261,7 +264,12 @@ const events: Record<NotificationEvent, { label: string; tone: Tone; help: strin
   [NotificationEvent.SUCCEEDED]: {
     label: "Succeeded",
     tone: "success",
-    help: "The job finished without errors.",
+    help: "The job finished successfully, with or without warnings.",
+  },
+  [NotificationEvent.WARNING]: {
+    label: "Warning",
+    tone: "warning",
+    help: "The job succeeded with warnings, such as a backup that could not read every file.",
   },
   [NotificationEvent.FAILED]: {
     label: "Failed",

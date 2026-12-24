@@ -244,15 +244,15 @@ WHERE schedule_id = sqlc.arg(schedule_id)::uuid
   AND (status = 'pending' OR (status = 'launching' AND reason = ''));
 
 -- name: GetRun :one
--- Runs come with their job's status (job_id has no foreign key: a
--- launching run's job may not exist yet).
-SELECT sqlc.embed(r), j.status AS job_status
+-- Runs come with their job's status and how many warnings it has (job_id
+-- has no foreign key: a launching run's job may not exist yet).
+SELECT sqlc.embed(r), j.status AS job_status, coalesce(cardinality(j.warnings), 0)::int AS job_warnings
 FROM schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id
 WHERE r.id = sqlc.arg(id)::uuid;
 
 -- name: ListOpenRuns :many
 -- The predicate matches the partial index schedule_runs_open_idx.
-SELECT sqlc.embed(r), j.status AS job_status
+SELECT sqlc.embed(r), j.status AS job_status, coalesce(cardinality(j.warnings), 0)::int AS job_warnings
 FROM schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id
 WHERE r.status IN ('pending', 'launching')
 ORDER BY r.scheduled_for, r.id
@@ -261,7 +261,7 @@ LIMIT sqlc.narg(row_limit)::bigint;
 -- name: ListRuns :many
 -- Every NULL or empty filter matches all runs; a NULL row_limit means no
 -- limit. The schedule filter matches schedule_runs_schedule_idx.
-SELECT sqlc.embed(r), j.status AS job_status
+SELECT sqlc.embed(r), j.status AS job_status, coalesce(cardinality(j.warnings), 0)::int AS job_warnings
 FROM schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id
 WHERE (sqlc.narg(schedule_id)::uuid IS NULL OR r.schedule_id = sqlc.narg(schedule_id)::uuid)
   AND (sqlc.narg(owner_id)::uuid IS NULL OR EXISTS (
@@ -290,7 +290,7 @@ WHERE (sqlc.narg(schedule_id)::uuid IS NULL OR r.schedule_id = sqlc.narg(schedul
 -- however many runs a schedule has, and one job lookup per result. A
 -- DISTINCT ON over the schedules' runs would read and sort every run of
 -- every schedule (and join each to its job) to keep one per schedule.
-SELECT sqlc.embed(r), j.status AS job_status
+SELECT sqlc.embed(r), j.status AS job_status, coalesce(cardinality(j.warnings), 0)::int AS job_warnings
 FROM (SELECT DISTINCT unnest(sqlc.arg(schedule_ids)::uuid[]) AS schedule_id) ids
 JOIN schedule_runs r ON r.id = (
     SELECT sr.id FROM schedule_runs sr

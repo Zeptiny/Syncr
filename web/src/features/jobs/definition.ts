@@ -98,6 +98,10 @@ export interface TransferState {
   createEmptySrcDirs: boolean;
   deleteEmptySrcDirs: boolean;
   trackRenames: boolean;
+  /** maxDelete is how many files a sync may delete, as typed; "" for no limit. */
+  maxDelete: string;
+  /** allowEmptySource lets a sync from an empty source empty its destination. */
+  allowEmptySource: boolean;
   fastList: boolean;
   maxTransfer: string;
   maxTransferUnit: ByteUnit;
@@ -110,7 +114,7 @@ export interface TransferState {
 
 /**
  * DefinitionErrors are the definition's problems, by form section. The
- * first four belong to transfers (and compare, shared with two-way syncs); repository, paths, excludes, policy and
+ * first four belong to transfers (and maxDelete, and compare, shared with two-way syncs); repository, paths, excludes, policy and
  * readData to the restic kinds, and tags and the RemoteSourceErrorKey ones
  * to backups (of a remote); the BisyncErrorKey ones to two-way syncs; the
  * CopyErrorKey ones (tags and paths too) to copies; options, timeLimit and
@@ -123,6 +127,7 @@ export type DefinitionErrors = Partial<
     | "destRemote"
     | "destPath"
     | "options"
+    | "maxDelete"
     | "repository"
     | "paths"
     | "excludes"
@@ -155,6 +160,8 @@ export function emptyTransfer(): TransferState {
     createEmptySrcDirs: false,
     deleteEmptySrcDirs: false,
     trackRenames: false,
+    maxDelete: "",
+    allowEmptySource: false,
     fastList: false,
     maxTransfer: "",
     maxTransferUnit: "GiB",
@@ -194,6 +201,8 @@ export function transferState(def: JobDefinition | undefined): TransferState {
     createEmptySrcDirs: o?.createEmptySrcDirs ?? false,
     deleteEmptySrcDirs: o?.deleteEmptySrcDirs ?? false,
     trackRenames: o?.trackRenames ?? false,
+    maxDelete: num(o?.maxDelete),
+    allowEmptySource: o?.allowEmptySource ?? false,
     fastList: o?.fastList ?? false,
     maxTransfer: maxTransfer.text,
     maxTransferUnit: maxTransfer.unit,
@@ -242,6 +251,8 @@ export function validateTransfer(
   ) {
     e.options = "Numbers must be zero or more.";
   }
+  if (s.mode === RcloneTransferMode.SYNC && s.maxDelete !== "" && !validMaxDelete(s.maxDelete))
+    e.maxDelete = "Enter a whole number above zero, or leave it empty for no limit.";
   if (s.compare === "checksum") {
     const names = noChecksumNames(noChecksum, [s.source.remoteId, s.destination.remoteId]);
     if (names.length) e.compare = noChecksumError(names);
@@ -250,6 +261,9 @@ export function validateTransfer(
 }
 
 const optInt = (v: string) => (v === "" ? undefined : Number(v));
+
+/** validMaxDelete accepts what an int32 of at least 1 holds. */
+const validMaxDelete = (v: string) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 2 ** 31 - 1;
 
 /** toTransferDefinition builds the JobDefinition the API takes. */
 export function toTransferDefinition(
@@ -275,6 +289,8 @@ export function toTransferDefinition(
           createEmptySrcDirs: s.createEmptySrcDirs,
           deleteEmptySrcDirs: mode === RcloneTransferMode.MOVE && s.deleteEmptySrcDirs,
           trackRenames: mode === RcloneTransferMode.SYNC && s.trackRenames,
+          maxDelete: mode === RcloneTransferMode.SYNC ? optInt(s.maxDelete) : undefined,
+          allowEmptySource: mode === RcloneTransferMode.SYNC && s.allowEmptySource,
           fastList: s.fastList,
           maxTransferBytes: quantityToBytes({ text: s.maxTransfer, unit: s.maxTransferUnit }),
           maxDuration: quantityToDuration({ text: s.maxDuration, unit: s.maxDurationUnit }),
@@ -341,6 +357,10 @@ export function definitionError(v: FieldViolation, errors: DefinitionErrors): bo
   }
   if (/(?:^|\.)rclone_transfer\.options\.checksum$/.test(f)) {
     errors.compare = checksumServerMessage(v.message);
+    return true;
+  }
+  if (/(?:^|\.)rclone_transfer\.options\.max_delete$/.test(f)) {
+    errors.maxDelete = v.message;
     return true;
   }
   const remote = remoteSourceError(v);

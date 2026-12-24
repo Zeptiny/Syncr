@@ -1,4 +1,4 @@
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import * as fx from "@/test/fixtures";
 
 import {
   changedCount,
+  latestSave,
   maintenanceErrors,
   maintenanceProblem,
   newestHost,
@@ -296,5 +297,23 @@ describe("storage figures", () => {
         create(RepositoryStatsSchema, { rawSizeBytes: 1024n, uncompressedSizeBytes: 0n }),
       ),
     ).toMatchObject({ stored: 1024, uncompressed: undefined, saving: undefined });
+  });
+});
+
+describe("what last put snapshots into a repository", () => {
+  const job = (jobId: string, at: number) => ({ jobId, createdAt: timestampFromMs(at) });
+  const stats = (init: MessageInitShape<typeof RepositoryStatsSchema>) =>
+    create(RepositoryStatsSchema, init);
+
+  it("is the newer of a backup and a copy into it", () => {
+    expect(latestSave(undefined)).toEqual({ copied: false });
+    expect(latestSave(stats({}))).toEqual({ copied: false });
+    // A second repository that only copies fill never had a backup.
+    expect(latestSave(stats({ lastCopy: job("copy", now) }))).toMatchObject({
+      job: { jobId: "copy" },
+      copied: true,
+    });
+    const both = { lastBackup: job("backup", now), lastCopy: job("copy", now - 1000) };
+    expect(latestSave(stats(both))).toMatchObject({ job: { jobId: "backup" }, copied: false });
   });
 });

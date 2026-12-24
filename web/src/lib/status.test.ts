@@ -14,7 +14,7 @@ describe("errorCodeLabel", () => {
   });
 
   it("says an empty remote folder stopped the backup", () => {
-    expect(errorCodeLabel(JobErrorCode.SOURCE_EMPTY)).toBe("The remote folder is empty");
+    expect(errorCodeLabel(JobErrorCode.SOURCE_EMPTY)).toBe("The source folder is empty");
   });
 
   it("falls back for codes it does not know", () => {

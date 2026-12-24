@@ -69,7 +69,7 @@ var milestone4Tables = []string{"contacts", "schedules", "schedule_remotes", "sc
 var milestone5Tables = []string{"restic_repositories", "restic_snapshots"}
 
 // allVersions are the versions of the embedded migrations.
-var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
+var allVersions = []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}
 
 func columnExists(t *testing.T, s *Store, table, column string) bool {
 	t.Helper()
@@ -1098,4 +1098,96 @@ func mustWorkerID(t *testing.T, s string) domain.WorkerID {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// TestMigrateWarningEvent checks migration 00019: links and contacts that
+// asked for failures are asked for warnings too, in the order of
+// domain.NotificationEvents, and nobody else is; down removes the event
+// again, with a link that had nothing else.
+func TestMigrateWarningEvent(t *testing.T) {
+	s := openStore(t, createDB(t, true))
+	ctx := t.Context()
+	w := newTestWorker()
+	if err := s.CreateWorker(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	owner := seedUser(t, s)
+	p, closeDB, err := s.migrationProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := p.DownTo(ctx, 18); err != nil {
+		t.Fatalf("down to 18: %v", err)
+	}
+
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	contact, quiet := domain.NewContactID().String(), domain.NewContactID().String()
+	for id, events := range map[string][]string{contact: {"succeeded", "failed", "interrupted"}, quiet: {"succeeded"}} {
+		exec(`INSERT INTO contacts (id, owner_id, name, channel_type, job_events, created_at, updated_at) VALUES ($1, $2, $3, 'webhook', $4, now(), now())`,
+			id, owner.String(), "Contact "+id, events)
+	}
+	schedule := func(kind string, events ...string) string {
+		t.Helper()
+		id := domain.NewScheduleID().String()
+		exec(`INSERT INTO schedules (id, owner_id, name, cron, timezone, worker_id, missed_action, overlap, enabled, kind, definition, created_at, updated_at)
+			VALUES ($1, $2, $3, '0 2 * * *', 'UTC', $4, 'run_late', 'skip', true, $5, '{}', now(), now())`, id, owner.String(), "Schedule "+id, w.ID.String(), kind)
+		exec(`INSERT INTO schedule_contacts (schedule_id, contact_id, events) VALUES ($1, $2, $3)`, id, contact, events)
+		return id
+	}
+	backup := schedule("restic_backup", "failed", "interrupted", "missed")
+	successes := schedule("restic_backup", "succeeded", "missed")
+	twoWay := schedule("rclone_bisync", "failed", "missed")
+
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	if got := appliedVersions(t, s); !slices.Equal(got, allVersions) {
+		t.Errorf("applied versions = %v, want %v", got, allVersions)
+	}
+	linkEvents := func(schedule string) (events []string) {
+		t.Helper()
+		err := s.pool.QueryRow(ctx, `SELECT events FROM schedule_contacts WHERE schedule_id = $1`, schedule).Scan(&events)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+		return events
+	}
+	jobEvents := func(contact string) (events []string) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, `SELECT job_events FROM contacts WHERE id = $1`, contact).Scan(&events); err != nil {
+			t.Fatal(err)
+		}
+		return events
+	}
+	for name, tt := range map[string]struct{ got, want []string }{
+		"backup":                   {linkEvents(backup), []string{"warning", "failed", "interrupted", "missed"}},
+		"successes only":           {linkEvents(successes), []string{"succeeded", "missed"}},
+		"two-way sync":             {linkEvents(twoWay), []string{"warning", "failed", "missed"}},
+		"manual jobs":              {jobEvents(contact), []string{"succeeded", "warning", "failed", "interrupted"}},
+		"manual jobs, no failures": {jobEvents(quiet), []string{"succeeded"}},
+	} {
+		if !slices.Equal(tt.got, tt.want) {
+			t.Errorf("%s: events = %q, want %q", name, tt.got, tt.want)
+		}
+	}
+
+	exec(`UPDATE schedule_contacts SET events = '{warning}' WHERE schedule_id = $1`, successes)
+	if _, err := p.DownTo(ctx, 18); err != nil {
+		t.Fatalf("down to 18: %v", err)
+	}
+	if got := linkEvents(backup); !slices.Equal(got, []string{"failed", "interrupted", "missed"}) {
+		t.Errorf("after down: events = %q", got)
+	}
+	if got := linkEvents(successes); got != nil {
+		t.Errorf("after down: a link with only warnings has events %q, want no link", got)
+	}
+	if got := jobEvents(contact); !slices.Equal(got, []string{"succeeded", "failed", "interrupted"}) {
+		t.Errorf("after down: job events = %q", got)
+	}
 }

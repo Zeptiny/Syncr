@@ -12,6 +12,9 @@
 //   - every RcloneTransferOptions field maps to one fixed flag after range
 //     checks (see buildArgs); filter rules are passed in a file
 //     (withFilters);
+//   - a sync whose source holds no file while its destination does is
+//     refused before rclone changes anything, and one that meets its
+//     delete limit fails with SAFETY_ABORT (syncguard.go);
 //   - paths follow "--", remote paths are "<alias>:<path>" with a validated
 //     alias, and local paths must pass the local path policy;
 //   - a local folder rclone writes into (a destination, a two-way sync's
@@ -237,7 +240,16 @@ func (r *Runner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) 
 		return res, err
 	}
 
+	opts := transfer.GetOptions()
+	if transfer.GetMode() == syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_SYNC && !opts.GetAllowEmptySource() {
+		if err := newSideCheck(r, dir, args, opts, env, sc).emptySource(ctx, transfer.GetSource(), src, dst); err != nil {
+			return res, err
+		}
+	}
+
 	t := newTracker(emit, sc)
+	limit := deleteLimit{sc: sc}
+	t.observe = limit.observe
 	pres, err := r.cfg.Supervisor.Run(ctx, proc.Spec{
 		Path:   r.cfg.Binary,
 		Args:   args,
@@ -249,6 +261,9 @@ func (r *Runner) Run(ctx context.Context, job runner.Job, emit runner.EmitFunc) 
 	res.ExitCode = pres.ExitCode
 	res.Stats = t.progress
 	res.Stats.Elapsed = max(res.Stats.Elapsed, pres.Duration)
+	if _, exited := errors.AsType[*proc.ExitError](err); exited && limit.reached && opts.MaxDelete != nil {
+		return res, limit.failure(opts.GetMaxDelete(), res.Stats.Deletes, opts.GetDryRun())
+	}
 	return res, r.outcome(err, pres, t, args[0])
 }
 

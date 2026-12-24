@@ -3,7 +3,7 @@ import { CircleCheck } from "lucide-react";
 
 import { bucketLabel, type ActivityPoint, type BucketUnit } from "@/components/app/charts/activity";
 import { RelativeTime } from "@/components/app/relative-time";
-import { StatusPill } from "@/components/app/status-badge";
+import { StatusPill, WarningsBadge } from "@/components/app/status-badge";
 import { JobStatus } from "@/gen/syncr/v1/api_pb";
 import type {
   ActivityGroup,
@@ -383,7 +383,10 @@ export function ScheduleHealthList({
                   </div>
                 </div>
                 {st ? (
-                  <StatusPill meta={st.meta} className="shrink-0" />
+                  <span className="flex shrink-0 flex-col items-end gap-1">
+                    <StatusPill meta={st.meta} />
+                    <WarningsBadge count={s.latestRun?.jobWarnings ?? 0} />
+                  </span>
                 ) : (
                   <span className="shrink-0 text-xs text-muted-foreground">not run yet</span>
                 )}

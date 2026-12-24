@@ -21,13 +21,20 @@ func TestParseNotificationEvent(t *testing.T) {
 	}
 }
 
-func TestEventForJobStatus(t *testing.T) {
+func TestEventsForJob(t *testing.T) {
 	t.Parallel()
-	want := map[JobStatus]NotificationEvent{JobSucceeded: EventSucceeded, JobFailed: EventFailed, JobInterrupted: EventInterrupted}
+	want := map[JobStatus][]NotificationEvent{JobSucceeded: {EventSucceeded}, JobFailed: {EventFailed}, JobInterrupted: {EventInterrupted}}
 	for _, st := range JobStatuses() {
-		got, ok := EventForJobStatus(st)
-		if w, notify := want[st]; ok != notify || got != w {
-			t.Errorf("EventForJobStatus(%s) = (%q, %v), want (%q, %v)", st, got, ok, w, notify)
+		if got := EventsForJob(st, false); !slices.Equal(got, want[st]) {
+			t.Errorf("EventsForJob(%s) = %q, want %q", st, got, want[st])
+		}
+		// Only a success is told apart by its warnings.
+		with := want[st]
+		if st == JobSucceeded {
+			with = []NotificationEvent{EventWarning, EventSucceeded}
+		}
+		if got := EventsForJob(st, true); !slices.Equal(got, with) {
+			t.Errorf("EventsForJob(%s, with warnings) = %q, want %q", st, got, with)
 		}
 	}
 }

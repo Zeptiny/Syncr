@@ -547,6 +547,59 @@ func TestPlanScheduledJob(t *testing.T) {
 	}
 }
 
+// TestPlanJobWithWarnings: a job that succeeded with warnings notifies who
+// asked for that, and who asked for every success as a success; a contact
+// that chose both hears of it once.
+func TestPlanJobWithWarnings(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	warn := e.contact(e.alice, "warn", true, domain.EventWarning)
+	all := e.contact(e.alice, "all", true, domain.EventSucceeded, domain.EventWarning)
+	success := e.contact(e.alice, "success", true, domain.EventSucceeded)
+	e.contact(e.alice, "failures", true, domain.EventFailed, domain.EventInterrupted)
+	incomplete := []string{"3 items could not be read; the snapshot is incomplete", "open /srv/a: permission denied"}
+	warned := func(status domain.JobStatus) jobs.Job {
+		j := e.job(e.alice, status, domain.ScheduleID{})
+		j.Warnings = incomplete
+		stored, err := e.store.UpdateJob(context.Background(), j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+
+	j := warned(domain.JobSucceeded)
+	if n := e.plan(); n != 3 {
+		t.Fatalf("Plan = %d, want 3", n)
+	}
+	want := map[domain.ContactID]domain.NotificationEvent{warn.ID: domain.EventWarning, all.ID: domain.EventWarning, success.ID: domain.EventSucceeded}
+	titles := map[domain.NotificationEvent]string{
+		domain.EventWarning: "Job succeeded with warnings: rclone_transfer", domain.EventSucceeded: "Job succeeded: rclone_transfer",
+	}
+	for _, d := range e.deliveries() {
+		m := payload(t, d)
+		if d.JobID != j.ID || d.Event != want[d.ContactID] || m.Event != d.Event || m.Title != titles[d.Event] ||
+			m.Job == nil || m.Job.Status != domain.JobSucceeded || !slices.Equal(m.Job.Warnings, incomplete) {
+			t.Errorf("delivery to %s = %s, message %+v (job %+v)", d.ContactID, d.Event, m, m.Job)
+		}
+		delete(want, d.ContactID)
+	}
+	if len(want) != 0 {
+		t.Errorf("not notified: %v", want)
+	}
+
+	// Without warnings nobody hears of a warning, and a failed job (its
+	// hook failed after the backup) is a failure whatever its warnings.
+	e.job(e.alice, domain.JobSucceeded, domain.ScheduleID{})
+	if n := e.plan(); n != 2 {
+		t.Errorf("a clean success: Plan = %d, want the 2 contacts of every success", n)
+	}
+	warned(domain.JobFailed)
+	if n := e.plan(); n != 1 {
+		t.Errorf("a failure with warnings: Plan = %d, want 1", n)
+	}
+}
+
 func TestCancelledJobsNeverNotify(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

@@ -1,9 +1,14 @@
-import { timestampDate } from "@bufbuild/protobuf/wkt";
-import { screen, waitFor } from "@testing-library/react";
+import { timestampDate, timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { JobService, WorkerAdminService, type ListJobsRequest } from "@/gen/syncr/v1/api_pb";
+import {
+  JobService,
+  JobStatus,
+  WorkerAdminService,
+  type ListJobsRequest,
+} from "@/gen/syncr/v1/api_pb";
 import { RemoteService } from "@/gen/syncr/v1/remotes_pb";
 import { ResticService } from "@/gen/syncr/v1/restic_pb";
 import { ScheduleService } from "@/gen/syncr/v1/schedules_pb";
@@ -78,5 +83,38 @@ describe("the jobs list's period", () => {
     expect(validateJobsSearch({ period: "7d", time: "finished" }).time).toBe("finished");
     expect(validateJobsSearch({ time: "finished" }).time).toBeUndefined();
     expect(validateJobsSearch({ period: "7d", time: "queued" }).time).toBeUndefined();
+  });
+});
+
+describe("a job that succeeded with warnings", () => {
+  it("says so in the list", async () => {
+    const job = (id: string, warnings: string[]) => ({
+      id,
+      workerId: fx.ids.nas,
+      kind: "rclone_transfer",
+      status: JobStatus.SUCCEEDED,
+      warnings,
+      createdAt: timestampFromMs(now),
+    });
+    const transport = mockTransport((router) => {
+      signedIn(router, now);
+      router.service(WorkerAdminService, { listWorkers: () => ({ workers: fx.workers(now) }) });
+      router.service(RemoteService, { listRemotes: () => ({ remotes: [] }) });
+      router.service(ScheduleService, { listSchedules: () => ({ schedules: [] }) });
+      router.service(ResticService, { listRepositories: () => ({ repositories: [] }) });
+      router.service(JobService, {
+        listJobs: () => ({
+          jobs: [
+            job("j1", ["2 items could not be read", "open /srv/a: permission denied"]),
+            job("j2", []),
+          ],
+        }),
+      });
+    });
+    renderApp("/jobs", transport);
+    const table = await screen.findByRole("table", { name: "Jobs" });
+    await waitFor(() => expect(within(table).getAllByText("Succeeded")).toHaveLength(2));
+    expect(within(table).getAllByText(/warning/)).toHaveLength(1);
+    expect(within(table).getByText("2 warnings")).toBeInTheDocument();
   });
 });

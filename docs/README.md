@@ -16,6 +16,7 @@ order.
 ## Using Syncr
 
 - [Remotes](remotes.md): every storage type and what to enter
+- [Transfers](transfers.md): copy, sync and move, and what keeps a sync from deleting too much
 - [Schedules](schedules.md): the schedule list, groups and acting on several schedules at once
 - [Encrypted remotes](encrypted-remotes.md): rclone crypt over another remote
 - [Browsing files](browsing.md): the file pages, copy and move, folder sizes

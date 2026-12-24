@@ -23,7 +23,8 @@ import "syncr/v1/remotes.proto";
 // NotificationEvent is what a notification reports.
 enum NotificationEvent {
   NOTIFICATION_EVENT_UNSPECIFIED = 0;
-  // A job finished successfully.
+  // A job finished successfully. A job that succeeded with warnings counts
+  // too, for a contact that did not choose WARNING.
   NOTIFICATION_EVENT_SUCCEEDED = 1;
   // A job failed (including a scheduled job that was never dispatched), or
   // a scheduled run could not be launched.
@@ -35,6 +36,10 @@ enum NotificationEvent {
   NOTIFICATION_EVENT_MISSED = 4;
   // A test notification (SendTestNotification); never stored.
   NOTIFICATION_EVENT_TEST = 5;
+  // A job succeeded with warnings (Job.warnings), for example a backup that
+  // could not read every file. A contact that chose both this and SUCCEEDED
+  // gets one notification of such a job, with this event.
+  NOTIFICATION_EVENT_WARNING = 6;
 }
 
 // ChannelService serves the notification channel descriptors. Any

@@ -182,6 +182,9 @@ func TestTransferCheckRejects(t *testing.T) {
 		{"checksum and size only", opts(&syncrv1.RcloneTransferOptions{Checksum: true, SizeOnly: true}), []string{f + ".options.size_only"}},
 		{"delete empty src dirs on sync", opts(&syncrv1.RcloneTransferOptions{DeleteEmptySrcDirs: true}), []string{f + ".options.delete_empty_src_dirs"}},
 		{"track renames on copy", def(loc(a, "s"), ok, withMode(syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_COPY), withOptions(&syncrv1.RcloneTransferOptions{TrackRenames: true})), []string{f + ".options.track_renames"}},
+		{"delete limit on copy", def(loc(a, "s"), ok, withMode(syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_COPY), withOptions(&syncrv1.RcloneTransferOptions{MaxDelete: i32(5)})), []string{f + ".options.max_delete"}},
+		{"zero delete limit", opts(&syncrv1.RcloneTransferOptions{MaxDelete: i32(0)}), []string{f + ".options.max_delete"}},
+		{"empty source on move", def(loc(a, "s"), ok, withMode(syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_MOVE), withOptions(&syncrv1.RcloneTransferOptions{AllowEmptySource: true})), []string{f + ".options.allow_empty_source"}},
 		{"filter without action", opts(&syncrv1.RcloneTransferOptions{Filters: []*syncrv1.FilterRule{{Pattern: "*.tmp"}}}), []string{f + ".options.filters[0].action"}},
 		{"blank filter", opts(&syncrv1.RcloneTransferOptions{Filters: []*syncrv1.FilterRule{{Action: syncrv1.FilterAction_FILTER_ACTION_INCLUDE, Pattern: "x"}, {Action: syncrv1.FilterAction_FILTER_ACTION_EXCLUDE, Pattern: "  "}}}), []string{f + ".options.filters[1].pattern"}},
 		{"filter with a line break", opts(&syncrv1.RcloneTransferOptions{Filters: []*syncrv1.FilterRule{{Action: syncrv1.FilterAction_FILTER_ACTION_EXCLUDE, Pattern: "a\nb"}}}), []string{f + ".options.filters[0].pattern"}},
@@ -375,5 +378,25 @@ func TestTransferBuildRejects(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTransferDeleteLimitNeedsAFeature: a worker that does not know the
+// delete limit would delete without one, so it may not run such a job. It
+// never refuses an empty source, so allowing one needs nothing.
+func TestTransferDeleteLimitNeedsAFeature(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		opts *syncrv1.RcloneTransferOptions
+		want []string
+	}{
+		{nil, nil},
+		{&syncrv1.RcloneTransferOptions{AllowEmptySource: true}, nil},
+		{&syncrv1.RcloneTransferOptions{MaxDelete: i32(100)}, []string{"rclone.max_delete"}},
+	} {
+		d := def(loc(rid(1), "s"), loc(rid(2), "d"), withOptions(tt.opts))
+		if got := (jobkind.Transfer{}).DefinitionFeatures(d); !slices.Equal(got, tt.want) {
+			t.Errorf("DefinitionFeatures(%v) = %q, want %q", tt.opts, got, tt.want)
+		}
 	}
 }

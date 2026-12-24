@@ -150,6 +150,7 @@ func TestTitle(t *testing.T) {
 	}{
 		{notify.Message{Event: domain.EventFailed, Schedule: sched, Job: &notify.JobInfo{Kind: "rclone_transfer"}}, "Job failed: Nightly photos"},
 		{notify.Message{Event: domain.EventSucceeded, Job: &notify.JobInfo{Kind: "rclone_transfer"}}, "Job succeeded: rclone_transfer"},
+		{notify.Message{Event: domain.EventWarning, Schedule: sched, Job: &notify.JobInfo{Kind: "restic_backup", KindLabel: "Backup"}}, "Backup succeeded with warnings: Nightly photos"},
 		{notify.Message{Event: domain.EventMissed, Schedule: sched, Run: &notify.RunInfo{}}, "Scheduled run missed: Nightly photos"},
 		{notify.Message{Event: domain.EventFailed, Schedule: sched, Run: &notify.RunInfo{}}, "Scheduled run failed to start: Nightly photos"},
 		{notify.Message{Event: domain.EventTest, Test: true}, "Syncr test notification"},

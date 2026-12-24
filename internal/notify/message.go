@@ -77,6 +77,10 @@ type JobInfo struct {
 	// (see jobs.JobError).
 	ErrorCode    string `json:"error_code,omitempty"`
 	ErrorMessage string `json:"error_message,omitempty"`
+	// Warnings are the non-fatal problems of a job whose operation
+	// succeeded, e.g. "3 items could not be read; the snapshot is
+	// incomplete" (2.6, additive within MessageVersion 1).
+	Warnings []string `json:"warnings,omitempty"`
 	// Bytes and Files transferred, and Errors counted, by the job.
 	Bytes  int64 `json:"bytes"`
 	Files  int64 `json:"files"`

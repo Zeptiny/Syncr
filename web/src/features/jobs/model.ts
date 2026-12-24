@@ -171,6 +171,7 @@ export function resticSummary(
           d.useFsSnapshot && "volume snapshot (VSS)",
           d.excludeCaches && "skips caches",
           d.oneFileSystem && "one file system",
+          d.allowEmpty && "empty folders are allowed",
           d.host && `as host ${d.host}`,
           d.dryRun && "dry run",
         ),
@@ -397,8 +398,9 @@ function lockedText(job: Job): string {
  * errorHint says what to do about a job that failed for a reason of its
  * own: a repository locked by a run that is not over, as far as the worker
  * can tell (REPOSITORY_LOCKED), or whose index a prune found damaged
- * (INDEX_REPAIR_NEEDED); a backup of a remote with an empty folder
- * (SOURCE_EMPTY) or a way of reading the remote its worker cannot use
+ * (INDEX_REPAIR_NEEDED); a sync from an empty source or a backup of an
+ * empty folder (SOURCE_EMPTY); a sync that met its delete limit
+ * (SAFETY_ABORT); a way of reading the remote its worker cannot use
  * (TOOL_UNAVAILABLE); with the backends, a job on a remote whose data
  * needs the password it was made with (secretHint). Undefined otherwise.
  */
@@ -415,7 +417,16 @@ export function errorHint(job: Job, backends?: Map<string, Backend>): string | u
     case JobErrorCode.INDEX_REPAIR_NEEDED:
       return `The prune stopped before it deleted anything: a pack file's size differs from what the repository's index says.${op?.case === "resticPrune" ? "" : " The snapshots were already forgotten."} Repair the index, then prune again; a check afterwards tells whether data is missing.`;
   }
+  if (op?.case === "rcloneTransfer")
+    switch (job.error?.code) {
+      case JobErrorCode.SOURCE_EMPTY:
+        return "Nothing was changed. The source holds no file that the job's filters keep, at any depth, so the sync would have deleted every file in the destination. Check that its drive is mounted and the path is right. To empty the destination on purpose, turn on “Allow an empty source” in the sync's options.";
+      case JobErrorCode.SAFETY_ABORT:
+        return "The sync wanted to delete more files in the destination than its delete limit allows. If they should go, raise the limit or run the sync once without it. If not, put the files back in the source or fix its path.";
+    }
   const src = op?.case === "resticBackup" ? op.value.remoteSource : undefined;
+  if (op?.case === "resticBackup" && !src && job.error?.code === JobErrorCode.SOURCE_EMPTY)
+    return "None of the backup's folders holds a file, at any depth. Nothing was backed up, so an emptied folder or a drive that is not mounted cannot push real snapshots out of retention. Check that the drive is mounted and the path is right; if the folder may be empty, turn on “Back up empty folders” in the backup's options.";
   switch (src && job.error?.code) {
     case JobErrorCode.SOURCE_EMPTY:
       return "The folder holds no file that the backup's filters keep, at any depth (empty sub-folders don't count). Nothing was backed up, so an emptied or wrong folder cannot push real snapshots out of retention. Check the folder and the filters; if it may be empty, turn on “Back up an empty folder” under Advanced.";

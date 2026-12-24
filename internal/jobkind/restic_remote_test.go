@@ -99,6 +99,8 @@ func TestRemoteSourceCheckRejects(t *testing.T) {
 			backup(func(d *syncrv1.ResticBackupDefinition) { d.OneFileSystem = true })},
 		{"use_fs_snapshot", f + "use_fs_snapshot", "cannot be used when backing up a folder of a remote",
 			backup(func(d *syncrv1.ResticBackupDefinition) { d.UseFsSnapshot = true })},
+		{"allow_empty of a backup of paths", f + "allow_empty", "cannot be used when backing up a folder of a remote: use the allow_empty of remote_source instead",
+			backup(func(d *syncrv1.ResticBackupDefinition) { d.AllowEmpty = true })},
 		{"32 tags", f + "tags", "must have at most 31 tags when backing up a folder of a remote (Syncr adds one)",
 			backup(func(d *syncrv1.ResticBackupDefinition) { d.Tags = slices.Repeat([]string{"t"}, 32) })},
 		{"a tag of Syncr's", f + "tags[1]", `must not start with "syncr-remote:": Syncr adds that tag itself`,

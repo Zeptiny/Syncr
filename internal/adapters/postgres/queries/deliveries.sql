@@ -3,7 +3,7 @@
 -- and their worker's and schedule's names (the predicate matches the
 -- partial index jobs_notify_idx). A NULL row_limit means no limit.
 SELECT j.id, j.owner_id, j.kind, j.definition, j.output, j.status, j.worker_id, w.name AS worker_name,
-       j.schedule_id, s.name AS schedule_name, j.error_code, j.error_message,
+       j.schedule_id, s.name AS schedule_name, j.error_code, j.error_message, j.warnings,
        j.stat_bytes, j.stat_files, j.stat_errors, j.started_at, j.finished_at
 FROM jobs j
 JOIN workers w ON w.id = j.worker_id

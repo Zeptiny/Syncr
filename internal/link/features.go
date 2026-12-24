@@ -128,6 +128,12 @@ const (
 	// (WORKER_OUTDATED otherwise), and picks only such workers for a probe
 	// on one.
 	FeatureRcloneDrive = "rclone.backend.drive"
+	// FeatureRcloneMaxDelete: the worker limits how many files a sync may
+	// delete (RcloneTransferOptions.max_delete). An older worker would drop
+	// the field and delete without a limit, so the controller sends it only
+	// to a worker with this feature (jobkind DefinitionFeatures) and fails
+	// the job with WORKER_OUTDATED otherwise.
+	FeatureRcloneMaxDelete = "rclone.max_delete"
 )
 
 // Features returns every link feature this build defines, in a fixed order.
@@ -137,7 +143,7 @@ func Features() []string {
 		FeatureProbe, FeatureResticV2, FeatureResticDelete, FeatureJobTimeLimit, FeatureJobHooks,
 		FeatureRcloneBisync, FeatureResticRestoreSubfolderPaths, FeatureResticRemoteSource, FeatureRcloneCrypt,
 		FeatureRcloneSMB, FeatureRcloneFTP, FeatureRcloneAzureBlob, FeatureRcloneGCS,
-		FeatureResticDay2, FeatureResticCopy, FeatureRcloneDrive,
+		FeatureResticDay2, FeatureResticCopy, FeatureRcloneDrive, FeatureRcloneMaxDelete,
 	}
 }
 

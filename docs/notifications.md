@@ -11,15 +11,21 @@ What triggers a notification:
 | Event | When |
 |---|---|
 | `succeeded` | A job finished successfully. |
+| `warning` | A job succeeded with warnings, for example a backup that could not read every file, or a two-way sync that met [conflicts](bisync.md#conflicts). |
 | `failed` | A job failed (a scheduled job that was never dispatched included), or a scheduled run could not be launched (worker removed, definition no longer valid, no worker with the label). |
 | `interrupted` | A job was interrupted (worker restart, shutdown or removal). |
 | `missed` | A scheduled run did not start before its deadline (worker offline, overlap). |
 | `test` | **Send test** on the contact page. |
 
 Cancelled jobs never notify. A schedule links contacts with the events each
-one gets (by default `failed`, `interrupted` and `missed`). A contact's
-**Manual jobs** events apply to the jobs its owner starts by hand; they are
-empty by default.
+one gets (by default `warning`, `failed`, `interrupted` and `missed`). A
+contact's **Manual jobs** events apply to the jobs its owner starts by hand;
+they are empty by default.
+
+**A job with warnings notifies each contact once.** A contact that chose
+`warning` gets that event, also if it chose `succeeded` as well. A contact
+that chose only `succeeded` still gets `succeeded`, with the warnings in the
+message.
 
 Deliveries are durable: they are planned in the database, sent by a
 background worker and retried with backoff (30 s doubling up to 1 h, about
@@ -158,7 +164,7 @@ unknown fields should be ignored.
 |---|---|---|
 | `version` | number | Payload version, currently `1`. |
 | `id` | string | The delivery ID (equals `webhook-id`). |
-| `event` | string | `succeeded`, `failed`, `interrupted`, `missed` or `test`. |
+| `event` | string | `succeeded`, `warning`, `failed`, `interrupted`, `missed` or `test`. |
 | `occurred_at` | RFC 3339 time | When it happened (the job finished, the run was missed). |
 | `title` | string | One-line summary, at most 200 characters: the event and the schedule's name, or for a job without a schedule its description, after the kind of job (e.g. `Transfer failed: Copy Photos → B2 offsite`, `Backup succeeded: Nightly photos backup`). |
 | `url` | string | Link to the job or schedule in the web UI; absent without `http.public_url`. |
@@ -173,8 +179,8 @@ unknown fields should be ignored.
 does, as the jobs list shows it, e.g. `Copy Photos → B2 offsite`: the mode,
 then the source and destination by remote name or path on the worker;
 absent if the job could not be described), `status`, `worker_id`,
-`worker_name`, `error_code` and `error_message` (absent on success), `bytes`,
-`files`, `errors`, `started_at` and `finished_at` (absent if the job never
+`worker_name`, `error_code` and `error_message` (absent on success),
+`warnings` (a list of texts; absent without any), `bytes`, `files`, `errors`, `started_at` and `finished_at` (absent if the job never
 started or finished), `duration_seconds`, `details` (the kind's results as a
 list of `label` and `value` pairs in display order, e.g. a backup's snapshot
 and file counts; absent if the kind has none or the job produced no

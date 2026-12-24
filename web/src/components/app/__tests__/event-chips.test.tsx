@@ -52,7 +52,7 @@ describe("EventChips", () => {
     renderWithProviders(
       <EventChips label="Manual" value={[]} onChange={() => {}} options={manualJobEvents} />,
     );
-    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(4);
     expect(screen.queryByRole("checkbox", { name: "Missed" })).not.toBeInTheDocument();
   });
 });
@@ -75,7 +75,7 @@ describe("ContactLinksEditor", () => {
     );
   }
 
-  it("adds a contact with failed, interrupted and missed pre-filled", async () => {
+  it("adds a contact with everything but clean successes pre-filled", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     renderWithProviders(<Harness onChange={onChange} />);
@@ -84,7 +84,12 @@ describe("ContactLinksEditor", () => {
     expect(onChange).toHaveBeenLastCalledWith([
       {
         contactId: fx.ids.opsDiscord,
-        events: [NotificationEvent.FAILED, NotificationEvent.INTERRUPTED, NotificationEvent.MISSED],
+        events: [
+          NotificationEvent.WARNING,
+          NotificationEvent.FAILED,
+          NotificationEvent.INTERRUPTED,
+          NotificationEvent.MISSED,
+        ],
       },
     ]);
     expect(screen.getByText("Ops Discord")).toBeInTheDocument();

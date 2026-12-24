@@ -2,7 +2,7 @@
 
 This document is the living architectural contract for Syncr v2. It defines system boundaries, package layering, lifecycle order, storage/security/UI invariants, extension-point contracts, and how each rule is automatically verified.
 
-Design rationale for individual subsystems lives in the ADRs under `docs/adr/` (`0001`–`0026`); read the relevant ADR before changing subsystem behavior.
+Design rationale for individual subsystems lives in the ADRs under `docs/adr/` (`0001`–`0028`); read the relevant ADR before changing subsystem behavior.
 
 ---
 

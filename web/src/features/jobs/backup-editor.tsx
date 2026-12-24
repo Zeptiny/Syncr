@@ -278,6 +278,15 @@ export function BackupEditor({
                 onChange={(v) => set("oneFileSystem", v)}
               />
             )}
+            {!remote && (
+              <Toggle
+                id={`${idPrefix}-allow-empty`}
+                label="Back up empty folders"
+                help="Off: a backup fails when none of its folders holds a file, so a drive that is not mounted never pushes real snapshots out of retention."
+                checked={s.allowEmpty}
+                onChange={(v) => set("allowEmpty", v)}
+              />
+            )}
             <Toggle
               id={`${idPrefix}-dry`}
               label="Dry run"

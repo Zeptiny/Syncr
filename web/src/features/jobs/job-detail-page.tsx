@@ -791,6 +791,8 @@ function optionSummary(job: Job): string {
   if (o.ignoreExisting) parts.push("skip existing");
   if (o.update) parts.push("skip newer");
   if (o.trackRenames) parts.push("detect renames");
+  if (o.maxDelete !== undefined) parts.push(`delete at most ${formatCount(o.maxDelete)}`);
+  if (o.allowEmptySource) parts.push("an empty source is allowed");
   if (o.fastList) parts.push("fast listing");
   if (o.filters.length)
     parts.push(`${o.filters.length} ${o.filters.length === 1 ? "filter" : "filters"}`);

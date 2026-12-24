@@ -371,7 +371,7 @@ func getRun(ctx context.Context, q *db.Queries, op string, id pgtype.UUID) (sche
 	if err != nil {
 		return schedules.Run{}, mapErr(op, err)
 	}
-	r, err := runFrom(row.ScheduleRun, row.JobStatus)
+	r, err := runFrom(row.ScheduleRun, row.JobStatus, row.JobWarnings)
 	if err != nil {
 		return schedules.Run{}, fmt.Errorf("%s: %w", op, err)
 	}
@@ -387,7 +387,7 @@ func (s *Store) ListOpenRuns(ctx context.Context, limit int) ([]schedules.Run, e
 	}
 	out := make([]schedules.Run, 0, len(rows))
 	for _, row := range rows {
-		r, err := runFrom(row.ScheduleRun, row.JobStatus)
+		r, err := runFrom(row.ScheduleRun, row.JobStatus, row.JobWarnings)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
@@ -453,7 +453,7 @@ func (s *Store) ListRuns(ctx context.Context, f schedules.RunFilter) ([]schedule
 	}
 	out := make([]schedules.Run, 0, len(rows))
 	for _, row := range rows {
-		r, err := runFrom(row.ScheduleRun, row.JobStatus)
+		r, err := runFrom(row.ScheduleRun, row.JobStatus, row.JobWarnings)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
@@ -486,7 +486,7 @@ func (s *Store) LatestRuns(ctx context.Context, ids []domain.ScheduleID) (map[do
 		return nil, mapErr(op, err)
 	}
 	for _, row := range rows {
-		r, err := runFrom(row.ScheduleRun, row.JobStatus)
+		r, err := runFrom(row.ScheduleRun, row.JobStatus, row.JobWarnings)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
@@ -640,12 +640,13 @@ func scheduleFrom(row db.Schedule, remoteIDs []domain.RemoteID, contacts []sched
 	return sc, nil
 }
 
-// runFrom converts a run row and its job's status (NULL: no job).
-func runFrom(row db.ScheduleRun, jobStatus *string) (schedules.Run, error) {
+// runFrom converts a run row, its job's status (NULL: no job) and how many
+// warnings the job has.
+func runFrom(row db.ScheduleRun, jobStatus *string, jobWarnings int32) (schedules.Run, error) {
 	r := schedules.Run{
 		Trigger: row.Trigger, ScheduledFor: timeFrom(row.ScheduledFor), Deadline: timeFrom(row.Deadline),
 		Coalesced: int(row.Coalesced), Status: schedules.RunStatus(row.Status), Reason: row.Reason, Message: row.Message,
-		CreatedAt: timeFrom(row.CreatedAt), UpdatedAt: timeFrom(row.UpdatedAt),
+		CreatedAt: timeFrom(row.CreatedAt), UpdatedAt: timeFrom(row.UpdatedAt), JobWarnings: int(jobWarnings),
 	}
 	if jobStatus != nil {
 		r.JobStatus = domain.JobStatus(*jobStatus)

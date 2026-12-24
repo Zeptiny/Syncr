@@ -361,7 +361,11 @@ message ScheduleRun {
   google.protobuf.Timestamp created_at = 13;
   google.protobuf.Timestamp updated_at = 14;
 
-  reserved 15 to 29;
+  // How many warnings that job has (Job.warnings): a job that succeeded
+  // with some did not do all of its work, or has something to look at.
+  int32 job_warnings = 15;
+
+  reserved 16 to 29;
 }
 
 // ListSchedulesRequest filters the schedule list.

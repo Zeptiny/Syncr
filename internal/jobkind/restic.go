@@ -426,6 +426,7 @@ func (k ResticBackup) Build(def *syncrv1.JobDefinition, in Resolved) (*syncrv1.J
 		ExcludeCaches: d.GetExcludeCaches(),
 		OneFileSystem: d.GetOneFileSystem(),
 		DryRun:        d.GetDryRun(),
+		AllowEmpty:    d.GetAllowEmpty(),
 	}
 	if d.ExcludeLargerThanBytes != nil {
 		op.ExcludeLargerThanBytes = proto.Int64(d.GetExcludeLargerThanBytes())

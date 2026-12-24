@@ -245,7 +245,7 @@ func (q *Queries) DeleteScheduleRemotes(ctx context.Context, scheduleID pgtype.U
 }
 
 const getRun = `-- name: GetRun :one
-SELECT r.id, r.schedule_id, r.trigger, r.scheduled_for, r.deadline, r.coalesced, r.status, r.reason, r.message, r.worker_id, r.job_id, r.created_at, r.updated_at, r.notified_at, j.status AS job_status
+SELECT r.id, r.schedule_id, r.trigger, r.scheduled_for, r.deadline, r.coalesced, r.status, r.reason, r.message, r.worker_id, r.job_id, r.created_at, r.updated_at, r.notified_at, j.status AS job_status, coalesce(cardinality(j.warnings), 0)::int AS job_warnings
 FROM schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id
 WHERE r.id = $1::uuid
 `
@@ -253,10 +253,11 @@ WHERE r.id = $1::uuid
 type GetRunRow struct {
 	ScheduleRun ScheduleRun
 	JobStatus   *string
+	JobWarnings int32
 }
 
-// Runs come with their job's status (job_id has no foreign key: a
-// launching run's job may not exist yet).
+// Runs come with their job's status and how many warnings it has (job_id
+// has no foreign key: a launching run's job may not exist yet).
 func (q *Queries) GetRun(ctx context.Context, id pgtype.UUID) (GetRunRow, error) {
 	row := q.db.QueryRow(ctx, getRun, id)
 	var i GetRunRow
@@ -276,6 +277,7 @@ func (q *Queries) GetRun(ctx context.Context, id pgtype.UUID) (GetRunRow, error)
 		&i.ScheduleRun.UpdatedAt,
 		&i.ScheduleRun.NotifiedAt,
 		&i.JobStatus,
+		&i.JobWarnings,
 	)
 	return i, err
 }
@@ -525,7 +527,7 @@ func (q *Queries) LastSucceededJobs(ctx context.Context, scheduleIds []pgtype.UU
 }
 
 const latestRuns = `-- name: LatestRuns :many
-SELECT r.id, r.schedule_id, r.trigger, r.scheduled_for, r.deadline, r.coalesced, r.status, r.reason, r.message, r.worker_id, r.job_id, r.created_at, r.updated_at, r.notified_at, j.status AS job_status
+SELECT r.id, r.schedule_id, r.trigger, r.scheduled_for, r.deadline, r.coalesced, r.status, r.reason, r.message, r.worker_id, r.job_id, r.created_at, r.updated_at, r.notified_at, j.status AS job_status, coalesce(cardinality(j.warnings), 0)::int AS job_warnings
 FROM (SELECT DISTINCT unnest($1::uuid[]) AS schedule_id) ids
 JOIN schedule_runs r ON r.id = (
     SELECT sr.id FROM schedule_runs sr
@@ -539,6 +541,7 @@ LEFT JOIN jobs j ON j.id = r.job_id
 type LatestRunsRow struct {
 	ScheduleRun ScheduleRun
 	JobStatus   *string
+	JobWarnings int32
 }
 
 // The newest run of each schedule in schedule_ids that has one: one probe
@@ -571,6 +574,7 @@ func (q *Queries) LatestRuns(ctx context.Context, scheduleIds []pgtype.UUID) ([]
 			&i.ScheduleRun.UpdatedAt,
 			&i.ScheduleRun.NotifiedAt,
 			&i.JobStatus,
+			&i.JobWarnings,
 		); err != nil {
 			return nil, err
 		}
@@ -641,7 +645,7 @@ func (q *Queries) ListDueSchedules(ctx context.Context, arg ListDueSchedulesPara
 }
 
 const listOpenRuns = `-- name: ListOpenRuns :many
-SELECT r.id, r.schedule_id, r.trigger, r.scheduled_for, r.deadline, r.coalesced, r.status, r.reason, r.message, r.worker_id, r.job_id, r.created_at, r.updated_at, r.notified_at, j.status AS job_status
+SELECT r.id, r.schedule_id, r.trigger, r.scheduled_for, r.deadline, r.coalesced, r.status, r.reason, r.message, r.worker_id, r.job_id, r.created_at, r.updated_at, r.notified_at, j.status AS job_status, coalesce(cardinality(j.warnings), 0)::int AS job_warnings
 FROM schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id
 WHERE r.status IN ('pending', 'launching')
 ORDER BY r.scheduled_for, r.id
@@ -651,6 +655,7 @@ LIMIT $1::bigint
 type ListOpenRunsRow struct {
 	ScheduleRun ScheduleRun
 	JobStatus   *string
+	JobWarnings int32
 }
 
 // The predicate matches the partial index schedule_runs_open_idx.
@@ -679,6 +684,7 @@ func (q *Queries) ListOpenRuns(ctx context.Context, rowLimit *int64) ([]ListOpen
 			&i.ScheduleRun.UpdatedAt,
 			&i.ScheduleRun.NotifiedAt,
 			&i.JobStatus,
+			&i.JobWarnings,
 		); err != nil {
 			return nil, err
 		}
@@ -691,7 +697,7 @@ func (q *Queries) ListOpenRuns(ctx context.Context, rowLimit *int64) ([]ListOpen
 }
 
 const listRuns = `-- name: ListRuns :many
-SELECT r.id, r.schedule_id, r.trigger, r.scheduled_for, r.deadline, r.coalesced, r.status, r.reason, r.message, r.worker_id, r.job_id, r.created_at, r.updated_at, r.notified_at, j.status AS job_status
+SELECT r.id, r.schedule_id, r.trigger, r.scheduled_for, r.deadline, r.coalesced, r.status, r.reason, r.message, r.worker_id, r.job_id, r.created_at, r.updated_at, r.notified_at, j.status AS job_status, coalesce(cardinality(j.warnings), 0)::int AS job_warnings
 FROM schedule_runs r LEFT JOIN jobs j ON j.id = r.job_id
 WHERE ($1::uuid IS NULL OR r.schedule_id = $1::uuid)
   AND ($2::uuid IS NULL OR EXISTS (
@@ -718,6 +724,7 @@ type ListRunsParams struct {
 type ListRunsRow struct {
 	ScheduleRun ScheduleRun
 	JobStatus   *string
+	JobWarnings int32
 }
 
 // Every NULL or empty filter matches all runs; a NULL row_limit means no
@@ -755,6 +762,7 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]ListRunsR
 			&i.ScheduleRun.UpdatedAt,
 			&i.ScheduleRun.NotifiedAt,
 			&i.JobStatus,
+			&i.JobWarnings,
 		); err != nil {
 			return nil, err
 		}

@@ -56,8 +56,17 @@ var errUsage = errors.New("usage")
 // non-nil it receives the listen address once the server accepts
 // connections.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv config.LookupEnv, ready chan<- net.Addr) error {
+	if len(args) > 0 && args[0] == resetPasswordCommand {
+		return resetPassword(ctx, args[1:], os.Stdin, stdout, stderr, lookupEnv)
+	}
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage: %[1]s [flags]\n       %[1]s %[2]s [flags]\n\n"+
+			"Without a command it runs the controller. %[2]s sets a new password for a user\n"+
+			"who cannot sign in any more, such as the only administrator.\n\nFlags:\n", name, resetPasswordCommand)
+		fs.PrintDefaults()
+	}
 	configPath := fs.String("config", "", "path to the YAML config file (default $"+config.PathEnv+"; optional)")
 	showVersion := fs.Bool("version", false, "print version information and exit")
 	healthcheck := fs.Bool("healthcheck", false, "check that the controller configured like this one answers on /healthz, and exit 0 if it does (for container health checks)")
@@ -78,12 +87,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 		return err
 	}
 
-	path := *configPath
-	if path == "" {
-		path, _ = lookupEnv(config.PathEnv)
-	}
-	cfg := controllerconfig.Default()
-	if err := config.Load(path, lookupEnv, &cfg); err != nil {
+	cfg, err := loadConfig(*configPath, lookupEnv)
+	if err != nil {
 		return err
 	}
 

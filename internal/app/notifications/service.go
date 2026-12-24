@@ -282,22 +282,30 @@ func boundDetails(in []notify.Fact) []notify.Fact {
 }
 
 // jobDeliveries returns the deliveries of a finished job: one per
-// subscriber of its event. Cancelled jobs have none. The job is described
-// only when it has deliveries.
+// subscriber of its events, for the first of them the subscriber chose
+// (domain.EventsForJob). Cancelled jobs have none. The job is described only
+// when it has deliveries.
 func (s *Service) jobDeliveries(ctx context.Context, o JobOutcome, now time.Time) ([]Delivery, error) {
-	e, ok := domain.EventForJobStatus(o.Status)
-	if !ok {
-		return nil, nil
+	type group struct {
+		event    domain.NotificationEvent
+		contacts []domain.ContactID
 	}
-	subs := subscribersOf(o.Subscribers, e)
-	if len(subs) == 0 {
+	var groups []group
+	rest := o.Subscribers
+	for _, e := range domain.EventsForJob(o.Status, len(o.Warnings) > 0) {
+		if ids := subscribersOf(rest, e); len(ids) > 0 {
+			groups = append(groups, group{event: e, contacts: ids})
+			rest = slices.DeleteFunc(slices.Clone(rest), func(sub Subscriber) bool { return slices.Contains(ids, sub.ContactID) })
+		}
+	}
+	if len(groups) == 0 {
 		return nil, nil
 	}
 	m := notify.Message{
-		Version: notify.MessageVersion, Event: e, OccurredAt: o.FinishedAt,
+		Version: notify.MessageVersion, OccurredAt: o.FinishedAt,
 		Job: &notify.JobInfo{
 			ID: o.JobID.String(), Kind: o.Kind, Status: o.Status, WorkerID: o.WorkerID.String(), WorkerName: o.WorkerName,
-			ErrorCode: o.ErrorCode, ErrorMessage: truncateRunes(o.ErrorMessage, MaxErrorMessageRunes),
+			ErrorCode: o.ErrorCode, ErrorMessage: truncateRunes(o.ErrorMessage, MaxErrorMessageRunes), Warnings: o.Warnings,
 			Bytes: o.Bytes, Files: o.Files, Errors: o.Errors, StartedAt: o.StartedAt, FinishedAt: o.FinishedAt,
 		},
 	}
@@ -324,8 +332,17 @@ func (s *Service) jobDeliveries(ctx context.Context, o JobOutcome, now time.Time
 	if s.publicURL != "" {
 		m.URL = s.publicURL + "/jobs/" + o.JobID.String()
 	}
-	m.Title = notify.Title(m)
-	return s.deliveries(subs, m, o.OwnerID, JobDedupeKey(o.JobID, e), o.JobID, o.ScheduleID, now)
+	var out []Delivery
+	for _, g := range groups {
+		m.Event = g.event
+		m.Title = notify.Title(m)
+		ds, err := s.deliveries(g.contacts, m, o.OwnerID, JobDedupeKey(o.JobID, g.event), o.JobID, o.ScheduleID, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ds...)
+	}
+	return out, nil
 }
 
 // runDeliveries returns the deliveries of a missed or failed run: one per
