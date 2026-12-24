@@ -18,8 +18,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [parallel, full]
+        mode: [old, new]
         shard: [1, 2, 3, 4, 5, 6]
+        include:
+          - {mode: repro, shard: 1}
+          - {mode: repro, shard: 2}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -60,52 +63,69 @@ jobs:
       - name: Hunt
         env:
           MODE: ${{ matrix.mode }}
-          TOOL_RCLONE: ${{ steps.tools.outputs.rclone }}
-          TOOL_RESTIC: ${{ steps.tools.outputs.restic }}
-          GOTRACEBACK: wer
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $false
           (Get-CimInstance Win32_Processor).Name
-          (Get-CimInstance Win32_OperatingSystem).Version
-          $dumps = Join-Path $env:RUNNER_TEMP 'dumps'
-          New-Item -ItemType Directory -Force $dumps | Out-Null
-          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\syncr-worker.test.exe'
-          New-Item -Path $key -Force | Out-Null
-          New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value $dumps -Force | Out-Null
-          New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
-          New-ItemProperty -Path $key -Name DumpCount -PropertyType DWord -Value 4 -Force | Out-Null
+          function Loop($name, $exe, $list, $seconds) {
+            $runs = 0; $codes = @{}
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while ($sw.Elapsed.TotalSeconds -lt $seconds) {
+              & $exe @list *> "$env:RUNNER_TEMP\run.log"
+              $code = '0x{0:x8}' -f $LASTEXITCODE
+              $runs++; $codes[$code] = 1 + $codes[$code]
+              if ($code -eq '0x00000001') { Select-String -Path "$env:RUNNER_TEMP\run.log" -Pattern '--- FAIL' | Select-Object -First 3 | ForEach-Object { Write-Host "  $($_.Line)" } }
+            }
+            Write-Host "RESULT $name runs=$runs codes=$(($codes.GetEnumerator() | ForEach-Object { "$($_.Key):$($_.Value)" }) -join ' ')"
+          }
+          if ($env:MODE -eq 'repro') {
+            $dir = Join-Path $env:RUNNER_TEMP 'repro'; New-Item -ItemType Directory $dir | Out-Null
+            @"
+          package main
+
+          import (
+          	"os"
+          	"os/exec"
+          	"path/filepath"
+          	"sync"
+          )
+
+          func main() {
+          	dir, _ := os.MkdirTemp("", "repro")
+          	defer os.RemoveAll(dir)
+          	fake := filepath.Join(dir, "fake.exe")
+          	_ = os.WriteFile(fake, []byte("not a real binary"), 0o755)
+          	if os.Args[1] == "one-by-one" {
+          		for range 32 {
+          			_ = exec.Command(fake).Run()
+          		}
+          		return
+          	}
+          	var wg sync.WaitGroup
+          	start := make(chan struct{})
+          	for range 32 {
+          		wg.Go(func() {
+          			<-start
+          			_ = exec.Command(fake).Run()
+          		})
+          	}
+          	close(start)
+          	wg.Wait()
+          }
+          "@ | Set-Content (Join-Path $dir 'main.go')
+            Push-Location $dir; go mod init repro 2>$null; go build -o repro.exe .; Pop-Location
+            Loop 'repro one-by-one' "$dir\repro.exe" @('one-by-one') 60
+            Loop 'repro at-once' "$dir\repro.exe" @('at-once') 60
+            exit 0
+          }
+          if ($env:MODE -eq 'old') {
+            git fetch -q --depth 1 origin main
+            git checkout -q FETCH_HEAD -- cmd/syncr-worker
+          }
+          git diff --cached --stat
           $exe = Join-Path $env:RUNNER_TEMP 'syncr-worker.test.exe'
           go test -c -tags integration -o $exe ./cmd/syncr-worker
           if ($LASTEXITCODE -ne 0) { throw 'build failed' }
           Set-Location cmd/syncr-worker
-          $testArgs = @('-test.v', '-test.timeout=5m')
-          if ($env:MODE -eq 'parallel') { $testArgs += '-test.skip=^TestIntegration' }
-          else { $env:SYNCR_TEST_RCLONE = $env:TOOL_RCLONE; $env:SYNCR_TEST_RESTIC = $env:TOOL_RESTIC; $env:SYNCR_REQUIRE_MOUNT = '1' }
-          $PSNativeCommandUseErrorActionPreference = $false
-          $log = Join-Path $env:RUNNER_TEMP 'run.log'
-          $runs = 0; $codes = @{}; $shown = 0
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          while ($sw.Elapsed.TotalSeconds -lt 330) {
-            & $exe @testArgs *> $log
-            $code = '0x{0:x8}' -f $LASTEXITCODE
-            $runs++; $codes[$code] = 1 + $codes[$code]
-            if ($code -ne '0x00000000' -and $shown -lt 3) {
-              $shown++
-              Write-Host "RUN $runs exit $code after $([int]$sw.Elapsed.TotalSeconds)s"
-              Get-Content $log -Tail 12 | ForEach-Object { Write-Host "  LOG $_" }
-              Select-String -Path $log -Pattern '--- FAIL' | Select-Object -First 5 | ForEach-Object { Write-Host "  $($_.Line)" }
-            }
-          }
-          Write-Host "RESULT mode=$env:MODE runs=$runs codes=$($codes.GetEnumerator() | ForEach-Object { "$($_.Key):$($_.Value)" })"
-          $found = @(Get-ChildItem $dumps -Filter *.dmp)
-          Write-Host "DUMPS $($found.Count)"
-          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
-          Write-Host "CDB $(Test-Path $cdb)"
-          if ($found.Count -and (Test-Path $cdb)) {
-            $env:_NT_SYMBOL_PATH = "srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols"
-            foreach ($d in $found | Select-Object -First 2) {
-              Write-Host "##[group]$($d.Name)"
-              & $cdb -z $d.FullName -c '.exr -1; .ecxr; k 40; r; !teb; lm; ~*k 12; q' 2>&1 | Select-Object -First 400 | ForEach-Object { Write-Host "CDB $_" }
-              Write-Host '##[endgroup]'
-            }
-          }
+          Loop "tests $env:MODE" $exe @('-test.v', '-test.run=^(TestBuildWorker|TestRun|TestStartBackground)', '-test.skip=Integration', '-test.parallel=32') 300
+          exit 0
