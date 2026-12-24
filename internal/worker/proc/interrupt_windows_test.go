@@ -22,7 +22,6 @@ func TestRunInterrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(t.TempDir(), "missing.exe")
-	const grace = 3 * time.Second
 	for name, tt := range map[string]struct {
 		mode, helper string
 		off          bool // Spec.Interrupt not set
@@ -40,9 +39,20 @@ func TestRunInterrupt(t *testing.T) {
 			t.Parallel()
 			ctx, spec, lines := cancelOnReady(t, tt.mode, context.Canceled)
 			spec.Interrupt = !tt.off
-			start := time.Now()
+			var canceled time.Time // the child's start does not count
+			onLine := spec.Stdout
+			spec.Stdout = func(l Line) {
+				if string(l.Data) == "ready" {
+					canceled = time.Now()
+				}
+				onLine(l)
+			}
+			grace := time.Minute // longer than any run that is not killed after it
+			if tt.killed {
+				grace = time.Second
+			}
 			res, err := New(Options{GracePeriod: grace, InterruptHelper: tt.helper}).Run(ctx, spec)
-			elapsed := time.Since(start)
+			elapsed := time.Since(canceled)
 			if ce, ok := errors.AsType[*CanceledError](err); !ok || ce.Abandoned {
 				t.Fatalf("Run() error = %v, want a *CanceledError of an ended child", err)
 			}
@@ -53,7 +63,7 @@ func TestRunInterrupt(t *testing.T) {
 				t.Errorf("stdout = %q, want %q", *lines, tt.stdout)
 			}
 			if tt.killed != (elapsed >= grace) {
-				t.Errorf("Run took %v with a grace period of %v; killed after it = %v, want %v", elapsed, grace, elapsed >= grace, tt.killed)
+				t.Errorf("Run took %v after the cancel, with a grace period of %v; killed after it = %v, want %v", elapsed, grace, elapsed >= grace, tt.killed)
 			}
 		})
 	}

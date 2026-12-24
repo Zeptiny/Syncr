@@ -21,8 +21,8 @@ import (
 const interruptTimeout = 3 * time.Second
 
 // interruptChild asks the child pid to stop by running the interrupt
-// helper. The PID cannot have been reused: exec.Cmd holds a handle to the
-// process until it has been waited for.
+// helper. The caller holds a handle to the child (tree.hold), so the PID
+// cannot be reused before the helper is done.
 func (s *Supervisor) interruptChild(pid int) error {
 	env, err := buildEnv(s.environ(), nil)
 	if err != nil {
