@@ -84,6 +84,8 @@ export interface BackupState {
   useFsSnapshot: boolean;
   excludeCaches: boolean;
   oneFileSystem: boolean;
+  /** allowEmpty backs up worker folders also when none holds a file (a remote has its own). */
+  allowEmpty: boolean;
   /** excludeLargerThan is a size in MiB as typed; "" for no limit. */
   excludeLargerThan: string;
   dryRun: boolean;
@@ -102,6 +104,7 @@ export function emptyBackup(): BackupState {
     useFsSnapshot: false,
     excludeCaches: false,
     oneFileSystem: false,
+    allowEmpty: false,
     excludeLargerThan: "",
     dryRun: false,
   };
@@ -134,6 +137,7 @@ export function backupState(d: ResticBackupDefinition): BackupState {
     useFsSnapshot: d.useFsSnapshot,
     excludeCaches: d.excludeCaches,
     oneFileSystem: d.oneFileSystem,
+    allowEmpty: d.allowEmpty,
     excludeLargerThan: mibText(d.excludeLargerThanBytes),
     dryRun: d.dryRun,
   };
@@ -180,7 +184,7 @@ function larger(s: BackupState): bigint | undefined {
 /**
  * toBackup builds the backup definition the API takes: the chosen source
  * only. A backup of a remote never sends paths, restic excludes, one file
- * system or VSS, which the controller refuses with it.
+ * system, VSS or the paths' allowEmpty, which the controller refuses with it.
  */
 export function toBackup(s: BackupState): MessageInitShape<typeof ResticBackupDefinitionSchema> {
   if (s.source === "remote")
@@ -203,6 +207,7 @@ export function toBackup(s: BackupState): MessageInitShape<typeof ResticBackupDe
     useFsSnapshot: s.useFsSnapshot,
     excludeCaches: s.excludeCaches,
     oneFileSystem: s.oneFileSystem,
+    allowEmpty: s.allowEmpty,
     excludeLargerThanBytes: larger(s),
     dryRun: s.dryRun,
   };

@@ -104,7 +104,7 @@ func NewerStored(stored, asked, now time.Time) bool {
 }
 
 // Job kinds the repository statistics name (RepoStats.LastBackup,
-// LastCheck), the deletion job's kind and the copy's, whose source is a
+// LastCheck, LastCopy) and the deletion job's kind. A copy's source is a
 // second repository (jobs.Job.SourceRepositoryID).
 const (
 	KindBackup     = "restic_backup"
@@ -190,11 +190,13 @@ type RepoStats struct {
 	// repository's current one (as SnapshotList.Mark and CurrentMark).
 	SnapshotsMark ChangeMark
 	ChangeMark    ChangeMark
-	// LastBackup and LastCheck are the newest job of kind restic_backup
-	// and restic_check on the repository (any status, by job ID); zero if
-	// none.
+	// LastBackup, LastCheck and LastCopy are the newest job of kind
+	// restic_backup, restic_check and restic_copy on the repository (any
+	// status, by job ID); zero if none. A copy is on its destination
+	// (RepositoryID): copies from the repository do not count.
 	LastBackup JobRef
 	LastCheck  JobRef
+	LastCopy   JobRef
 	// ScheduleCount counts the schedules whose RepositoryID or
 	// SourceRepositoryID is the repository (copies from it too).
 	ScheduleCount int

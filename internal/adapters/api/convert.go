@@ -423,6 +423,8 @@ func notificationEventToProto(e domain.NotificationEvent) syncrv1.NotificationEv
 	switch e {
 	case domain.EventSucceeded:
 		return syncrv1.NotificationEvent_NOTIFICATION_EVENT_SUCCEEDED
+	case domain.EventWarning:
+		return syncrv1.NotificationEvent_NOTIFICATION_EVENT_WARNING
 	case domain.EventFailed:
 		return syncrv1.NotificationEvent_NOTIFICATION_EVENT_FAILED
 	case domain.EventInterrupted:
@@ -442,6 +444,8 @@ func notificationEventFromProto(e syncrv1.NotificationEvent) (domain.Notificatio
 	switch e {
 	case syncrv1.NotificationEvent_NOTIFICATION_EVENT_SUCCEEDED:
 		return domain.EventSucceeded, true
+	case syncrv1.NotificationEvent_NOTIFICATION_EVENT_WARNING:
+		return domain.EventWarning, true
 	case syncrv1.NotificationEvent_NOTIFICATION_EVENT_FAILED:
 		return domain.EventFailed, true
 	case syncrv1.NotificationEvent_NOTIFICATION_EVENT_INTERRUPTED:
@@ -498,6 +502,7 @@ func scheduleRunToProto(r schedules.Run) *syncrv1.ScheduleRun {
 		Reason:       r.Reason,
 		Message:      r.Message,
 		JobStatus:    jobStatusToProto(r.JobStatus),
+		JobWarnings:  int32(min(max(r.JobWarnings, 0), 1<<31-1)),
 		CreatedAt:    ts(r.CreatedAt),
 		UpdatedAt:    ts(r.UpdatedAt),
 	}
@@ -631,6 +636,7 @@ func repositoryStatsToProto(s restic.RepoStats) *syncrv1.RepositoryStats {
 		SnapshotsTruncated:    s.SnapshotsTruncated,
 		LastBackup:            repositoryJobRefToProto(s.LastBackup),
 		LastCheck:             repositoryJobRefToProto(s.LastCheck),
+		LastCopy:              repositoryJobRefToProto(s.LastCopy),
 		ScheduleCount:         clamp(s.ScheduleCount),
 		RawSizeBytes:          copyInt64(s.RawSizeBytes),
 		UncompressedSizeBytes: copyInt64(s.UncompressedSizeBytes),

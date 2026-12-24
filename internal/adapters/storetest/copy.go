@@ -158,13 +158,20 @@ func testCopyChangeMarkAndScheduleCount(t *testing.T, s Store) {
 		repo      restic.Repo
 		mark      restic.ChangeMark
 		schedules int
+		// lastCopy is the newest copy into the repository.
+		lastCopy restic.JobRef
 	}{
-		{dst, restic.ChangeMark{Jobs: 2, LastFinishedAt: at.Add(2 * time.Hour)}, 2},
-		{src, restic.ChangeMark{Jobs: 1, LastFinishedAt: at.Add(30 * time.Minute)}, 3},
+		{dst, restic.ChangeMark{Jobs: 2, LastFinishedAt: at.Add(2 * time.Hour)}, 2,
+			restic.JobRef{ID: jobID(t, 2), Status: domain.JobFailed, CreatedAt: at, FinishedAt: at.Add(2 * time.Hour)}},
+		// Copies from a repository are not copies into it.
+		{src, restic.ChangeMark{Jobs: 1, LastFinishedAt: at.Add(30 * time.Minute)}, 3, restic.JobRef{}},
 	} {
 		got := mustGetRepo(t, s, tt.repo.ID).Stats
 		if !got.ChangeMark.Equal(tt.mark) || got.ScheduleCount != tt.schedules {
 			t.Errorf("%s: change mark %+v, %d schedules; want %+v, %d", tt.repo.Name, got.ChangeMark, got.ScheduleCount, tt.mark, tt.schedules)
+		}
+		if got.LastCopy != tt.lastCopy {
+			t.Errorf("%s: last copy = %+v, want %+v", tt.repo.Name, got.LastCopy, tt.lastCopy)
 		}
 		if sl, err := s.ListSnapshots(ctx, tt.repo.ID); err != nil || !sl.CurrentMark.Equal(tt.mark) {
 			t.Errorf("%s: ListSnapshots current mark %+v, %v", tt.repo.Name, sl.CurrentMark, err)
@@ -172,7 +179,7 @@ func testCopyChangeMarkAndScheduleCount(t *testing.T, s Store) {
 		if list, err := s.ListRepos(ctx, restic.ListFilter{OwnerID: alice}); err != nil {
 			t.Fatal(err)
 		} else if i := slices.IndexFunc(list, func(r restic.Repo) bool { return r.ID == tt.repo.ID }); i < 0 ||
-			!list[i].Stats.ChangeMark.Equal(tt.mark) || list[i].Stats.ScheduleCount != tt.schedules {
+			!list[i].Stats.ChangeMark.Equal(tt.mark) || list[i].Stats.ScheduleCount != tt.schedules || list[i].Stats.LastCopy != tt.lastCopy {
 			t.Errorf("%s: ListRepos stats = %+v", tt.repo.Name, list)
 		}
 	}

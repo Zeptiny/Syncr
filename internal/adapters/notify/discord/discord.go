@@ -213,6 +213,7 @@ type EmbedFooter struct {
 // Colors by event (GitHub Primer palette).
 const (
 	colorSucceeded   = 0x1A7F37
+	colorWarning     = 0x9A6700
 	colorFailed      = 0xCF222E
 	colorInterrupted = 0xBF8700
 	colorMissed      = 0x8250DF
@@ -223,6 +224,8 @@ func color(e domain.NotificationEvent) int {
 	switch e {
 	case domain.EventSucceeded:
 		return colorSucceeded
+	case domain.EventWarning:
+		return colorWarning
 	case domain.EventFailed:
 		return colorFailed
 	case domain.EventInterrupted:

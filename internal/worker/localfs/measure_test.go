@@ -74,6 +74,65 @@ func TestMeasure(t *testing.T) {
 	}
 }
 
+func TestHoldsFile(t *testing.T) {
+	t.Parallel()
+	base := realTempDir(t)
+	root := filepath.Join(base, "root")
+	mkfile(t, filepath.Join(root, "file.txt"), "hello")
+	mkfile(t, filepath.Join(root, "deep", "a", "b", "c", "empty-file"), "")
+	mkdirs(t, filepath.Join(root, "folders", "one", "two"))
+	mkdirs(t, filepath.Join(root, "folders", "three"))
+	mkfile(t, filepath.Join(root, "worker", "data", "tool"), "x")
+	mkdirs(t, filepath.Join(root, "worker", "other"))
+	p := mustPolicy(t, root)
+	p, err := p.Reserve(filepath.Join(root, "worker", "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"file.txt": true, // a file holds itself
+		"deep":     true, // at any depth, however small
+		"folders":  false,
+		"worker":   false, // the worker's own folder does not count
+		".":        true,
+	} {
+		if got, err := p.HoldsFile(t.Context(), filepath.Join(root, path)); err != nil || got != want {
+			t.Errorf("HoldsFile(%s) = (%v, %v), want %v", path, got, err, want)
+		}
+	}
+	if _, err := p.HoldsFile(t.Context(), filepath.Join(root, "missing")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing path = %v, want ErrNotExist", err)
+	}
+	if _, err := p.HoldsFile(t.Context(), base); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("a path outside the roots = %v, want ErrNotAllowed", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := p.HoldsFile(ctx, filepath.Join(root, "folders")); !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancelled walk = %v", err)
+	}
+}
+
+// What the walk cannot look into may hold data: it never counts as empty.
+func TestHoldsFileWhereItCannotLook(t *testing.T) {
+	t.Parallel()
+	root := realTempDir(t)
+	mkdirs(t, filepath.Join(root, "a", "locked"))
+	locked := &walker{ctx: t.Context(), open: func(dir string) (dirReader, error) {
+		if filepath.Base(dir) == "locked" {
+			return nil, fs.ErrPermission
+		}
+		return openDir(dir)
+	}}
+	if got, err := locked.holdsFile(root); err != nil || !got {
+		t.Errorf("an unreadable folder below = (%v, %v), want true", got, err)
+	}
+	pseudo := &walker{ctx: t.Context(), open: openDir, pseudo: func(dirReader) bool { return true }}
+	if got, err := pseudo.holdsFile(root); err != nil || !got {
+		t.Errorf("a pseudo filesystem = (%v, %v), want true", got, err)
+	}
+}
+
 func TestMeasureErrors(t *testing.T) {
 	t.Parallel()
 	p, root := measureFixture(t)

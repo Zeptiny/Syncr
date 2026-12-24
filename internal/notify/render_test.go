@@ -63,6 +63,15 @@ func renderCases() map[string]notify.Message {
 	}
 	backup.Title = notify.Title(backup)
 
+	// A backup that could not read every file.
+	warning := notifytest.SampleMessage()
+	warning.Event = domain.EventWarning
+	warning.Schedule = &notify.ScheduleInfo{ID: warning.Schedule.ID, Name: "Nightly photos backup"}
+	warning.Job.Kind, warning.Job.KindLabel, warning.Job.Description = "restic_backup", "Backup", "Back up /srv/photos → Photos vault"
+	warning.Job.Status, warning.Job.ErrorCode, warning.Job.ErrorMessage, warning.Job.Errors = domain.JobSucceeded, "", "", 2
+	warning.Job.Warnings = []string{"2 items could not be read; the snapshot is incomplete", "open /srv/photos/a.jpg: permission denied"}
+	warning.Title = notify.Title(warning)
+
 	// A failed check started by hand: the label, no details.
 	check := notifytest.SampleMessage()
 	check.Schedule = nil
@@ -77,7 +86,7 @@ func renderCases() map[string]notify.Message {
 
 	return map[string]notify.Message{
 		"failed": failed, "succeeded": succeeded, "missed": missed, "hostile": evil, "test": test,
-		"backup": backup, "check_failed": check,
+		"backup": backup, "check_failed": check, "warning": warning,
 	}
 }
 

@@ -890,8 +890,11 @@ type ScheduleRun struct {
 	// The status of that job; unspecified if there is none yet.
 	JobStatus JobStatus `protobuf:"varint,12,opt,name=job_status,json=jobStatus,proto3,enum=syncr.v1.JobStatus" json:"job_status,omitempty"`
 	// When the run was created and last changed.
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// How many warnings that job has (Job.warnings): a job that succeeded
+	// with some did not do all of its work, or has something to look at.
+	JobWarnings   int32 `protobuf:"varint,15,opt,name=job_warnings,json=jobWarnings,proto3" json:"job_warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1022,6 +1025,13 @@ func (x *ScheduleRun) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *ScheduleRun) GetJobWarnings() int32 {
+	if x != nil {
+		return x.JobWarnings
+	}
+	return 0
 }
 
 // ListSchedulesRequest filters the schedule list.
@@ -2529,7 +2539,7 @@ const file_syncr_v1_schedules_proto_rawDesc = "" +
 	"repository\x18\x15 \x01(\v2\x1a.syncr.v1.JobRepositoryRefR\n" +
 	"repository\x12\x19\n" +
 	"\bgroup_id\x18\x16 \x01(\tR\agroupId\x12G\n" +
-	"\x11source_repository\x18\x17 \x01(\v2\x1a.syncr.v1.JobRepositoryRefR\x10sourceRepositoryJ\x04\b\x18\x10(\"\xd8\x04\n" +
+	"\x11source_repository\x18\x17 \x01(\v2\x1a.syncr.v1.JobRepositoryRefR\x10sourceRepositoryJ\x04\b\x18\x10(\"\xfb\x04\n" +
 	"\vScheduleRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vschedule_id\x18\x02 \x01(\tR\n" +
@@ -2549,7 +2559,8 @@ const file_syncr_v1_schedules_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtJ\x04\b\x0f\x10\x1e\"w\n" +
+	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12!\n" +
+	"\fjob_warnings\x18\x0f \x01(\x05R\vjobWarningsJ\x04\b\x10\x10\x1e\"w\n" +
 	"\x14ListSchedulesRequest\x12\x1b\n" +
 	"\tremote_id\x18\x01 \x01(\tR\bremoteId\x12\x1d\n" +
 	"\n" +

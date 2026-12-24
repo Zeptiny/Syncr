@@ -1,4 +1,4 @@
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,7 +7,12 @@ import {
   JobSchema,
   type JobDefinition,
 } from "@/gen/syncr/v1/api_pb";
-import { FilterAction, JobErrorCode, ResticRemoteSourceMethod } from "@/gen/syncr/v1/link_pb";
+import {
+  FilterAction,
+  JobErrorCode,
+  RcloneTransferMode,
+  ResticRemoteSourceMethod,
+} from "@/gen/syncr/v1/link_pb";
 
 import {
   definitionError,
@@ -247,7 +252,7 @@ describe("jobs and schedules of a backup of a remote", () => {
     expect(errorHint(failed(JobErrorCode.SOURCE_EMPTY))).toMatch(
       /turn on “Back up an empty folder” under Advanced/,
     );
-    expect(errorTitle(failed(JobErrorCode.SOURCE_EMPTY))).toBe("The remote folder is empty");
+    expect(errorTitle(failed(JobErrorCode.SOURCE_EMPTY))).toBe("The source folder is empty");
     expect(errorTitle(failed(JobErrorCode.TOOL_UNAVAILABLE, MOUNT))).toBe(
       "The worker cannot mount remotes",
     );
@@ -255,6 +260,19 @@ describe("jobs and schedules of a backup of a remote", () => {
     expect(errorTitle(failed(JobErrorCode.TOOL_UNAVAILABLE))).toBe(
       "The worker does not keep mirrors",
     );
+    // A sync and a backup of a worker's folders have an option of their own.
+    const other = (
+      operation: MessageInitShape<typeof JobDefinitionSchema>["operation"],
+      code: JobErrorCode,
+    ) => errorHint(create(JobSchema, { definition: { operation }, error: { code, message: "x" } }));
+    const sync = { case: "rcloneTransfer", value: { mode: RcloneTransferMode.SYNC } } as const;
+    expect(other(sync, JobErrorCode.SOURCE_EMPTY)).toMatch(
+      /Nothing was changed.*turn on “Allow an empty source”/s,
+    );
+    expect(other(sync, JobErrorCode.SAFETY_ABORT)).toMatch(/delete limit.*raise the limit/s);
+    expect(
+      other({ case: "resticBackup", value: { paths: ["/srv"] } }, JobErrorCode.SOURCE_EMPTY),
+    ).toMatch(/drive that is not mounted.*turn on “Back up empty folders”/s);
     // Other jobs keep the code's label and get no hint.
     const plain = create(JobSchema, { error: { code: JobErrorCode.TOOL_UNAVAILABLE } });
     expect(errorTitle(plain)).toBe("Tool unavailable");

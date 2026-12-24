@@ -411,7 +411,7 @@ const columns = [
       </div>
     ),
     // The column takes the width the others leave; long names are cut.
-    meta: { className: "w-full min-w-[16rem]" },
+    meta: { className: "w-full min-w-[14rem]" },
   }),
   col.display({
     id: "when",
@@ -440,7 +440,8 @@ const columns = [
     header: () => <SortBy label="Last run" sortKey="last" />,
     cell: ({ row: { original: s } }) =>
       s.lastRun ? (
-        <div className="flex items-center gap-2">
+        // Side by side only where the table has the room.
+        <div className="flex flex-col items-start gap-0.5 2xl:flex-row 2xl:items-center 2xl:gap-2">
           <RunOutcome run={s.lastRun} />
           <RelativeTime
             date={tsDate(s.lastRun.scheduledFor)}

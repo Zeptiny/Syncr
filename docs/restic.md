@@ -80,6 +80,32 @@ A backup's job page shows the snapshot it wrote, how many files were new,
 changed and unmodified, and how much data was added. Notifications carry
 the same details.
 
+### Empty folders on a worker
+
+A backup fails with *The source folder is empty* (`source_empty`) when none
+of its folders holds a file, at any depth. The mount point of a drive that
+is not mounted looks the same as an emptied folder: restic would save it
+without an error, and a few such snapshots push the real ones out of
+retention. The worker looks before it starts restic, so no snapshot is
+made.
+
+- **When only some of the folders are empty,** the backup runs, and the job
+  has a warning that names them.
+- **When your exclude patterns leave out every file,** the backup makes a
+  snapshot without files, and the job has a warning that says so.
+- **If a folder may be empty,** turn on **Back up empty folders** in the
+  backup's options.
+- A folder the worker cannot read does not count as empty: restic reports
+  it. So does a path that does not exist.
+
+Workers older than 2.6 do not check. Backups of a remote have a
+[check of their own](#empty-folders).
+
+A job that **succeeded with warnings** did not do all of its work, or has
+something to look at: a backup that could not read some files is one. The
+job and schedule lists mark it, and contacts are notified with the
+[`warning` event](notifications.md).
+
 ### Databases and running applications: hooks
 
 restic reads files as they are. A database that writes while it is backed
@@ -270,7 +296,7 @@ remote folder, method and worker.
 
 ### Empty folders
 
-**A folder without a file fails the backup** with *The remote folder is
+**A folder without a file fails the backup** with *The source folder is
 empty* (`source_empty`), before anything is downloaded or deleted from
 the mirror and before anything is mounted. A folder that was emptied by
 mistake, or a wrong path, would otherwise make empty snapshots that push

@@ -232,8 +232,10 @@ type Run struct {
 	WorkerID domain.WorkerID
 	JobID    domain.JobID
 	// JobStatus is the status of the run's job, read from the jobs (empty
-	// while there is none). Repositories fill it in; it is never written.
-	JobStatus domain.JobStatus
+	// while there is none), and JobWarnings how many warnings it has.
+	// Repositories fill them in; they are never written.
+	JobStatus   domain.JobStatus
+	JobWarnings int
 
 	CreatedAt time.Time
 	UpdatedAt time.Time

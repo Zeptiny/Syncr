@@ -28,7 +28,8 @@ type NotificationEvent int32
 
 const (
 	NotificationEvent_NOTIFICATION_EVENT_UNSPECIFIED NotificationEvent = 0
-	// A job finished successfully.
+	// A job finished successfully. A job that succeeded with warnings counts
+	// too, for a contact that did not choose WARNING.
 	NotificationEvent_NOTIFICATION_EVENT_SUCCEEDED NotificationEvent = 1
 	// A job failed (including a scheduled job that was never dispatched), or
 	// a scheduled run could not be launched.
@@ -40,6 +41,10 @@ const (
 	NotificationEvent_NOTIFICATION_EVENT_MISSED NotificationEvent = 4
 	// A test notification (SendTestNotification); never stored.
 	NotificationEvent_NOTIFICATION_EVENT_TEST NotificationEvent = 5
+	// A job succeeded with warnings (Job.warnings), for example a backup that
+	// could not read every file. A contact that chose both this and SUCCEEDED
+	// gets one notification of such a job, with this event.
+	NotificationEvent_NOTIFICATION_EVENT_WARNING NotificationEvent = 6
 )
 
 // Enum value maps for NotificationEvent.
@@ -51,6 +56,7 @@ var (
 		3: "NOTIFICATION_EVENT_INTERRUPTED",
 		4: "NOTIFICATION_EVENT_MISSED",
 		5: "NOTIFICATION_EVENT_TEST",
+		6: "NOTIFICATION_EVENT_WARNING",
 	}
 	NotificationEvent_value = map[string]int32{
 		"NOTIFICATION_EVENT_UNSPECIFIED": 0,
@@ -59,6 +65,7 @@ var (
 		"NOTIFICATION_EVENT_INTERRUPTED": 3,
 		"NOTIFICATION_EVENT_MISSED":      4,
 		"NOTIFICATION_EVENT_TEST":        5,
+		"NOTIFICATION_EVENT_WARNING":     6,
 	}
 )
 
@@ -1706,14 +1713,15 @@ const file_syncr_v1_notify_proto_rawDesc = "" +
 	"\vdelivery_id\x18\x01 \x01(\tR\n" +
 	"deliveryId\"G\n" +
 	"\x15RetryDeliveryResponse\x12.\n" +
-	"\bdelivery\x18\x01 \x01(\v2\x12.syncr.v1.DeliveryR\bdelivery*\xd8\x01\n" +
+	"\bdelivery\x18\x01 \x01(\v2\x12.syncr.v1.DeliveryR\bdelivery*\xf8\x01\n" +
 	"\x11NotificationEvent\x12\"\n" +
 	"\x1eNOTIFICATION_EVENT_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cNOTIFICATION_EVENT_SUCCEEDED\x10\x01\x12\x1d\n" +
 	"\x19NOTIFICATION_EVENT_FAILED\x10\x02\x12\"\n" +
 	"\x1eNOTIFICATION_EVENT_INTERRUPTED\x10\x03\x12\x1d\n" +
 	"\x19NOTIFICATION_EVENT_MISSED\x10\x04\x12\x1b\n" +
-	"\x17NOTIFICATION_EVENT_TEST\x10\x05*\xa4\x01\n" +
+	"\x17NOTIFICATION_EVENT_TEST\x10\x05\x12\x1e\n" +
+	"\x1aNOTIFICATION_EVENT_WARNING\x10\x06*\xa4\x01\n" +
 	"\x0eDeliveryStatus\x12\x1f\n" +
 	"\x1bDELIVERY_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17DELIVERY_STATUS_PENDING\x10\x01\x12\x1b\n" +

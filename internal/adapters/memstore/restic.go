@@ -170,6 +170,8 @@ func (s *Store) withStatsLocked(row resticRow) restic.Repo {
 			ref = &st.LastBackup
 		case restic.KindCheck:
 			ref = &st.LastCheck
+		case restic.KindCopy:
+			ref = &st.LastCopy
 		default:
 			continue
 		}

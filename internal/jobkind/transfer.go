@@ -13,6 +13,7 @@ import (
 	syncrv1 "github.com/Zeptiny/Syncr/gen/go/syncr/v1"
 	"github.com/Zeptiny/Syncr/internal/backend"
 	"github.com/Zeptiny/Syncr/internal/domain"
+	"github.com/Zeptiny/Syncr/internal/link"
 )
 
 // Limits of RcloneTransferOptions. They mirror the worker's rclone runner
@@ -43,9 +44,10 @@ const NoChecksumMessage = "is not available: a remote that keeps no checksums"
 type Transfer struct{}
 
 var (
-	_ Kind          = Transfer{}
-	_ Labeled       = Transfer{}
-	_ RemoteChecker = Transfer{}
+	_ Kind               = Transfer{}
+	_ Labeled            = Transfer{}
+	_ RemoteChecker      = Transfer{}
+	_ DefinitionRequirer = Transfer{}
 )
 
 // Name implements Kind.
@@ -53,6 +55,17 @@ func (Transfer) Name() string { return "rclone_transfer" }
 
 // Label implements Labeled.
 func (Transfer) Label() string { return "Transfer" }
+
+// DefinitionFeatures implements DefinitionRequirer: a delete limit needs
+// link.FeatureRcloneMaxDelete, because a worker without it would delete
+// without a limit. allow_empty_source needs none: a worker that does not
+// know it never refuses an empty source.
+func (Transfer) DefinitionFeatures(def *syncrv1.JobDefinition) []string {
+	if opts := def.GetRcloneTransfer().GetOptions(); opts != nil && opts.MaxDelete != nil {
+		return []string{link.FeatureRcloneMaxDelete}
+	}
+	return nil
+}
 
 // Check implements Kind. It checks the mode, both locations (a valid remote
 // ID and a relative path without ".." segments, or an absolute local path),
@@ -333,6 +346,15 @@ func checkTransferOptions(v *domain.Validation, field string, mode syncrv1.Rclon
 	}
 	if o.GetTrackRenames() && mode != syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_SYNC {
 		v.Add(field+".track_renames", "is only valid for sync")
+	}
+	switch {
+	case o.MaxDelete != nil && mode != syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_SYNC:
+		v.Add(field+".max_delete", "is only valid for sync")
+	case o.MaxDelete != nil && o.GetMaxDelete() < 1:
+		v.Add(field+".max_delete", "must be at least 1")
+	}
+	if o.GetAllowEmptySource() && mode != syncrv1.RcloneTransferMode_RCLONE_TRANSFER_MODE_SYNC {
+		v.Add(field+".allow_empty_source", "is only valid for sync")
 	}
 	checkFilterRules(v, field, o.GetFilters())
 }

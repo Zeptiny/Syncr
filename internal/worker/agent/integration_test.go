@@ -231,6 +231,14 @@ func (p rootPolicy) Resolve(path string) (string, error) {
 	return pol.Resolve(path)
 }
 
+func (p rootPolicy) HoldsFile(ctx context.Context, path string) (bool, error) {
+	pol, err := localfs.NewPolicy([]string{p.root})
+	if err != nil {
+		return false, err
+	}
+	return pol.HoldsFile(ctx, path)
+}
+
 func (p rootPolicy) WriteAreas(ctx context.Context, dir string, visit func(string) error) error {
 	pol, err := localfs.NewPolicy([]string{p.root})
 	if err != nil {

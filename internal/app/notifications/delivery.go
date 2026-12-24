@@ -105,11 +105,13 @@ type JobOutcome struct {
 	ScheduleName string
 	ErrorCode    string
 	ErrorMessage string
-	Bytes        int64
-	Files        int64
-	Errors       int64
-	StartedAt    time.Time
-	FinishedAt   time.Time
+	// Warnings are the job's warnings (jobs.Job.Warnings).
+	Warnings   []string
+	Bytes      int64
+	Files      int64
+	Errors     int64
+	StartedAt  time.Time
+	FinishedAt time.Time
 	// Subscribers are, for a scheduled job, the enabled contacts linked to
 	// its schedule with the links' events; for a manual job, the owner's
 	// enabled contacts with non-empty JobEvents, with those events. By

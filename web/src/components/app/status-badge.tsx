@@ -1,3 +1,5 @@
+import { TriangleAlert } from "lucide-react";
+
 import type { JobStatus, WorkerStatus } from "@/gen/syncr/v1/api_pb";
 import type { DeliveryStatus } from "@/gen/syncr/v1/notify_pb";
 import type { ScheduleRunStatus } from "@/gen/syncr/v1/schedules_pb";
@@ -55,6 +57,25 @@ export function StatusBadge(props: StatusBadgeProps) {
       ? jobStatusMeta(props.job, props.cancelRequested)
       : workerStatusMeta(props.worker);
   return <StatusPill meta={meta} className={props.className} />;
+}
+
+/**
+ * WarningsBadge marks a job that has warnings, next to its status: a job
+ * can succeed without doing all of its work. Nothing without warnings.
+ */
+export function WarningsBadge({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      className={cn(
+        "inline-flex w-fit items-center gap-1 rounded-md bg-warning-soft px-1.5 py-0.5 text-[12px] font-medium whitespace-nowrap text-warning",
+        className,
+      )}
+    >
+      <TriangleAlert className="size-3 shrink-0" aria-hidden />
+      {count === 1 ? "1 warning" : `${count} warnings`}
+    </span>
+  );
 }
 
 /** ScheduleRunStatusBadge shows where a schedule run is. */

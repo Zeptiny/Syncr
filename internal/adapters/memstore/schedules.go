@@ -400,11 +400,11 @@ func (s *Store) checkNewRunLocked(r, open schedules.Run, hasOpen bool) error {
 	return nil
 }
 
-// withJobStatusLocked fills in r.JobStatus from the jobs.
+// withJobStatusLocked fills in r.JobStatus and r.JobWarnings from the jobs.
 func (s *Store) withJobStatusLocked(r schedules.Run) schedules.Run {
-	r.JobStatus = ""
+	r.JobStatus, r.JobWarnings = "", 0
 	if j, ok := s.jobs[r.JobID]; ok && !r.JobID.IsZero() {
-		r.JobStatus = j.Status
+		r.JobStatus, r.JobWarnings = j.Status, len(j.Warnings)
 	}
 	return r
 }

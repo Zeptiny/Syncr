@@ -177,7 +177,7 @@ func RemoteSourceUnavailable(method syncrv1.ResticRemoteSourceMethod, support *s
 
 // checkBackupRemoteSource checks a backup of a remote (op.remote_source is
 // set): the backup options it cannot use (paths, excludes,
-// one_file_system, use_fs_snapshot), the folder (checkLocation, with a
+// one_file_system, use_fs_snapshot, allow_empty), the folder (checkLocation, with a
 // required remote_id), the method, the options (mirror-only ones with
 // MOUNT, ranges, filters) and the tags (at most 31, none starting with
 // link.RemoteSourceTagPrefix). It returns the checked folder.
@@ -194,6 +194,9 @@ func checkBackupRemoteSource(v *domain.Validation, op *syncrv1.ResticBackupDefin
 	}
 	if op.GetUseFsSnapshot() {
 		v.Add(backupField+".use_fs_snapshot", notWithRemoteSource)
+	}
+	if op.GetAllowEmpty() {
+		v.Add(backupField+".allow_empty", notWithRemoteSource+": use the allow_empty of remote_source instead")
 	}
 
 	var loc location

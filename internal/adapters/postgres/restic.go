@@ -582,10 +582,12 @@ type repoStats struct {
 	snapshotCount, scheduleCount              int32
 	latestAt, changeFinishedAt                pgtype.Timestamptz
 	latestBytes, changeJobs                   int64
-	lastBackupID, lastCheckID                 pgtype.UUID
+	lastBackupID, lastCheckID, lastCopyID     pgtype.UUID
 	lastBackupStatus, lastCheckStatus         string
+	lastCopyStatus                            string
 	lastBackupCreatedAt, lastBackupFinishedAt pgtype.Timestamptz
 	lastCheckCreatedAt, lastCheckFinishedAt   pgtype.Timestamptz
+	lastCopyCreatedAt, lastCopyFinishedAt     pgtype.Timestamptz
 }
 
 // repoStatsRow adapts the two row types, which have the same fields.
@@ -598,6 +600,8 @@ func repoStatsRow[R db.GetRepositoryRow | db.ListRepositoriesRow](row R) repoSta
 		lastBackupStatus: g.LastBackupStatus, lastCheckStatus: g.LastCheckStatus,
 		lastBackupCreatedAt: g.LastBackupCreatedAt, lastBackupFinishedAt: g.LastBackupFinishedAt,
 		lastCheckCreatedAt: g.LastCheckCreatedAt, lastCheckFinishedAt: g.LastCheckFinishedAt,
+		lastCopyID: g.LastCopyID, lastCopyStatus: g.LastCopyStatus,
+		lastCopyCreatedAt: g.LastCopyCreatedAt, lastCopyFinishedAt: g.LastCopyFinishedAt,
 	}
 }
 
@@ -632,6 +636,7 @@ func repoWithStats(row repoStats) (restic.Repo, error) {
 	if err := errors.Join(
 		jobRef(&r.Stats.LastBackup, row.lastBackupID, row.lastBackupStatus, row.lastBackupCreatedAt, row.lastBackupFinishedAt),
 		jobRef(&r.Stats.LastCheck, row.lastCheckID, row.lastCheckStatus, row.lastCheckCreatedAt, row.lastCheckFinishedAt),
+		jobRef(&r.Stats.LastCopy, row.lastCopyID, row.lastCopyStatus, row.lastCopyCreatedAt, row.lastCopyFinishedAt),
 	); err != nil {
 		return restic.Repo{}, err
 	}

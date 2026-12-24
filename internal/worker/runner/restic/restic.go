@@ -47,6 +47,7 @@ type RemoteEnv interface {
 type PathPolicy interface {
 	Resolve(path string) (string, error)
 	WriteAreas(ctx context.Context, dir string, visit func(folder string) error) error
+	HoldsFile(ctx context.Context, path string) (bool, error)
 }
 
 // LocalPather is what a RemoteEnv also implements when remotes can have
@@ -406,6 +407,9 @@ func (e *engine) exec(ctx context.Context, x execution) (runner.Result, *session
 	if err := e.checkLocal(ctx, x, repo, viaRclone, from, fromViaRclone); err != nil {
 		return res, s, sc, err
 	}
+	if err := e.checkEmpty(ctx, cmd, s); err != nil {
+		return res, s, sc, err
+	}
 	env, err := e.baseEnv(x.remotes, cmd.repo.GetPassword(), viaRclone || fromViaRclone)
 	if err != nil {
 		return res, s, sc, err
@@ -594,6 +598,47 @@ func (e *engine) checkLocal(ctx context.Context, x execution, repo string, viaRc
 	return nil
 }
 
+// checkEmpty refuses (SOURCE_EMPTY) a backup of worker paths none of which
+// holds anything but folders, unless the job allows it: a drive that is
+// not mounted leaves an empty mount point, restic saves it without an
+// error, and a few such snapshots push the real ones out of retention.
+// When only some of the paths are empty, the backup runs and s names them
+// in its warnings. It looks at the claimed paths, before restic starts, and
+// stops at the first file of each. A path that is missing or cannot be read
+// is restic's to report.
+func (e *engine) checkEmpty(ctx context.Context, cmd command, s *session) error {
+	if cmd.allowEmpty || len(cmd.reads) == 0 {
+		return nil
+	}
+	var empty []string
+	for _, p := range cmd.reads {
+		holds, err := e.cfg.Paths.HoldsFile(ctx, p.use)
+		switch {
+		case ctx.Err() != nil:
+			return fmt.Errorf("restic: not started: %w", context.Cause(ctx))
+		case err == nil && !holds && !slices.Contains(empty, p.use):
+			empty = append(empty, p.use)
+		}
+	}
+	paths := make([]string, 0, len(cmd.reads))
+	for _, p := range cmd.reads {
+		if !slices.Contains(paths, p.use) {
+			paths = append(paths, p.use)
+		}
+	}
+	if len(empty) < len(paths) {
+		s.emptyPaths, s.expectFiles = empty, true
+		return nil
+	}
+	what := fmt.Sprintf("%q holds no file, at any depth", empty[0])
+	if len(empty) > 1 {
+		what = fmt.Sprintf("%q and %d more hold no file, at any depth", empty[0], len(empty)-1)
+	}
+	return runner.Errorf(syncrv1.JobErrorCode_JOB_ERROR_CODE_SOURCE_EMPTY,
+		"nothing to back up: %s, so no snapshot was made (empty snapshots would push real ones out of retention). "+
+			"Check that the drive is mounted and the path is right; if the folder may be empty, allow it in the backup's options", what)
+}
+
 // unionDirs returns the local folders that the remote alias of remotes uses
 // at path: a union's local upstreams, joined with path (LocalPather); none
 // for other remotes.
@@ -668,6 +713,7 @@ func incompleteWarnings(s *session) []string {
 		noun = "item"
 	}
 	warnings := []string{fmt.Sprintf("%d %s could not be read; the snapshot is incomplete", n, noun)}
+	warnings = append(warnings, s.emptyPathWarnings()...)
 	return append(warnings, s.itemErrors...)
 }
 

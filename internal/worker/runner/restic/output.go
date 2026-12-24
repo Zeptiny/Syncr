@@ -120,6 +120,12 @@ type session struct {
 	gone      []string
 	tagFailed []string
 
+	// backup: the paths of the job that hold no file, when others do
+	// (engine.checkEmpty), and whether a snapshot without any file is worth
+	// a warning
+	emptyPaths  []string
+	expectFiles bool
+
 	// A forget that could not remove every snapshot (exit code 3): the IDs
 	// of those that are still there, and restic's first reason.
 	unremoved   map[string]struct{}
@@ -697,13 +703,32 @@ func (s *session) tagOutput() (*syncrv1.JobOutput, error) {
 	}}, nil
 }
 
-// warnings are the snapshots of a forget_snapshots, tag or copy that are
-// gone, and those whose tags restic could not change.
-func (s *session) warnings() []string {
-	if len(s.gone)+len(s.tagFailed) == 0 {
+// emptyPathWarnings names the paths of a backup that hold no file.
+func (s *session) emptyPathWarnings() []string {
+	if len(s.emptyPaths) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(s.gone)+len(s.tagFailed))
+	const shown = 5
+	names := make([]string, 0, shown+1)
+	for i, p := range s.emptyPaths {
+		if i == shown {
+			names = append(names, fmt.Sprintf("%d more", len(s.emptyPaths)-shown))
+			break
+		}
+		names = append(names, p)
+	}
+	return []string{"no file was found in " + strings.Join(names, ", ") + "; check that the drive is mounted and the path is right"}
+}
+
+// warnings are the snapshots of a forget_snapshots, tag or copy that are
+// gone, those whose tags restic could not change, the paths of a backup
+// that hold no file, and a snapshot without any.
+func (s *session) warnings() []string {
+	out := make([]string, 0, len(s.gone)+len(s.tagFailed)+1)
+	out = append(out, s.emptyPathWarnings()...)
+	if s.expectFiles && s.backup != nil && s.backup.TotalFilesProcessed == 0 {
+		out = append(out, "no file was saved: the exclude patterns or the size limit left out everything, or the folders hold only links")
+	}
 	for _, id := range s.gone {
 		out = append(out, fmt.Sprintf("snapshot %s was not found and was ignored", id))
 	}

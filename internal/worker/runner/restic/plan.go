@@ -76,6 +76,9 @@ type command struct {
 	// checks them again).
 	reads  []localPath
 	target *localPath
+	// allowEmpty lets a backup run when none of its reads holds a file
+	// (engine.checkEmpty).
+	allowEmpty bool
 }
 
 // localPath is a local path of a command.
@@ -188,7 +191,7 @@ func planBackup(e *engine, spec *syncrv1.JobSpec) (command, error) {
 	args = append(args, flags...)
 	args = append(args, "--")
 	args = append(args, paths...)
-	return command{repo: op.GetRepository(), verb: "backup", args: args, excludes: append(excludes, keepOut...), reads: reads}, nil
+	return command{repo: op.GetRepository(), verb: "backup", args: args, excludes: append(excludes, keepOut...), reads: reads, allowEmpty: op.GetAllowEmpty()}, nil
 }
 
 // backupKeepsOutOfReserved returns the flags and the exclude patterns that

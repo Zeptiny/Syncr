@@ -257,6 +257,10 @@ const (
 	// Status FAILED. The message says which check, with rclone's counts. The
 	// pair's state is kept, so the next run needs no resync. If the changes
 	// are intended, a one-shot run with force set applies them.
+	//
+	// Set by workers (rclone_transfer, sync): the run wanted to delete more
+	// files than RcloneTransferOptions.max_delete allows. It had copied its
+	// files and deleted max_delete of the others when it stopped.
 	JobErrorCode_JOB_ERROR_CODE_SAFETY_ABORT JobErrorCode = 30
 	// Set by workers (rclone_bisync): a side looked unavailable, so the run
 	// stopped before syncing: its current listing was empty ("Empty current
@@ -276,6 +280,12 @@ const (
 	// it touches the mirror or mounts anything, so a mirror stays as it was.
 	// Status FAILED. ResticBackupRemoteSource.allow_empty backs up an empty
 	// folder instead. A folder that does not exist is NOT_FOUND.
+	//
+	// Set by workers, for the same reason, before anything is changed: by
+	// restic_backup when none of its paths holds anything but folders
+	// (ResticBackup.allow_empty), and by rclone_transfer when a sync's source
+	// holds no file while its destination does, so that the run would delete
+	// all of them (RcloneTransferOptions.allow_empty_source).
 	JobErrorCode_JOB_ERROR_CODE_SOURCE_EMPTY JobErrorCode = 32
 	// Set by workers (restic_prune, and restic_forget or
 	// restic_forget_snapshots with prune): the prune stopped before it
@@ -4593,9 +4603,24 @@ type RcloneTransferOptions struct {
 	// --low-level-retries: retries of individual low-level operations.
 	LowLevelRetries *int32 `protobuf:"varint,16,opt,name=low_level_retries,json=lowLevelRetries,proto3,oneof" json:"low_level_retries,omitempty"`
 	// --filter rules, applied in order.
-	Filters       []*FilterRule `protobuf:"bytes,17,rep,name=filters,proto3" json:"filters,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Filters []*FilterRule `protobuf:"bytes,17,rep,name=filters,proto3" json:"filters,omitempty"`
+	// --max-delete (sync only): how many files a run may delete on the
+	// destination, at least 1; unset means no limit. rclone copies first and
+	// deletes afterwards, so a run that wants to delete more has copied its
+	// files and deleted this many when it stops: the job then fails with
+	// SAFETY_ABORT and its message gives both counts. Sent only to workers
+	// whose Hello lists the "rclone.max_delete" feature: an older worker
+	// would drop the field and delete without a limit.
+	MaxDelete *int32 `protobuf:"varint,18,opt,name=max_delete,json=maxDelete,proto3,oneof" json:"max_delete,omitempty"`
+	// Sync only: run also when the source holds no file (once the filters
+	// apply) while the destination does, which deletes every one of them.
+	// Off (the default), the worker looks first, and such a run fails with
+	// SOURCE_EMPTY before it changes anything: the mount point of a drive
+	// that is not mounted looks the same as an emptied folder. A worker
+	// built before 2.6 never looks.
+	AllowEmptySource bool `protobuf:"varint,19,opt,name=allow_empty_source,json=allowEmptySource,proto3" json:"allow_empty_source,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RcloneTransferOptions) Reset() {
@@ -4745,6 +4770,20 @@ func (x *RcloneTransferOptions) GetFilters() []*FilterRule {
 		return x.Filters
 	}
 	return nil
+}
+
+func (x *RcloneTransferOptions) GetMaxDelete() int32 {
+	if x != nil && x.MaxDelete != nil {
+		return *x.MaxDelete
+	}
+	return 0
+}
+
+func (x *RcloneTransferOptions) GetAllowEmptySource() bool {
+	if x != nil {
+		return x.AllowEmptySource
+	}
+	return false
 }
 
 // FilterRule is one ordered rclone filter rule ("+ pattern" or "- pattern").
@@ -5353,7 +5392,16 @@ type ResticBackup struct {
 	// source remote's ID in the controller) to tags, which names the remote
 	// in the UI and marks the snapshot as one of a remote; the worker passes
 	// tags on as they are.
-	RemoteSource  *ResticBackupRemoteSource `protobuf:"bytes,11,opt,name=remote_source,json=remoteSource,proto3" json:"remote_source,omitempty"`
+	RemoteSource *ResticBackupRemoteSource `protobuf:"bytes,11,opt,name=remote_source,json=remoteSource,proto3" json:"remote_source,omitempty"`
+	// Back up paths also when none of them holds anything but folders. Off
+	// (the default), the worker looks before it starts restic, and such a
+	// backup fails with SOURCE_EMPTY: the mount point of a drive that is not
+	// mounted looks the same, and empty snapshots push real ones out of
+	// retention. When only some of the paths are empty, the backup runs and
+	// the job has a warning that names them. Must be false with
+	// remote_source, which has its own allow_empty. A worker built before
+	// 2.6 never looks.
+	AllowEmpty    bool `protobuf:"varint,12,opt,name=allow_empty,json=allowEmpty,proto3" json:"allow_empty,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5463,6 +5511,13 @@ func (x *ResticBackup) GetRemoteSource() *ResticBackupRemoteSource {
 		return x.RemoteSource
 	}
 	return nil
+}
+
+func (x *ResticBackup) GetAllowEmpty() bool {
+	if x != nil {
+		return x.AllowEmpty
+	}
+	return false
 }
 
 // ResticBackupRemoteSource is the folder of a remote that a backup reads
@@ -10779,7 +10834,7 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x06source\x18\x02 \x01(\v2\x12.syncr.v1.LocationR\x06source\x124\n" +
 	"\vdestination\x18\x03 \x01(\v2\x12.syncr.v1.LocationR\vdestination\x129\n" +
 	"\aoptions\x18\x04 \x01(\v2\x1f.syncr.v1.RcloneTransferOptionsR\aoptionsJ\x04\b\x05\x10\n" +
-	"\"\xd3\x06\n" +
+	"\"\xb4\a\n" +
 	"\x15RcloneTransferOptions\x12!\n" +
 	"\ttransfers\x18\x01 \x01(\x05H\x00R\ttransfers\x88\x01\x01\x12\x1f\n" +
 	"\bcheckers\x18\x02 \x01(\x05H\x01R\bcheckers\x88\x01\x01\x12K\n" +
@@ -10798,7 +10853,10 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\fmax_duration\x18\x0e \x01(\v2\x19.google.protobuf.DurationR\vmaxDuration\x12\x1d\n" +
 	"\aretries\x18\x0f \x01(\x05H\x04R\aretries\x88\x01\x01\x12/\n" +
 	"\x11low_level_retries\x18\x10 \x01(\x05H\x05R\x0flowLevelRetries\x88\x01\x01\x12.\n" +
-	"\afilters\x18\x11 \x03(\v2\x14.syncr.v1.FilterRuleR\afiltersB\f\n" +
+	"\afilters\x18\x11 \x03(\v2\x14.syncr.v1.FilterRuleR\afilters\x12\"\n" +
+	"\n" +
+	"max_delete\x18\x12 \x01(\x05H\x06R\tmaxDelete\x88\x01\x01\x12,\n" +
+	"\x12allow_empty_source\x18\x13 \x01(\bR\x10allowEmptySourceB\f\n" +
 	"\n" +
 	"_transfersB\v\n" +
 	"\t_checkersB#\n" +
@@ -10806,7 +10864,8 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x13_max_transfer_bytesB\n" +
 	"\n" +
 	"\b_retriesB\x14\n" +
-	"\x12_low_level_retriesJ\x04\b\x12\x102\"V\n" +
+	"\x12_low_level_retriesB\r\n" +
+	"\v_max_deleteJ\x04\b\x14\x102\"V\n" +
 	"\n" +
 	"FilterRule\x12.\n" +
 	"\x06action\x18\x01 \x01(\x0e2\x16.syncr.v1.FilterActionR\x06action\x12\x18\n" +
@@ -10857,7 +10916,7 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2\x1a.syncr.v1.ResticRepositoryR\n" +
 	"repositoryJ\x04\b\x02\x10\n" +
-	"\"\xe1\x03\n" +
+	"\"\x82\x04\n" +
 	"\fResticBackup\x12:\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2\x1a.syncr.v1.ResticRepositoryR\n" +
@@ -10872,8 +10931,10 @@ const file_syncr_v1_link_proto_rawDesc = "" +
 	"\x19exclude_larger_than_bytes\x18\t \x01(\x03H\x00R\x16excludeLargerThanBytes\x88\x01\x01\x12\x17\n" +
 	"\adry_run\x18\n" +
 	" \x01(\bR\x06dryRun\x12G\n" +
-	"\rremote_source\x18\v \x01(\v2\".syncr.v1.ResticBackupRemoteSourceR\fremoteSourceB\x1c\n" +
-	"\x1a_exclude_larger_than_bytesJ\x04\b\f\x10\x1e\"\xdf\x03\n" +
+	"\rremote_source\x18\v \x01(\v2\".syncr.v1.ResticBackupRemoteSourceR\fremoteSource\x12\x1f\n" +
+	"\vallow_empty\x18\f \x01(\bR\n" +
+	"allowEmptyB\x1c\n" +
+	"\x1a_exclude_larger_than_bytesJ\x04\b\r\x10\x1e\"\xdf\x03\n" +
 	"\x18ResticBackupRemoteSource\x12\x16\n" +
 	"\x06remote\x18\x01 \x01(\tR\x06remote\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12:\n" +

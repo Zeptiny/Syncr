@@ -403,7 +403,7 @@ func (q *Queries) MarkRunNotified(ctx context.Context, arg MarkRunNotifiedParams
 
 const pendingJobOutcomes = `-- name: PendingJobOutcomes :many
 SELECT j.id, j.owner_id, j.kind, j.definition, j.output, j.status, j.worker_id, w.name AS worker_name,
-       j.schedule_id, s.name AS schedule_name, j.error_code, j.error_message,
+       j.schedule_id, s.name AS schedule_name, j.error_code, j.error_message, j.warnings,
        j.stat_bytes, j.stat_files, j.stat_errors, j.started_at, j.finished_at
 FROM jobs j
 JOIN workers w ON w.id = j.worker_id
@@ -426,6 +426,7 @@ type PendingJobOutcomesRow struct {
 	ScheduleName *string
 	ErrorCode    string
 	ErrorMessage string
+	Warnings     []string
 	StatBytes    int64
 	StatFiles    int64
 	StatErrors   int64
@@ -458,6 +459,7 @@ func (q *Queries) PendingJobOutcomes(ctx context.Context, rowLimit *int64) ([]Pe
 			&i.ScheduleName,
 			&i.ErrorCode,
 			&i.ErrorMessage,
+			&i.Warnings,
 			&i.StatBytes,
 			&i.StatFiles,
 			&i.StatErrors,

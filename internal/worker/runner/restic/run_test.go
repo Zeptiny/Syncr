@@ -384,6 +384,78 @@ func TestBackupWithUnreadableFilesSucceedsWithWarnings(t *testing.T) {
 	}
 }
 
+// TestBackupOfEmptyFolders: a backup none of whose paths holds a file (a
+// drive that is not mounted) makes no snapshot, unless the job allows it;
+// with files in one path the others only warn.
+func TestBackupOfEmptyFolders(t *testing.T) {
+	t.Parallel()
+	const photos, docs, music = "photos", "docs", "music"
+	const noFiles = "no file was saved"
+	tests := []struct {
+		name  string
+		empty []string
+		op    *syncrv1.ResticBackup
+		// refused: restic is not started. files is what restic reports.
+		refused  string
+		files    int
+		exit     int
+		warnings []string
+	}{
+		{name: "files in every path", op: &syncrv1.ResticBackup{Paths: []string{photos, docs}}, files: 5},
+		{name: "one empty path", empty: []string{photos}, op: &syncrv1.ResticBackup{Paths: []string{photos}},
+			refused: `photos" holds no file, at any depth, so no snapshot was made`},
+		{name: "all of them empty", empty: []string{photos, docs, music}, op: &syncrv1.ResticBackup{Paths: []string{photos, docs, music}},
+			refused: `photos" and 2 more hold no file`},
+		{name: "a dry run too", empty: []string{photos}, op: &syncrv1.ResticBackup{Paths: []string{photos}, DryRun: true}, refused: "nothing to back up"},
+		{name: "some of them empty", empty: []string{docs}, op: &syncrv1.ResticBackup{Paths: []string{photos, docs}}, files: 5,
+			warnings: []string{"no file was found in "}},
+		{name: "some of them empty, others unreadable", empty: []string{docs}, op: &syncrv1.ResticBackup{Paths: []string{photos, docs}}, files: 5, exit: 3,
+			warnings: []string{"could not be read; the snapshot is incomplete", "no file was found in "}},
+		{name: "allowed", empty: []string{photos}, op: &syncrv1.ResticBackup{Paths: []string{photos}, AllowEmpty: true}},
+		{name: "every file excluded", op: &syncrv1.ResticBackup{Paths: []string{photos}, Excludes: []string{"*"}}, warnings: []string{noFiles}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			empty := map[string]bool{}
+			te := newTestEnv(t, func(c *Config) {
+				c.Paths = rootPolicy{root: filepath.Join(filepath.Dir(c.ScratchRoot), "roots"), empty: empty}
+			})
+			for _, p := range tt.empty {
+				empty[te.local(p)] = true
+			}
+			paths := make([]string, len(tt.op.GetPaths()))
+			for i, p := range tt.op.GetPaths() {
+				paths[i] = te.local(p)
+			}
+			tt.op.Paths = paths
+			te.sup.exited(tt.exit).stdout = []string{fmt.Sprintf(
+				`{"message_type":"summary","total_files_processed":%d,"snapshot_id":"%s"}`, tt.files, strings.Repeat("ab", 32))}
+			res, _, err := te.run(backupSpec(remoteRepo(), tt.op))
+			if tt.refused != "" {
+				if runner.CodeOf(err) != syncrv1.JobErrorCode_JOB_ERROR_CODE_SOURCE_EMPTY || !strings.Contains(err.Error(), tt.refused) {
+					t.Errorf("err = %v (code %v), want SOURCE_EMPTY with %q", err, runner.CodeOf(err), tt.refused)
+				}
+				if te.sup.called != 0 {
+					t.Errorf("restic was started %d times", te.sup.called)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Warnings) != len(tt.warnings) {
+				t.Fatalf("warnings = %q, want %q", res.Warnings, tt.warnings)
+			}
+			for i, w := range tt.warnings {
+				if !strings.Contains(res.Warnings[i], w) {
+					t.Errorf("warning %d = %q, want it to contain %q", i, res.Warnings[i], w)
+				}
+			}
+		})
+	}
+}
+
 func TestBackupWarningsAreScrubbedAndBounded(t *testing.T) {
 	t.Parallel()
 	te := newTestEnv(t)
@@ -604,6 +676,10 @@ type leakyPolicy struct{}
 
 func (leakyPolicy) Resolve(string) (string, error) {
 	return "", errors.New("denied for password " + testPassword)
+}
+
+func (leakyPolicy) HoldsFile(context.Context, string) (bool, error) {
+	return false, errors.New("denied for password " + testPassword)
 }
 
 func (leakyPolicy) WriteAreas(context.Context, string, func(string) error) error {

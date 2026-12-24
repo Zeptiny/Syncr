@@ -3061,7 +3061,12 @@ type ResticBackupDefinition struct {
 	// the method (WorkerInfo.remote_sources): RunJob refuses a worker that
 	// cannot, and a job for one fails with TOOL_UNAVAILABLE and the worker's
 	// reason.
-	RemoteSource  *ResticRemoteSourceDefinition `protobuf:"bytes,11,opt,name=remote_source,json=remoteSource,proto3" json:"remote_source,omitempty"`
+	RemoteSource *ResticRemoteSourceDefinition `protobuf:"bytes,11,opt,name=remote_source,json=remoteSource,proto3" json:"remote_source,omitempty"`
+	// Back up paths also when none of them holds a file. Off (the default),
+	// such a backup fails with SOURCE_EMPTY, so an emptied folder or a drive
+	// that is not mounted does not push real snapshots out of retention. Not
+	// with remote_source, which has its own allow_empty.
+	AllowEmpty    bool `protobuf:"varint,12,opt,name=allow_empty,json=allowEmpty,proto3" json:"allow_empty,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3171,6 +3176,13 @@ func (x *ResticBackupDefinition) GetRemoteSource() *ResticRemoteSourceDefinition
 		return x.RemoteSource
 	}
 	return nil
+}
+
+func (x *ResticBackupDefinition) GetAllowEmpty() bool {
+	if x != nil {
+		return x.AllowEmpty
+	}
+	return false
 }
 
 // ResticRemoteSourceDefinition is the folder of one of the owner's remotes
@@ -5127,7 +5139,7 @@ const file_syncr_v1_api_proto_rawDesc = "" +
 	"\aoptions\x18\x03 \x01(\v2\x1d.syncr.v1.RcloneBisyncOptionsR\aoptions\x12\x16\n" +
 	"\x06resync\x18\x04 \x01(\bR\x06resync\x12\x14\n" +
 	"\x05force\x18\x05 \x01(\bR\x05forceJ\x04\b\x06\x10\n" +
-	"\"\xd8\x03\n" +
+	"\"\xf9\x03\n" +
 	"\x16ResticBackupDefinition\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12\x14\n" +
 	"\x05paths\x18\x02 \x03(\tR\x05paths\x12\x1a\n" +
@@ -5140,8 +5152,10 @@ const file_syncr_v1_api_proto_rawDesc = "" +
 	"\x19exclude_larger_than_bytes\x18\t \x01(\x03H\x00R\x16excludeLargerThanBytes\x88\x01\x01\x12\x17\n" +
 	"\adry_run\x18\n" +
 	" \x01(\bR\x06dryRun\x12K\n" +
-	"\rremote_source\x18\v \x01(\v2&.syncr.v1.ResticRemoteSourceDefinitionR\fremoteSourceB\x1c\n" +
-	"\x1a_exclude_larger_than_bytesJ\x04\b\f\x10\x1e\"\xc9\x03\n" +
+	"\rremote_source\x18\v \x01(\v2&.syncr.v1.ResticRemoteSourceDefinitionR\fremoteSource\x12\x1f\n" +
+	"\vallow_empty\x18\f \x01(\bR\n" +
+	"allowEmptyB\x1c\n" +
+	"\x1a_exclude_larger_than_bytesJ\x04\b\r\x10\x1e\"\xc9\x03\n" +
 	"\x1cResticRemoteSourceDefinition\x12\x1b\n" +
 	"\tremote_id\x18\x01 \x01(\tR\bremoteId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12:\n" +

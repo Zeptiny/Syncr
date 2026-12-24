@@ -164,7 +164,9 @@ func TestRunCryptSourceCheck(t *testing.T) {
 			f := newFixture(t, &fakeSupervisor{})
 			f.runner.cfg.Supervisor = tt.sup
 			job := transferJob(tt.source, &syncrv1.Location{Path: f.data}, remotes...)
-			job.Spec.GetRcloneTransfer().Mode = modeSync
+			// The check for an empty source has its own tests.
+			tr := job.Spec.GetRcloneTransfer()
+			tr.Mode, tr.Options.AllowEmptySource = modeSync, true
 			res, err := f.runner.Run(t.Context(), job, nil)
 			if got := tt.sup.commands(); !slices.Equal(got, tt.commands) {
 				t.Errorf("commands = %q, want %q", got, tt.commands)
@@ -323,7 +325,9 @@ func TestRunCryptPasswordCheck(t *testing.T) {
 				dst = &syncrv1.Location{Path: f.data}
 			}
 			job := transferJob(src, dst, remotes...)
-			job.Spec.GetRcloneTransfer().Mode = tt.mode
+			// The check for an empty source has its own tests.
+			tr := job.Spec.GetRcloneTransfer()
+			tr.Mode, tr.Options.AllowEmptySource = tt.mode, tt.mode == modeSync
 			_, err := f.runner.Run(t.Context(), job, nil)
 			got := sup.commands()
 			for i, c := range got {

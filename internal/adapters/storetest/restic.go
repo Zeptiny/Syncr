@@ -688,6 +688,7 @@ func testRepoStatsAndChangeMark(t *testing.T, s Store) {
 func statsEqual(a, b restic.RepoStats) bool {
 	return a.SnapshotsMark.Equal(b.SnapshotsMark) && a.ChangeMark.Equal(b.ChangeMark) && a.LatestSnapshotAt.Equal(b.LatestSnapshotAt) &&
 		a.SnapshotsRefreshedAt.Equal(b.SnapshotsRefreshedAt) && reflect.DeepEqual(a.LastBackup, b.LastBackup) && reflect.DeepEqual(a.LastCheck, b.LastCheck) &&
+		reflect.DeepEqual(a.LastCopy, b.LastCopy) &&
 		a.SnapshotCount == b.SnapshotCount && a.LatestSnapshotBytes == b.LatestSnapshotBytes && a.SnapshotsTruncated == b.SnapshotsTruncated &&
 		a.ScheduleCount == b.ScheduleCount && equalInt64Ptr(a.RawSizeBytes, b.RawSizeBytes) &&
 		equalInt64Ptr(a.UncompressedSizeBytes, b.UncompressedSizeBytes) && equalInt64Ptr(a.BlobCount, b.BlobCount) &&

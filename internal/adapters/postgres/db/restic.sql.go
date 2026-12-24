@@ -247,6 +247,8 @@ SELECT r.id, r.owner_id, r.name, r.description, r.remote_id, r.path, r.password_
        lb.created_at AS last_backup_created_at, lb.finished_at AS last_backup_finished_at,
        lc.id AS last_check_id, coalesce(lc.status, '')::text AS last_check_status,
        lc.created_at AS last_check_created_at, lc.finished_at AS last_check_finished_at,
+       lp.id AS last_copy_id, coalesce(lp.status, '')::text AS last_copy_status,
+       lp.created_at AS last_copy_created_at, lp.finished_at AS last_copy_finished_at,
        coalesce(sc.schedule_count, 0)::int AS schedule_count,
        coalesce(ch.change_jobs, 0)::bigint AS change_jobs, ch.change_finished_at
 FROM restic_repositories r
@@ -267,6 +269,10 @@ LEFT JOIN LATERAL (
     SELECT j.id, j.status, j.created_at, j.finished_at FROM jobs j
     WHERE j.repository_id = r.id AND j.kind = 'restic_check' ORDER BY j.id DESC LIMIT 1
 ) lc ON true
+LEFT JOIN LATERAL (
+    SELECT j.id, j.status, j.created_at, j.finished_at FROM jobs j
+    WHERE j.repository_id = r.id AND j.kind = 'restic_copy' ORDER BY j.id DESC LIMIT 1
+) lp ON true
 LEFT JOIN LATERAL (
     SELECT count(*)::int AS schedule_count FROM schedules sch
     WHERE sch.repository_id = r.id OR sch.source_repository_id = r.id
@@ -297,14 +303,18 @@ type GetRepositoryRow struct {
 	LastCheckStatus      string
 	LastCheckCreatedAt   pgtype.Timestamptz
 	LastCheckFinishedAt  pgtype.Timestamptz
+	LastCopyID           pgtype.UUID
+	LastCopyStatus       string
+	LastCopyCreatedAt    pgtype.Timestamptz
+	LastCopyFinishedAt   pgtype.Timestamptz
 	ScheduleCount        int32
 	ChangeJobs           int64
 	ChangeFinishedAt     pgtype.Timestamptz
 }
 
 // A repository (deleted ones included) with its statistics: the cached
-// snapshots, the newest backup and check jobs (by ID: UUIDv7, creation
-// order), the schedules that use it and its change mark (what makes the
+// snapshots, the newest backup, check and copy into it (by ID: UUIDv7,
+// creation order), the schedules that use it and its change mark (what makes the
 // snapshot cache stale, as RepositoryChangeMark). The job lookups go by
 // jobs_repository_kind_idx, so none of them reads the rows of the
 // repository's job history. The LEFT JOIN LATERAL columns may be NULL (no
@@ -354,6 +364,10 @@ func (q *Queries) GetRepository(ctx context.Context, arg GetRepositoryParams) (G
 		&i.LastCheckStatus,
 		&i.LastCheckCreatedAt,
 		&i.LastCheckFinishedAt,
+		&i.LastCopyID,
+		&i.LastCopyStatus,
+		&i.LastCopyCreatedAt,
+		&i.LastCopyFinishedAt,
 		&i.ScheduleCount,
 		&i.ChangeJobs,
 		&i.ChangeFinishedAt,
@@ -527,6 +541,8 @@ SELECT r.id, r.owner_id, r.name, r.description, r.remote_id, r.path, r.password_
        lb.created_at AS last_backup_created_at, lb.finished_at AS last_backup_finished_at,
        lc.id AS last_check_id, coalesce(lc.status, '')::text AS last_check_status,
        lc.created_at AS last_check_created_at, lc.finished_at AS last_check_finished_at,
+       lp.id AS last_copy_id, coalesce(lp.status, '')::text AS last_copy_status,
+       lp.created_at AS last_copy_created_at, lp.finished_at AS last_copy_finished_at,
        coalesce(sc.schedule_count, 0)::int AS schedule_count,
        coalesce(ch.change_jobs, 0)::bigint AS change_jobs, ch.change_finished_at
 FROM restic_repositories r
@@ -547,6 +563,10 @@ LEFT JOIN LATERAL (
     SELECT j.id, j.status, j.created_at, j.finished_at FROM jobs j
     WHERE j.repository_id = r.id AND j.kind = 'restic_check' ORDER BY j.id DESC LIMIT 1
 ) lc ON true
+LEFT JOIN LATERAL (
+    SELECT j.id, j.status, j.created_at, j.finished_at FROM jobs j
+    WHERE j.repository_id = r.id AND j.kind = 'restic_copy' ORDER BY j.id DESC LIMIT 1
+) lp ON true
 LEFT JOIN LATERAL (
     SELECT count(*)::int AS schedule_count FROM schedules sch
     WHERE sch.repository_id = r.id OR sch.source_repository_id = r.id
@@ -581,6 +601,10 @@ type ListRepositoriesRow struct {
 	LastCheckStatus      string
 	LastCheckCreatedAt   pgtype.Timestamptz
 	LastCheckFinishedAt  pgtype.Timestamptz
+	LastCopyID           pgtype.UUID
+	LastCopyStatus       string
+	LastCopyCreatedAt    pgtype.Timestamptz
+	LastCopyFinishedAt   pgtype.Timestamptz
 	ScheduleCount        int32
 	ChangeJobs           int64
 	ChangeFinishedAt     pgtype.Timestamptz
@@ -639,6 +663,10 @@ func (q *Queries) ListRepositories(ctx context.Context, arg ListRepositoriesPara
 			&i.LastCheckStatus,
 			&i.LastCheckCreatedAt,
 			&i.LastCheckFinishedAt,
+			&i.LastCopyID,
+			&i.LastCopyStatus,
+			&i.LastCopyCreatedAt,
+			&i.LastCopyFinishedAt,
 			&i.ScheduleCount,
 			&i.ChangeJobs,
 			&i.ChangeFinishedAt,

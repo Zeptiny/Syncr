@@ -60,6 +60,9 @@ func Title(m Message) string {
 			}
 		}
 		title = what + " " + string(m.Event)
+		if m.Event == domain.EventWarning {
+			title = what + " succeeded with warnings"
+		}
 	default:
 		title = "Syncr notification"
 	}
@@ -80,7 +83,7 @@ type Fact struct {
 
 // Facts returns the details of m in display order: the schedule, the
 // job's description, worker, type (the kind's label; the raw kind without
-// one), status, error, the kind-specific details (or, without any, the
+// one), status, error, warnings, the kind-specific details (or, without any, the
 // transfer counters), duration and end, or the run's occurrence, reason
 // and merged occurrences.
 func Facts(m Message) []Fact {
@@ -111,6 +114,7 @@ func Facts(m Message) []Fact {
 		default:
 			add("Error", j.ErrorCode+j.ErrorMessage)
 		}
+		add("Warnings", strings.Join(j.Warnings, "; "))
 		details := 0
 		for _, d := range j.Details {
 			label := truncateRunes(oneLine(d.Label), MaxDetailLabelRunes)

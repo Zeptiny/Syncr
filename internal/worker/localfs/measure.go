@@ -94,17 +94,93 @@ func (p *Policy) Measure(ctx context.Context, path string, maxChildren int) (Mea
 	if !info.IsDir() {
 		return Measurement{}, &PathError{Path: path, Err: fmt.Errorf("%w: not a folder", ErrInvalidPath)}
 	}
-	w := &walker{ctx: ctx, open: openDir, pseudo: pseudoFS}
-	if len(p.reserved) > 0 {
-		start, err := resolve(clean)
-		if err != nil {
-			return Measurement{}, err
-		}
-		w.skip = func(dir string) bool { return p.isReserved(clean, start, dir) }
+	w, err := p.walker(ctx, clean)
+	if err != nil {
+		return Measurement{}, err
 	}
 	m, err := w.measure(clean, maxChildren)
 	m.Path = clean
 	return m, err
+}
+
+// errFound ends the walk of HoldsFile.
+var errFound = errors.New("found")
+
+// HoldsFile reports whether path, which Resolve must accept, is a file or
+// holds anything but folders, at any depth: a file, a link or a special
+// file. It walks like Measure (links are never followed, reserved folders
+// never opened) and stops at the first such entry, so a folder that holds
+// data costs next to nothing. A folder that cannot be read may hold
+// something, and so may one on a pseudo filesystem: they count as holding a
+// file.
+//
+// Errors are ctx's, those of Resolve, and the filesystem's for path itself
+// (fs.ErrNotExist).
+func (p *Policy) HoldsFile(ctx context.Context, path string) (bool, error) {
+	clean, err := p.Resolve(path)
+	if err != nil {
+		return false, err
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return true, nil
+	}
+	w, err := p.walker(ctx, clean)
+	if err != nil {
+		return false, err
+	}
+	return w.holdsFile(clean)
+}
+
+// holdsFile reports whether the folder root holds an entry that is not a
+// folder, or a folder the walk could not look into.
+func (w *walker) holdsFile(root string) (bool, error) {
+	pseudo := false
+	if w.pseudo != nil {
+		is := w.pseudo
+		w.pseudo = func(d dirReader) bool {
+			if is(d) {
+				pseudo = true
+			}
+			return pseudo
+		}
+	}
+	stack := []string{root}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		err := w.readDir(cur, false, func(de fs.DirEntry) error {
+			if !de.IsDir() {
+				return errFound
+			}
+			stack = append(stack, filepath.Join(cur, de.Name()))
+			return nil
+		})
+		switch {
+		case errors.Is(err, errStop):
+			return false, w.ctx.Err()
+		case err != nil, pseudo, w.unreadable > 0:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// walker returns a walker of the folder clean, as Resolve returned it, that
+// never opens a reserved folder.
+func (p *Policy) walker(ctx context.Context, clean string) (*walker, error) {
+	w := &walker{ctx: ctx, open: openDir, pseudo: pseudoFS}
+	if len(p.reserved) > 0 {
+		start, err := resolve(clean)
+		if err != nil {
+			return nil, err
+		}
+		w.skip = func(dir string) bool { return p.isReserved(clean, start, dir) }
+	}
+	return w, nil
 }
 
 // dirReader reads a folder's entries in batches (*os.File).

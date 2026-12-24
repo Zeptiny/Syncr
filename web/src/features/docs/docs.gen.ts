@@ -41,6 +41,7 @@ export interface DocAnchors {
     | "versions-and-the-compose-file"
     | "https-and-reverse-proxies"
     | "backups"
+    | "a-forgotten-password"
     | "upgrading"
     | "one-controller-per-database"
     | "images"
@@ -151,6 +152,8 @@ export interface DocAnchors {
     | "what-changes-for-existing-jobs"
     | "whats-new"
     | "google-drive"
+    | "nothing-fails-silently"
+    | "a-forgotten-password"
     | "dashboard-and-job-list"
     | "api"
     | "fixes"
@@ -184,6 +187,7 @@ export interface DocAnchors {
   "restic":
     | "repositories"
     | "jobs"
+    | "empty-folders-on-a-worker"
     | "databases-and-running-applications-hooks"
     | "windows-volume-snapshots-vss"
     | "back-up-a-folder-of-a-remote"
@@ -254,6 +258,9 @@ export interface DocAnchors {
     | "uninstall"
     | "where-things-are"
     | "troubleshooting";
+  "transfers":
+    | "modes"
+    | "safety-checks-of-a-sync";
   "upgrade":
     | "1-the-controller"
     | "2-each-worker-syncr-worker-upgrade"
@@ -300,6 +307,7 @@ export const DOC_TITLES: Record<DocPage, string> = {
   "schedules": "Schedules",
   "setup-linux": "Setting up a worker on Linux",
   "setup-windows": "Setting up a worker on Windows",
+  "transfers": "Transfers",
   "upgrade": "Upgrading Syncr",
   "worker-config": "Worker configuration",
 };

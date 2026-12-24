@@ -134,7 +134,15 @@ func (f fakeRemotes) Env(remotes []*syncrv1.RemoteDefinition) (map[string]string
 }
 
 // rootPolicy allows paths inside root and resolves them with filepath.Clean.
-type rootPolicy struct{ root string }
+// Every path holds a file, except those empty names.
+type rootPolicy struct {
+	root  string
+	empty map[string]bool
+}
+
+func (p rootPolicy) HoldsFile(ctx context.Context, path string) (bool, error) {
+	return !p.empty[path], ctx.Err()
+}
 
 func (p rootPolicy) Resolve(path string) (string, error) {
 	clean := filepath.Clean(path)
