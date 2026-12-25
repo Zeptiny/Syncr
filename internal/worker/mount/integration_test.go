@@ -198,10 +198,25 @@ func TestIntegrationSweepAfterKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitMounted(t, m, req.Point, true)
+	// waitMounted has just made a request to the mount, and Windows can hold
+	// an rclone that is killed within milliseconds of one in termination for
+	// good. That is why Unmount asks rclone to stop first
+	// (proc.Spec.Interrupt); this test needs the kill, so it lets the mount
+	// go quiet.
+	time.Sleep(500 * time.Millisecond)
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	_ = cmd.Wait()
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // it was killed
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("rclone did not end within 30s after it was killed")
+	}
 
 	if runtime.GOOS == "windows" {
 		// WinFsp unmounts when its process exits.
